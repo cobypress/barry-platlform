@@ -1,4 +1,4 @@
-import { compareWithBaseline, limitsReadAt, progressDays, progressFigures, progressTitles, storageSentences, stricterHeading, worthFigures, type Progress } from "../progress/compare.ts";
+import { compareWithBaseline, limitsReadAt, NOT_CHECKED_HEADING, progressDays, progressFigures, progressTitles, storageSentences, stricterHeading, worthFigures, type Progress } from "../progress/compare.ts";
 import { passedOnMerit } from "../domains/scoring.ts";
 import { readFromNameNote } from "../connect/stage-outcomes.ts";
 import { factsText, type FactsSummary } from "../facts/summary.ts";
@@ -62,6 +62,8 @@ export type ReportInput = {
   facts?: FactsSummary | null;
   /** How many records each issue's action list holds, by finding id. Counts only: the names stay in the run folder. */
   recordCounts?: Record<string, { rows: number; total: number }>;
+  /** The passes whose deals are on the action list workbook's "For review" sheet (DECISIONS.md 780), by finding id. Absent: none. */
+  forReview?: string[];
   /** What each stage the calibration doesn't name was taken to mean, from Salesforce's flags (DECISIONS.md 600). The calibration's own stages aren't here. */
   stageMeanings?: Record<string, "open" | "won" | "lost"> | null;
   /** The rules the run's analysis ran and those its engine knew (DECISIONS.md 718), for the digest, and a baseline's run list for the comparison (779). Null for a run analysed before they were kept. */
@@ -374,6 +376,8 @@ function progressText(p: Progress, currency: string): string {
     list("New since then", p.added),
     list("Can't tell yet", p.unknown, ", because these couldn't be measured this time"),
     list("Checked for the first time", p.newlyMeasured ?? [], ", so not counted as new"),
+    // Open issues this run didn't check, under the portal's approved heading (DECISIONS.md 780).
+    list(NOT_CHECKED_HEADING, p.notRunNow ?? []),
     list("Passing since we changed the check", p.ruleChanged ?? [], ", so not counted as fixed"),
     // Open, not new (DECISIONS.md 754): the heading is ours, made by said; the titles are the run's own.
     p.stricter?.length ? [stricterHeading(p.stricter.length), ...p.stricter.map((c) => c.title)].join("\n") : null,

@@ -64,9 +64,9 @@ export type Progress = {
   changedBack?: RuleChange[];
   /**
    * Issues the earlier run raised under a rule this run didn't run at all (a switch turned off, a module or step not
-   * run): nothing is said of them, as no sentence has been approved for "not checked this time", and they are in no
-   * count, not even "can't tell", whose reason ("couldn't be measured") would be untrue (DECISIONS.md 779). Kept only
-   * so what the earlier run found still adds up. Only when there are any.
+   * run): open issues this run didn't look at, in no count of fixed, new, still open or can't tell, whose reason
+   * ("couldn't be measured") would be untrue (DECISIONS.md 779). Listed apart under the portal's own heading, "Not
+   * checked this time" (780), approved by the owner on 27 November 2026. Only when there are any.
    */
   notRunNow?: RuleChange[];
   /**
@@ -447,14 +447,15 @@ export function progressFigures(p: Progress): number[] {
     ...p.areas.map((a) => (a.before !== null && a.after !== null ? Math.abs(a.after - a.before) : null)),
   ].filter((n): n is number => n !== null);
   const listed = progressListed(p);
-  const overflow = [p.fixed, p.remaining, p.added].filter((l) => l.length > listed).map((l) => l.length - listed);
+  const overflow = [p.fixed, p.remaining, p.added, ...(p.notRunNow ? [p.notRunNow] : [])].filter((l) => l.length > listed).map((l) => l.length - listed);
   const storage = comparedStorage(p).flatMap((k) => [k.then.used, k.then.max, k.now.used, k.now.max, Math.abs(k.now.used - k.then.used), ...(k.average === null ? [] : [k.average])]);
   // "The two health checks'" reads as a figure, so the sentence that says it carries its 2.
   const notCompared = p.storage && "notCompared" in p.storage && p.storage.notCompared === "not_alike" ? [2] : [];
   const firstTime = p.newlyMeasured?.length ? [p.newlyMeasured.length] : [];
   const changedCheck = p.ruleChanged?.length ? [p.ruleChanged.length] : [];
   const stricterCheck = p.stricter?.length ? [p.stricter.length] : [];
-  return [...pairs, ...changes, p.fixed.length, p.remaining.length, p.added.length, p.unknown.length, ...overflow, ...storage, ...notCompared, ...firstTime, ...changedCheck, ...stricterCheck];
+  const notChecked = p.notRunNow?.length ? [p.notRunNow.length] : [];
+  return [...pairs, ...changes, p.fixed.length, p.remaining.length, p.added.length, p.unknown.length, ...overflow, ...storage, ...notCompared, ...firstTime, ...changedCheck, ...stricterCheck, ...notChecked];
 }
 
 /** The day counts the storage sentences print ("in 118 days", "every 30 days"). The number check reads them as days, not plain counts. */
@@ -468,7 +469,10 @@ export function progressDays(p: Progress): number[] {
  * the earlier run's, whose findings aren't in this run's data, so the titles go
  * in as text: a figure in one ("90 days") then traces (DECISIONS.md 503).
  */
-export const progressTitles = (p: Progress): string[] => [p.fixed, p.remaining, p.added, p.unknown, p.newlyMeasured ?? [], p.stricter ?? []].flatMap((list) => list.map((c) => c.title));
+export const progressTitles = (p: Progress): string[] => [p.fixed, p.remaining, p.added, p.unknown, p.newlyMeasured ?? [], p.stricter ?? [], p.notRunNow ?? []].flatMap((list) => list.map((c) => c.title));
+
+/** The portal's heading for open issues a run didn't check (its NOT_CHECKED_GROUP), approved by the owner on 27 November 2026 for the re-check too (DECISIONS.md 780). */
+export const NOT_CHECKED_HEADING = "Not checked this time";
 
 // What the re-check says of issues found by a stricter check (DECISIONS.md 754),
 // for the deck's note and the raw notes' list. Our own sentences, made by said so
