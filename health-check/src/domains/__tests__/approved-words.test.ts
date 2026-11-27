@@ -16,6 +16,8 @@ import { scoreDomains } from "../scoring.ts";
 import { analyseExtracts, loadExtracts, runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers, loadCalibration } from "../../testing/replay.ts";
 import type { Finding } from "../../schemas/index.ts";
+import { currentPipelineUnscoredModule } from "../current-pipeline/index.ts";
+import type { Rule } from "../../engine/rule.ts";
 
 // The owner's approved words, 27 November 2026 (DECISIONS.md 780): the "For review" sheet for stuck-in-stage version
 // 4's deals, the note on a score that moved because a check is no longer scored, and "Not checked this time" for the
@@ -82,6 +84,16 @@ describe("the For review sheet (decision 780)", () => {
     const offLoaded = loadRun(off.dir);
     assert.equal(offLoaded.input.forReview, undefined);
     assert.equal(sheetsOf(buildWorkbook(buildReport(offLoaded.input), offLoaded.pseudonyms, offLists).bytes)["For review"], undefined);
+  });
+
+  test("only a finding that ends as a pass keeps its list: a pass the engine can't trust (no segments) keeps none", () => {
+    const review = { object: "Opportunity" as const, rows: [{ id: "006000000000001AAA", line: "In Stage for 9 days, where about three quarters of won deals' stays there ended within 3 days" }] };
+    const rule = (segmented: boolean): Rule => ({ id: RULE, version: 4, domain: "current_pipeline", title: "T", evaluate: () => ({ outcome: "pass", summary: "S", evidence: on.output!.findings.find((f) => f.ruleId === RULE)!.evidence, ...(segmented ? { segmentExemptReason: "None to segment." } : {}), review }) });
+    const run = (segmented: boolean) => analyseExtracts(loadExtracts(on.dir), { modules: [{ ...currentPipelineUnscoredModule, rules: [rule(segmented)] }] });
+    assert.equal(run(true).reviews?.length, 1);
+    const untrusted = run(false);
+    assert.equal(untrusted.findings.find((f) => f.ruleId === RULE)!.status, "not_measurable");
+    assert.equal(untrusted.reviews, undefined);
   });
 
   test("version 4's summary and title, word for word as approved", () => {
