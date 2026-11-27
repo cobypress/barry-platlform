@@ -16,7 +16,7 @@ import { INSIGHT_METRICS, INSIGHT_RULES } from "../domains/scoring.ts";
 import { joinSaid, markSentence, orgWordsOf, said, saidMade, textSha256, withOrgWords, type MarkedSentence, type Said } from "./org-words.ts";
 import { passedOnSpans } from "./passed-on.ts";
 import { fromModel, fromName } from "../connect/stage-outcomes.ts";
-import type { IssueResult, ManualState, RecordList, Rule, RuleContext, RuleResult } from "./rule.ts";
+import type { IssueResult, ManualState, RecordList, ReviewList, Rule, RuleContext, RuleResult } from "./rule.ts";
 
 export type AnalysisInput = {
   modules: DomainModule[];
@@ -58,6 +58,8 @@ export type AnalysisInput = {
 
 /** An issue's records, by finding. Worker-only: never part of a finding or anything sent on. */
 export type FindingRecords = RecordList & { findingId: string; ruleId: string };
+/** A pass's records for review (DECISIONS.md 780), by finding. Worker-only, as an issue's are. */
+export type FindingReview = ReviewList & { findingId: string; ruleId: string };
 
 /**
  * `findings` are the checks the documents are made from; `insights` the path insights (DECISIONS.md 703), which the
@@ -71,6 +73,8 @@ export type AnalysisOutput = {
   insightMetrics: Metric[];
   manualSteps: ManualStep[];
   records: FindingRecords[];
+  /** The passes' records for review (DECISIONS.md 780): only when there are some, so an analysis without them is as it was. */
+  reviews?: FindingReview[];
   /**
    * The id of every rule this analysis ran to a result, sorted, each once
    * (DECISIONS.md 718): whatever it found, not measurable included. Never an insight's, which nothing
@@ -279,7 +283,7 @@ export function withAssumptions(result: RuleResult, notes: string[]): RuleResult
   return { ...result, summary, confidence: CONFIDENCE_RANK[result.confidence] > CONFIDENCE_RANK.medium ? "medium" : result.confidence };
 }
 
-function runRule(rule: Rule, ctx: RuleContext, pseudonyms: Pseudonymiser, records: FindingRecords[], assumed: Set<string>, gate: () => ((r: RuleResult) => RuleResult) | null = () => null, noted: Set<string> = new Set()): Finding[] {
+function runRule(rule: Rule, ctx: RuleContext, pseudonyms: Pseudonymiser, records: FindingRecords[], reviews: FindingReview[], assumed: Set<string>, gate: () => ((r: RuleResult) => RuleResult) | null = () => null, noted: Set<string> = new Set()): Finding[] {
   try {
     const raw = rule.evaluate(ctx);
     // With no currency, whatever the rule said in money is taken out first (DECISIONS.md 700).
@@ -287,6 +291,10 @@ function runRule(rule: Rule, ctx: RuleContext, pseudonyms: Pseudonymiser, record
     const without = gate();
     const results = (without ? ungated.map(without) : ungated).map((r) => withAssumptions(r, [...assumed]));
     for (const result of results) {
+      if (result.outcome === "pass" && result.review?.rows.length) {
+        reviews.push({ object: result.review.object, rows: result.review.rows.map((r) => ({ id: r.id, line: pseudonyms.scrub(r.line) })), findingId: findingId(rule.id, result.key ?? ""), ruleId: rule.id });
+        continue;
+      }
       if (result.outcome !== "issue" || !result.records?.rows.length) continue;
       // The same last pass as the finding's text, for the words a rule wrote. Not
       // the ids: the scrub would turn a user's id into their token.
@@ -550,6 +558,7 @@ function analyseWithin(input: AnalysisInput): AnalysisOutput {
   const ctx: RuleContext = { ...base, metrics };
   const findings: Finding[] = [];
   const records: FindingRecords[] = [];
+  const reviews: FindingReview[] = [];
   const ran = new Set<string>();
   for (const module of modules) {
     for (const rule of module.rules) {
@@ -564,7 +573,7 @@ function analyseWithin(input: AnalysisInput): AnalysisOutput {
       noted = new Set();
       inRule = true;
       leanedBuilders = new Set();
-      const made = namedFor(`rule:${rule.id}`, () => runRule(rule, ctx, pseudonyms, records, assumed, () => (mode === "none" && currencyRead ? (r) => withoutCurrency(r, noCurrency()) : null), noted));
+      const made = namedFor(`rule:${rule.id}`, () => runRule(rule, ctx, pseudonyms, records, reviews, assumed, () => (mode === "none" && currencyRead ? (r) => withoutCurrency(r, noCurrency()) : null), noted));
       // And each finding's, from its own texts as made, before any is reworded (DECISIONS.md 768).
       for (const f of made) {
         const texts = [f.title, f.summary, f.recommendation, f.notMeasurableReason, ...(f.value.kind === "not_sized" ? [f.value.reason] : [f.value.period, ...f.value.assumptions])];
@@ -582,6 +591,10 @@ function analyseWithin(input: AnalysisInput): AnalysisOutput {
   const rulesRun = [...ran].sort();
   // Only what ended as an issue keeps its records, so a list never outlives its finding.
   const issues = new Set(findings.filter((f) => f.status === "issue").map((f) => f.id));
+  // And only what ended as a pass keeps its list for review (DECISIONS.md 780).
+  const passed = new Set(findings.filter((f) => f.status === "passed").map((f) => f.id));
+  const kept = reviews.filter((r) => passed.has(r.findingId));
+  const forReview = kept.length ? { reviews: kept } : {};
   // An automatic run's texts said for what they are on it, and its metrics' texts marked (DECISIONS.md 693):
   // last, once every rule has read the metrics as built, so no reworded text is ever put into a sentence said makes.
   if (calibration.source === "org_settings") {
@@ -600,10 +613,11 @@ function analyseWithin(input: AnalysisInput): AnalysisOutput {
       insightMetrics: metrics.filter((m) => INSIGHT_METRICS.has(m.id)).map((m) => Metric.parse(rewordMetric(m, marksOfMetric(m, orgValues)))),
       manualSteps: [...raised.values()],
       records: records.filter((r) => issues.has(r.findingId)),
+      ...forReview,
       rulesRun,
       named: namedValues,
       notFigures,
     };
   }
-  return { findings: findings.filter((f) => !INSIGHT_RULES.has(f.ruleId)), insights: findings.filter((f) => INSIGHT_RULES.has(f.ruleId)), metrics: metrics.filter((m) => !INSIGHT_METRICS.has(m.id)), insightMetrics: metrics.filter((m) => INSIGHT_METRICS.has(m.id)), manualSteps: [...raised.values()], records: records.filter((r) => issues.has(r.findingId)), rulesRun, named: namedValues, notFigures };
+  return { findings: findings.filter((f) => !INSIGHT_RULES.has(f.ruleId)), insights: findings.filter((f) => INSIGHT_RULES.has(f.ruleId)), metrics: metrics.filter((m) => !INSIGHT_METRICS.has(m.id)), insightMetrics: metrics.filter((m) => INSIGHT_METRICS.has(m.id)), manualSteps: [...raised.values()], records: records.filter((r) => issues.has(r.findingId)), ...forReview, rulesRun, named: namedValues, notFigures };
 }

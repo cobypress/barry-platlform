@@ -795,9 +795,23 @@ const stuckInStageUnscored: Rule = {
     // Always a pass (DECISIONS.md 778, option (a)): it never asserts a fault, so it is no issue in any count, list, plan,
     // ticket file, alert or comparison, and carries no deal list. Its own words say what the figure can't show.
     const note = read.hits > 0 ? said` Some open deals are usually past this point, because the deals still open at any moment tend to be the slower ones. Whether this share is a problem depends on what is normal for these stages, which we can't tell from it.` : said``;
-    return { outcome: "pass", summary: said`${lead}${leftOut}${note}`, evidence, segmentsChecked: read.segmentsChecked, facts };
+    // The deals past the line, for the workbook's "For review" sheet (DECISIONS.md 780), never an issue's list. Each
+    // deal's time against its line on one basis: the deal's rounded down, the line's up, in whole hours where the line
+    // is under a day (as 776 does) and in days to one decimal otherwise, and listed only where the two read apart. The
+    // line is the owner's approved wording, 27 November 2026.
+    const inHours = (d: Deal): boolean => lines.get(d.StageName)! < 1;
+    const shownDays = (d: Deal): number => (inHours(d) ? Math.floor(days(d) * 24) : Math.floor(days(d) * 10) / 10);
+    const shownLine = (d: Deal): number => (inHours(d) ? Math.ceil(lines.get(d.StageName)! * 24) : Math.ceil(lines.get(d.StageName)! * 10) / 10);
+    const text = (x: number): string => (Number.isInteger(x) ? `${x}` : x.toFixed(1));
+    const unitOf = (d: Deal, x: number): string => (inHours(d) ? (x === 1 ? "hour" : "hours") : x === 1 ? "day" : "days");
+    const listed = deals.filter((d) => isPast(d) && shownDays(d) > shownLine(d));
+    const review = listed.length ? { review: { object: "Opportunity" as const, rows: listed.map((d) => ({ id: d.Id, line: stuckLine(d.StageName, `${text(shownDays(d))} ${unitOf(d, shownDays(d))}`, `${text(shownLine(d))} ${unitOf(d, shownLine(d))}`) })) } } : {};
+    return { outcome: "pass", summary: said`${lead}${leftOut}${note}`, evidence, segmentsChecked: read.segmentsChecked, facts, ...review };
   },
 };
+
+/** A deal's line on the "For review" sheet, as the owner approved it on 27 November 2026 (DECISIONS.md 780). */
+export const stuckLine = (stage: string, time: string, line: string): string => `In ${stage} for ${time}, where about three quarters of won deals' stays there ended within ${line}`;
 
 /** Current pipeline with HC_STUCK_UNSCORED on (DECISIONS.md 778): cur.stuck-in-stage at version 4, in version 2's place. */
 export const currentPipelineUnscoredModule: DomainModule = {

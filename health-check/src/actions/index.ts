@@ -7,7 +7,7 @@ import { domainLabel, issuesOf, teamLevelFinding, teamLevelText } from "../narra
 import type { Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import { noteSections, referenceMap } from "../render/references.ts";
 import type { Finding } from "../schemas/index.ts";
-import { ACTION_LISTS_FILE, ActionLists, OBJECT_LABELS, type ActionList } from "./lists.ts";
+import { ACTION_LISTS_FILE, ActionLists, OBJECT_LABELS, type ActionList, type ReviewList } from "./lists.ts";
 import { writeXlsx, type Cell, type Sheet } from "./xlsx.ts";
 
 // The action lists (roadmap Stage 4): a workbook with every record to fix, one
@@ -33,6 +33,16 @@ export function loadActionLists(dir: string): ActionLists | null {
   const path = join(dir, ACTION_LISTS_FILE);
   return existsSync(path) ? ActionLists.parse(JSON.parse(readFileSync(path, "utf8"))) : null;
 }
+
+/**
+ * The "For review" sheet's name and note (DECISIONS.md 780), approved by the owner on 27 November 2026, word for
+ * word: deals a pass hands on for pipeline reviews, outside "Issues", never counted as one.
+ */
+export const FOR_REVIEW_SHEET = "For review";
+export const FOR_REVIEW_NOTE = "Lists to look at in your pipeline reviews. Nothing on these sheets is counted as an issue.";
+
+/** The findings whose deals are on the "For review" sheet, by id: for the raw notes' line. Ids only. */
+export const reviewedFindings = (lists: ActionLists | null): string[] => (lists?.reviews ?? []).filter((l) => l.rows.length > 0).map((l) => l.findingId);
 
 /** How many records each issue's list holds, by finding id, for the notes and the decks. Counts only: no name leaves the file. */
 export function recordCounts(lists: ActionLists | null): Record<string, { rows: number; total: number }> {
@@ -106,6 +116,30 @@ function listSheet(c: Context, f: Finding, list: ActionList, name: string): Shee
   };
 }
 
+function reviewSheet(c: Context, list: ReviewList, name: string): Sheet {
+  const lists = c.lists!;
+  const link = (id: string): Cell => ({ text: "Open in Salesforce", url: `${lists.instanceUrl.replace(/\/+$/, "")}/${id}` });
+  const owner = (id: string | null): string => {
+    if (!id) return "";
+    const u = lists.users[id];
+    if (c.consent) return u?.name ?? "A user we couldn't name";
+    return u?.role ?? "No role";
+  };
+  return {
+    name,
+    notes: [FOR_REVIEW_NOTE],
+    columns: [
+      { header: "Salesforce id", width: 21 },
+      { header: "Link", width: 20 },
+      { header: `${OBJECT_LABELS[list.object]} name`, width: 36 },
+      { header: c.consent ? "Owner" : "Owner's role", width: 24 },
+      // No heading has been approved for the line (DECISIONS.md 780), so none is given.
+      { header: "", width: 70 },
+    ],
+    rows: list.rows.map((r) => [r.id, link(r.id), r.name ?? "", owner(r.ownerId), c.words(r.line)]),
+  };
+}
+
 export function buildWorkbook(report: BuiltReport, pseudonyms: Pseudonymiser, lists: ActionLists | null): { bytes: Uint8Array; sheets: number; rows: number } {
   const c = context(report, pseudonyms, lists);
   const byFinding = new Map((lists?.lists ?? []).map((l) => [l.findingId, l]));
@@ -147,6 +181,8 @@ export function buildWorkbook(report: BuiltReport, pseudonyms: Pseudonymiser, li
       rows: front,
     },
     ...sheets,
+    // Beside the issues, never among them (DECISIONS.md 780): only where a pass handed deals on.
+    ...(lists?.reviews ?? []).filter((l) => l.rows.length > 0).map((l, i) => reviewSheet(c, l, i === 0 ? FOR_REVIEW_SHEET : `${FOR_REVIEW_SHEET} ${i + 1}`)),
   ];
   return { bytes: writeXlsx(all), sheets: sheets.length, rows: sheets.reduce((sum, s) => sum + s.rows.length, 0) };
 }

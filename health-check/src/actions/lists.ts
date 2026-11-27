@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { FindingRecords } from "../engine/evaluate.ts";
+import type { FindingRecords, FindingReview } from "../engine/evaluate.ts";
 import { actionRecordsExtractor, type ActionRecords } from "../extract/action-records.ts";
 import { opportunitiesExtractor, type OpportunityExtract } from "../extract/opportunities.ts";
 import { duplicateAccountsExtractor, type DuplicateAccounts } from "../extract/duplicates.ts";
@@ -42,6 +42,14 @@ export const ActionList = z.object({
 });
 export type ActionList = z.infer<typeof ActionList>;
 
+/**
+ * A pass's records for review (DECISIONS.md 780): each deal and its line, for the workbook's "For review" sheet.
+ * Never an issue's list: no fix, no ticket, no count anywhere an issue's is.
+ */
+export const ReviewRow = z.object({ id: z.string().min(1), name: z.string().nullable(), ownerId: z.string().nullable(), line: z.string().min(1) });
+export const ReviewList = z.object({ findingId: z.string().min(1), ruleId: z.string().min(1), object: z.enum(ACTION_OBJECTS), rows: z.array(ReviewRow) });
+export type ReviewList = z.infer<typeof ReviewList>;
+
 /** Who a user is, so a sheet can name them with consent and give their role without. */
 export const ActionUser = z.object({ name: z.string(), role: z.string().nullable(), profile: z.string().nullable() });
 export type ActionUser = z.infer<typeof ActionUser>;
@@ -50,6 +58,8 @@ export const ActionLists = z.object({
   /** The org's own domain, for links to each record. */
   instanceUrl: z.url(),
   lists: z.array(ActionList),
+  /** Only when a pass handed some on (DECISIONS.md 780), so a run without them keeps the file it had. */
+  reviews: z.array(ReviewList).optional(),
   users: z.record(z.string(), ActionUser),
 });
 export type ActionLists = z.infer<typeof ActionLists>;
@@ -77,7 +87,7 @@ function directory(extracts: Map<string, unknown>): Record<(typeof ACTION_OBJECT
   };
 }
 
-export function buildActionLists(records: FindingRecords[], extracts: Map<string, unknown>, instanceUrl: string): ActionLists {
+export function buildActionLists(records: FindingRecords[], extracts: Map<string, unknown>, instanceUrl: string, forReview: FindingReview[] = []): ActionLists {
   const known = directory(extracts);
   const lists = records.map(({ findingId, ruleId, object, fix, part, rows }): ActionList => ({
     findingId,
@@ -87,11 +97,18 @@ export function buildActionLists(records: FindingRecords[], extracts: Map<string
     ...(part ? { part } : {}),
     rows: rows.map((r) => ({ id: r.id, name: known[object].get(r.id)?.name ?? null, ownerId: known[object].get(r.id)?.ownerId ?? null, problem: r.problem })),
   }));
-  const wanted = new Set(lists.flatMap((l) => l.rows.flatMap((r) => (l.object === "User" ? [r.id, r.ownerId] : [r.ownerId]))).filter((id): id is string => Boolean(id)));
+  const reviews = forReview.map(({ findingId, ruleId, object, rows }): ReviewList => ({
+    findingId,
+    ruleId,
+    object,
+    rows: rows.map((r) => ({ id: r.id, name: known[object].get(r.id)?.name ?? null, ownerId: known[object].get(r.id)?.ownerId ?? null, line: r.line })),
+  }));
+  const wanted = new Set([...lists, ...reviews].flatMap((l) => l.rows.flatMap((r) => (l.object === "User" ? [r.id, r.ownerId] : [r.ownerId]))).filter((id): id is string => Boolean(id)));
   const users = ok(extracts.get(usersExtractor.id) as Sourced<UserRow[]> | undefined) ?? [];
   return ActionLists.parse({
     instanceUrl,
     lists,
+    ...(reviews.length ? { reviews } : {}),
     users: Object.fromEntries(users.filter((u) => wanted.has(u.Id)).map((u) => [u.Id, { name: u.Name, role: u.UserRole?.Name ?? null, profile: u.Profile?.Name ?? null }])),
   });
 }

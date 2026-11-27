@@ -26,7 +26,7 @@ import { ONE_PAGER_PAGES, onePagerHtml } from "./one-pager.ts";
 import { renderReadoutKitDocx } from "./readout-kit.ts";
 import { Survey } from "../survey/questions.ts";
 import { SURVEY_METRIC_IDS } from "../survey/summary.ts";
-import { loadActionLists, recordCounts, writeActionFiles } from "../actions/index.ts";
+import { loadActionLists, recordCounts, reviewedFindings, writeActionFiles } from "../actions/index.ts";
 import { Interviews } from "../interviews/questions.ts";
 
 // What each stage the calibration doesn't name was taken to mean (DECISIONS.md 600).
@@ -163,6 +163,8 @@ export function loadRun(dir: string, options: { baseline?: boolean; baselineRows
     intake: intake ? Intake.parse(intake) : null,
     survey: survey ? Survey.parse(survey) : null,
     recordCounts: recordCounts(loadActionLists(dir)),
+    // The passes whose deals are on the "For review" sheet (DECISIONS.md 780): only where there are some.
+    ...(reviewedFindings(loadActionLists(dir)).length ? { forReview: reviewedFindings(loadActionLists(dir)) } : {}),
     interviews: interviews ? Interviews.parse(interviews).interviews : null,
     facts: facts ? summariseFacts(FactsFile.parse(facts)) : null,
     stageMeanings: stageMeanings ? StageMeanings.parse(stageMeanings) : null,
