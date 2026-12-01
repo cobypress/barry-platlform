@@ -105,6 +105,15 @@ export const AREA_REASON_TODAY: readonly string[] = [NONE_MEASURED, TOO_LITTLE];
 /** Past this many characters a second reason is not said beside the first: the area points to its checks instead. */
 export const SHORT_REASON = 100;
 
+/**
+ * A reason of the too-few-to-measure kind, as the check wrote it (DECISIONS.md 796): "is below the calibrated minimum
+ * of <number>", or the same said for an automatic run, where automatic-words.ts has made "the calibrated minimum" "our
+ * minimum" before the area is scored. Nothing else: "under the calibrated minimum", ", below the calibrated minimum"
+ * and "Sample below the calibrated minimum" are left as 769 says them.
+ */
+const THIN_REASON = /\bis below (?:the calibrated|our) minimum of \d/;
+const isThin = (reason: string): boolean => THIN_REASON.test(reason);
+
 /** One part of an area's reason: words of ours, or a reason its checks gave, with the findings that gave it. */
 export type AreaReasonPart = { text: string; findingIds: string[] };
 
@@ -148,7 +157,9 @@ export function areaReasonParts(domain: string, findings: Finding[], today: stri
   const [lead] = ranked[0]!;
   const first = part(ranked[0]!);
   if (ranked.length === 1) return [first];
-  if (ranked.length === 2 && lead.length <= SHORT_REASON && ranked[1]![0].length <= SHORT_REASON) return [first, part(ranked[1]!)];
+  // Two short reasons both too few to measure are not said side by side: two checks short of data in their own
+  // populations, with counts that happen to be equal, read as an echo (DECISIONS.md 796). The first and the pointer.
+  if (ranked.length === 2 && lead.length <= SHORT_REASON && ranked[1]![0].length <= SHORT_REASON && !(isThin(lead) && isThin(ranked[1]![0]))) return [first, part(ranked[1]!)];
   // The other checks, counted as checks, not readings: one check can give several reasons. With none, the first reason
   // alone; never a count, which the number check would have to trace.
   const rest = open.filter((group) => !group.some((f) => f.notMeasurableReason === lead)).length;
