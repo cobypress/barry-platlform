@@ -74,7 +74,9 @@ describe("a run made before 781, switches off, then a re-check now (decision 781
     assert.equal(p.added.filter((c) => FIRST_RUN.includes(c.ruleId)).length, 0, "never new");
     const notes = JSON.stringify(report.outputs);
     assert.match(notes, /Checked for the first time \(\d+\), so not counted as new/);
-    assert.match(notes, /Passing since we changed the check \(\d+\), so not counted as fixed/);
+    // Stuck-in-stage is read now at version 4, shown and not scored: under its own heading, never "passing" (DECISIONS.md 806).
+    assert.match(notes, /No longer scored since we changed the check \(1\), so not counted as fixed or as open/);
+    assert.doesNotMatch(notes, /Passing since we changed the check/);
   });
 
   // With 782's slide: the score-moved note on this chain is decided once, and the slide shows the titles the number
