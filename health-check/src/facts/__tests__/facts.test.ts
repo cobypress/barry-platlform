@@ -37,7 +37,7 @@ describe("a run's facts step", () => {
   });
 
   test("keeps names, booleans and field types only: no record, value, person or org id", () => {
-    for (const f of clean.facts.facts) for (const value of Object.values(f.observed)) assert.ok(value === null || typeof value === "boolean" || /^[a-z]+$/.test(value), `${f.id}: ${value}`);
+    for (const f of clean.facts.facts) for (const value of Object.values(f.observed)) assert.ok(value === null || typeof value === "boolean" || (typeof value === "string" && /^[a-z]+$/.test(value)), `${f.id}: ${value}`);
     assert.ok(!clean.text.includes(ORG_ID.slice(0, 15)));
     for (const u of USERS) assert.ok(!clean.text.includes(u.name), u.name);
     assert.ok(!/@/.test(clean.text));
@@ -188,7 +188,8 @@ describe("hc facts", () => {
     const out = tempDir();
     const { dir, facts } = await runFacts({ provider: syntheticProvider, outDir: out, transport: new Simulator(), now: new Date(AS_OF) });
     assert.ok(dir.startsWith(out));
-    assert.equal(FactsFile.parse(JSON.parse(readFileSync(join(dir, FACTS_FILE), "utf8"))).facts.length, ASSUMPTIONS.length);
+    // The four fill-rate readings follow the assumptions (DECISIONS.md 802).
+    assert.equal(FactsFile.parse(JSON.parse(readFileSync(join(dir, FACTS_FILE), "utf8"))).facts.length, ASSUMPTIONS.length + 4);
     assert.equal(fact(facts, "settings.ai").outcome, "not_checked");
     assert.equal(fact(facts, "object.scontrol").outcome, "confirmed");
   });

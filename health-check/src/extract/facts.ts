@@ -32,8 +32,8 @@ export type Fact = {
   outcome: FactOutcome;
   /** Why, in a sentence: what was or wasn't there. */
   detail: string;
-  /** What was seen, by the names we assume only. A field's value is its type, or null when it isn't there. */
-  observed: Record<string, boolean | string | null>;
+  /** What was seen, by the names we assume only. A field's value is its type, or null when it isn't there. A count, for `hc facts`' fill-rate readings (DECISIONS.md 802). */
+  observed: Record<string, boolean | string | number | null>;
   affects: string[];
 };
 
@@ -45,6 +45,8 @@ export type Facts = {
   facts: Fact[];
   /** Calls the step made, so its cost is on record (rule 9). */
   calls: number;
+  /** Of those, the calls `hc facts`' fill-rate readings made (DECISIONS.md 802). A run never makes them. */
+  fillRateCalls?: number;
 };
 
 const listed = (items: string[]): string => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
