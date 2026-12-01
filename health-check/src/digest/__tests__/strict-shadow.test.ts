@@ -334,7 +334,13 @@ describe("the shadow changes nothing a run serves, stores or decides", () => {
       assert.match(line, idsAndCounts, line);
       assert.doesNotMatch(line, /Acme|Holdings|Stage9|4,321|9,876|of 12/);
     }
-    assert.match(lines[1]!, /\bother 1\b/);
+    // The planted owner is counted under "other"; past 100 owners the line names the 99 most and adds the rest there too (DECISIONS.md 812).
+    const tally = new Map<string, number>();
+    for (const f of shadow.figures) tally.set(f.ruleId, (tally.get(f.ruleId) ?? 0) + 1);
+    const ranked = [...tally.values()].sort((a, b) => b - a);
+    const folded = ranked.length + 1 > 100 ? ranked.slice(99).reduce((n, x) => n + x, 0) : 0;
+    assert.match(lines[1]!, new RegExp(`\\bother ${1 + folded}\\b`));
+    assert.ok(lines[1]!.split(", ").length <= 100);
     // Past the ceiling, were strict enforced, the run would be held.
     assert.match(shadowLines("hc-run", { ...shadow, untraced: 11, byKind: { summary: { checked: 11, untraced: 11 } } }, { masks: 0, held: null })[0]!, /would hold: yes\.$/);
   });

@@ -15,6 +15,7 @@ import type { StoredSummaries, SummariesToSave } from "../handbook/summary-row.t
 import type { RunDigest } from "../schemas/digest.ts";
 import type { RunLosses } from "./release.ts";
 import type { WorkerAtRun } from "./at-run.ts";
+import type { StrictShadowAtRun } from "./strict-at-run.ts";
 
 // What the worker takes from the queue, and what it needs from the console's
 // database. Jobs carry ids only (the contract with the console, lane C2), so
@@ -432,6 +433,15 @@ export interface WorkerStore {
    * on either way. A store without it records nothing.
    */
   recordRunWorker?(runId: string, worker: WorkerAtRun): Promise<boolean>;
+  /**
+   * The strict check's shadow as this delivery worked it out (DECISIONS.md 812),
+   * into the run row's "strictShadow" column, replacing what an earlier delivery
+   * wrote: ids and counts, or the failure's word. A courtesy: never throws.
+   * False when the console has no such column yet (its migration 20261223 not
+   * applied), or the write failed; the run goes on either way. Never called on
+   * a consultant-led run. A store without it records nothing.
+   */
+  recordRunStrictShadow?(runId: string, record: StrictShadowAtRun): Promise<boolean>;
 
   loadConnectJob(linkId: string): Promise<ConnectJobInput | null>;
   /**

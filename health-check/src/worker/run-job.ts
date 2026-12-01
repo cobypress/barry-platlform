@@ -29,7 +29,9 @@ import { recalibrateForRunAgain, type Recalibrated } from "./connect-job.ts";
 import { CalibrationUnsettled, nameCurrencyBeforeRun } from "./name-currency.ts";
 import { setStagesBeforeRun } from "./stage-answer.ts";
 import { checkedDigest, type CheckedDigest } from "../digest/checked.ts";
-import { shadowLines, STRICT_SHADOW_FILE } from "../digest/strict.ts";
+import { linesOf, shadowSummary, STRICT_SHADOW_FILE } from "../digest/strict.ts";
+import { shadowFailedWord } from "../digest/strict-ids.ts";
+import { StrictShadowAtRun } from "./strict-at-run.ts";
 import { NAMED_VALUES_FILE, NOT_FIGURES_FILE, type NamedValues, type NotFigures } from "../engine/named.ts";
 import { checkSections, decidePulse, decideRelease, lossesOf, SHOWABLE_PULSE_HOLDS, type PulseDecision, sameAsLast, SERVER_FAULT_CODES, type ReleaseDecision, type RunLosses, type SameAsLast } from "./release.ts";
 import { letGoAfterRun, type SeenRun } from "./scan-release.ts";
@@ -718,7 +720,9 @@ async function runLocked(runId: string, deps: WorkerDeps, attempt: Attempt, seen
     const checkedPulse = gatedPulse ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures }) : null;
     // What the strict check would have masked, in shadow (DECISIONS.md 768): counts in the log, the figures in the run folder, nothing else.
     const shadowFor = checkedOne ?? checkedPulse;
-    keepStrictShadow(dir, runId, shadowFor?.strictShadow, log, shadowFor ? { masks: shadowFor.masks, held: shadowFor.held } : undefined);
+    const shadowRecord = keepStrictShadow(dir, runId, shadowFor?.strictShadow, log, shadowFor ? { masks: shadowFor.masks, held: shadowFor.held } : undefined, now().toISOString());
+    // And its ids and counts on the run's row, for staff (DECISIONS.md 812): after the file, never on a consultant-led run.
+    await noteStrictShadow(runId, shadowRecord, deps);
     const digest = input.run.product === "pulse" ? (checkedPulse ? checkedPulse.digest : digestOf(runId, () => buildDigest({ report, pseudonyms, inventory, madeAt: now().toISOString() }), log)) : (checkedOne?.digest ?? null);
     const sections = outputs.flatMap((o) => o.sections);
     // The engine's own, without any survey metric: those go apart, in a savepoint of their own.
@@ -816,19 +820,33 @@ export function namedValuesOf(dir: string): NamedValues {
 
 /**
  * The strict shadow's counts as one log line, and its figures in the run folder's
- * strict-shadow.json (DECISIONS.md 768): never the digest, never the store, never
- * shown. A shadow that failed is logged once, by the error's name; nothing here
- * can cost the run anything.
+ * strict-shadow.json (DECISIONS.md 768): never the digest, never shown. A shadow
+ * that failed is logged once, by the error's name; nothing here can cost the run
+ * anything. Gives back the run row's record (812), made from the same summary as
+ * the lines: the counts once the lines are said, or the failure's word as the
+ * line gives it; null where no shadow was worked out (a consultant-led run).
  */
-export function keepStrictShadow(dir: string, runId: string, shadow: CheckedDigest["strictShadow"], log: (line: string) => void, current?: { masks: number; held: string | null }): void {
-  if (!shadow) return;
+export function keepStrictShadow(dir: string, runId: string, shadow: CheckedDigest["strictShadow"], log: (line: string) => void, current?: { masks: number; held: string | null }, at: string = new Date().toISOString()): StrictShadowAtRun | null {
+  if (!shadow) return null;
+  let record: StrictShadowAtRun | null = null;
   try {
     if (!shadow.ok) {
+      const failed = shadowFailedWord(shadow.failed);
+      record = StrictShadowAtRun.parse({ version: 1, at, failed });
+      log(`Run ${runId}: the strict check (shadow) couldn't be worked out (${failed}), and the run went on without it.`);
       rmSync(join(dir, STRICT_SHADOW_FILE), { force: true });
-      return log(`Run ${runId}: the strict check (shadow) couldn't be worked out (${shadow.failed}), and the run went on without it.`);
+      return record;
     }
-    for (const line of shadowLines(runId, shadow.shadow, current)) log(line);
+    const summary = shadowSummary(shadow.shadow, current);
+    for (const line of linesOf(runId, summary)) log(line);
+    // Checked against the schema the console reads; one it couldn't read is said below as the failure it is.
+    const parsed = StrictShadowAtRun.safeParse({ version: 1, at, ...summary });
+    if (parsed.success) record = parsed.data;
     writeFileSync(join(dir, STRICT_SHADOW_FILE), `${JSON.stringify(shadow.shadow, null, 2)}\n`, { mode: 0o600 });
+    if (!parsed.success) {
+      log(`Run ${runId}: the strict check (shadow) couldn't be recorded on the run (invalid), and the run went on without it.`);
+      return { version: 1, at, failed: "invalid" };
+    }
   } catch (err) {
     // An earlier delivery's file never stands in for this one's.
     try {
@@ -836,7 +854,36 @@ export function keepStrictShadow(dir: string, runId: string, shadow: CheckedDige
     } catch {
       // Nothing more to do: the log says it wasn't kept.
     }
-    log(`Run ${runId}: the strict check (shadow) couldn't be kept (${err instanceof Error ? err.name : typeof err}), and the run went on without it.`);
+    const failed = shadowFailedWord(err instanceof Error ? err.name : typeof err);
+    log(`Run ${runId}: the strict check (shadow) couldn't be kept (${failed}), and the run went on without it.`);
+    // Counts already said in the log stay the record; otherwise the failure's word, as this line gives it.
+    return record ?? { version: 1, at, failed };
+  }
+  return record;
+}
+
+/**
+ * The shadow's record on the run's row (DECISIONS.md 812), raced against the
+ * same timer as the worker's own row. A courtesy: never throws, and a store
+ * without the column says so itself and the run goes on.
+ */
+async function noteStrictShadow(runId: string, record: StrictShadowAtRun | null, deps: WorkerDeps): Promise<void> {
+  if (!record || !deps.store.recordRunStrictShadow) return;
+  const log = deps.log ?? (() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = deps.deliveryWriteMs ?? DELIVERY_WRITE_MS;
+  const timedOut = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), limit);
+  });
+  try {
+    const write = deps.store.recordRunStrictShadow(runId, record);
+    write.catch(() => {});
+    if ((await Promise.race([write, timedOut])) === "timeout") log(`Run ${runId}'s record of the strict check's shadow wasn't saved within ${limit / 1000} seconds, so the run went on without it.`);
+  } catch {
+    // Only our own words: the error's text could name a value.
+    log(`Run ${runId}'s record of the strict check's shadow couldn't be saved, so the run went on without it.`);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
