@@ -1693,7 +1693,7 @@ const SIGNED_OFF: string[] = [
   "src/domains/historic-pipeline/metrics.ts: n",
   "src/domains/historic-pipeline/metrics.ts: open.length",
   "src/domains/historic-pipeline/metrics.ts: outcome",
-  "src/domains/historic-pipeline/metrics.ts: pct(missingAmount, decided.length)",
+  "src/domains/historic-pipeline/metrics.ts: missingAmountPct",
   "src/domains/historic-pipeline/metrics.ts: salesCycleAssumptionDays",
   "src/domains/historic-pipeline/metrics.ts: slipped.length",
   "src/domains/historic-pipeline/metrics.ts: unusable",
