@@ -40,10 +40,20 @@ export type Progress = {
    * Rules with an issue now that the earlier run never checked (no issue or pass
    * there), listed apart so they don't read as the org getting worse
    * (DECISIONS.md 673). Only PMD's groups take this path, and a rule the earlier
-   * run couldn't measure for want of which closed stages are lost (756); every
-   * other rule compares as before. Optional, so a comparison stored before it reads as before.
+   * run couldn't measure for want of which closed stages are lost (756), a rule
+   * with no finding there that it didn't list as run (779), and an issue that
+   * would otherwise be new under a rule every earlier reading of which was not
+   * measurable (809). Optional, so a comparison stored before it reads as before.
    */
   newlyMeasured?: RuleChange[];
+  /**
+   * The rules in newlyMeasured whose every earlier finding was not measurable: the earlier run ran the check and
+   * couldn't make it, so what it finds now is found for the first time, never new (DECISIONS.md 809), told by the
+   * earlier readings' status, never their words. The note then says we could check them for the first time, and the
+   * raw notes list them under a heading of their own. Set wherever newlyMeasured is, empty where none is of that kind.
+   * Absent on a comparison made before 809: the note and the raw notes are then as they were.
+   */
+  unmeasuredBefore?: string[];
   /**
    * Issues the earlier run raised that pass now only because we loosened the rule
    * since (DECISIONS.md 732): out of every count, said once. Optional, so a
@@ -167,6 +177,8 @@ const MEASURED_LATER = UNSCORED_RULES;
  * with nothing earlier to compare, as the portal says, never new.
  */
 const UNSPLIT_THEN = /^Salesforce's setting can't tell lost from no decision for:/;
+/** Whether the earlier run held findings for a rule and every one was not measurable, for any reason, at any version (DECISIONS.md 809). */
+const allUnmeasured = (then: Finding[]): boolean => then.length > 0 && then.every((f) => f.status === "not_measurable");
 const unsplitThen = (then: Finding[]): boolean =>
   then.length > 0 && then.every((f) => f.status === "not_measurable") && then.some((f) => UNSPLIT_THEN.test(f.notMeasurableReason ?? ""));
 
@@ -327,6 +339,10 @@ export function compareWithBaseline(baseline: ProgressSide, current: ProgressSid
     else if (then.length > 0 && then.every((p) => (p.status === "passed" || p.status === "not_measurable") && nowIssues.every((i) => wentBack(p.ruleVersion, i.ruleVersion)))) changedBack.push(change(ruleId, nowIssues));
     // Passed then, raised now only because we tightened the rule since: open, never new (DECISIONS.md 754).
     else if (foundByStricterCheck(then, nowIssues, ruleId, current.ownCalls)) stricter.push(change(ruleId, nowIssues));
+    // Every earlier reading not measurable: the earlier run ran the check and couldn't make it, so the issue is found
+    // for the first time, never new, on every kind of run (DECISIONS.md 809). Last, so nothing already not new moves,
+    // and a rule with any earlier issue or pass, even beside unmeasured segments, compares as before.
+    else if (allUnmeasured(then)) newlyMeasured.push(change(ruleId, nowIssues));
     else added.push(change(ruleId, nowIssues));
   }
   const domains = [...new Set([...baseline.scores, ...current.scores].map((s) => s.domain))];
@@ -344,7 +360,8 @@ export function compareWithBaseline(baseline: ProgressSide, current: ProgressSid
     added,
     unknown,
     // Only when there are some, so a comparison without them is as it was.
-    ...(newlyMeasured.length ? { newlyMeasured } : {}),
+    // Which of them the earlier run ran and couldn't measure (DECISIONS.md 809), by its readings' status.
+    ...(newlyMeasured.length ? { newlyMeasured, unmeasuredBefore: [...new Set(newlyMeasured.map((c) => c.ruleId).filter((id) => allUnmeasured(before.get(id) ?? [])))] } : {}),
     // Which of them this run reads at a version it shows and doesn't score (DECISIONS.md 806), by that reading's version.
     ...(ruleChanged.length ? { ruleChanged, changedUnscored: ruleChanged.filter((c) => (now.get(c.ruleId) ?? []).some((f) => f.status === "passed" && unscoredVersion(f))).map((c) => c.ruleId) } : {}),
     ...(stricter.length ? { stricter } : {}),
@@ -532,6 +549,30 @@ export function changedKinds(p: Pick<Progress, "ruleChanged" | "changedUnscored"
  * a version we score. Any one unscored, or a comparison that can't say (made before 806), takes the plainer form, which
  * is true of both kinds.
  */
+/**
+ * The issues found for the first time in their two kinds (DECISIONS.md 809): under a check the earlier run didn't run,
+ * then under one it ran and couldn't measure. A comparison made before 809 can't tell them apart, so all are in the
+ * first, as its raw notes listed them.
+ */
+export function firstKinds(p: Pick<Progress, "newlyMeasured" | "unmeasuredBefore">): [RuleChange[], RuleChange[]] {
+  const unmeasured = new Set(p.unmeasuredBefore ?? []);
+  const all = p.newlyMeasured ?? [];
+  return [all.filter((c) => !unmeasured.has(c.ruleId)), all.filter((c) => unmeasured.has(c.ruleId))];
+}
+
+/**
+ * The note on the issues found for the first time (DECISIONS.md 673, 809): the approved sentence where every one is
+ * under a check the earlier run didn't run; where any is under one it ran and couldn't measure, the same sentence with
+ * "checked" made "could check", for the whole group. The approved sentence has one form for any count, so this does too.
+ */
+export const firstTimeNote = (p: Pick<Progress, "newlyMeasured" | "unmeasuredBefore">): string | null => {
+  const n = p.newlyMeasured?.length ?? 0;
+  if (!n) return null;
+  return firstKinds(p)[1].length
+    ? `We could check ${n} more for the first time, so they aren't counted as new. The raw notes list them.`
+    : `We checked ${n} more for the first time, so they aren't counted as new. The raw notes list them.`;
+};
+
 export const changedPassNow = (p: Pick<Progress, "ruleChanged" | "changedUnscored">): boolean => p.changedUnscored !== undefined && p.changedUnscored.length === 0;
 
 /**
@@ -588,7 +629,8 @@ export function progressFigures(p: Progress): number[] {
   const storage = comparedStorage(p).flatMap((k) => [k.then.used, k.then.max, k.now.used, k.now.max, Math.abs(k.now.used - k.then.used), ...(k.average === null ? [] : [k.average])]);
   // "The two health checks'" reads as a figure, so the sentence that says it carries its 2.
   const notCompared = p.storage && "notCompared" in p.storage && p.storage.notCompared === "not_alike" ? [2] : [];
-  const firstTime = p.newlyMeasured?.length ? [p.newlyMeasured.length] : [];
+  // The note's count, and each raw-notes heading's where the two kinds are printed apart (DECISIONS.md 809).
+  const firstTime = p.newlyMeasured?.length ? [p.newlyMeasured.length, ...firstKinds(p).map((k) => k.length).filter((n) => n > 0)] : [];
   // The note's count, and each raw-notes heading's where the two kinds are printed apart (DECISIONS.md 806).
   const changedCheck = p.ruleChanged?.length ? [p.ruleChanged.length, ...changedKinds(p).map((k) => k.length).filter((n) => n > 0)] : [];
   const stricterCheck = p.stricter?.length ? [p.stricter.length] : [];
