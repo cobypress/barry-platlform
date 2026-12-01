@@ -8,8 +8,8 @@ import { Calibration } from "../../schemas/calibration.ts";
 import { stageMap } from "../../domains/historic-pipeline/cohort.ts";
 
 // Which closed, not-won stages are lost and which no decision on an automatic
-// calibration (DECISIONS.md 756): the customer's answer, and behind
-// HC_STAGE_NAMES the name rule, below a person's word and Salesforce's flags.
+// calibration (DECISIONS.md 756): the customer's answer, and the name rule
+// (unconditional since 781), below a person's word and Salesforce's flags.
 
 const ORG = "00D000000000001AAA";
 const AT = "2026-11-25T09:00:00.000Z";

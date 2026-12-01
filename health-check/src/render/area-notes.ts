@@ -32,7 +32,7 @@ export function withWholeNotes(report: Pick<BuiltReport, "input">, rows: Scoreca
   });
 }
 
-/** An unscored area's reason as this run's full report lists it: as the digest shows it, with the switch on. */
+/** An unscored area's reason as this run's full report lists it: as the digest shows it. */
 export function listedReason(report: Pick<BuiltReport, "input">, domain: string, reason: string, pseudonyms: Pseudonymiser | undefined): string {
   return areaReasonsOn(report) ? areaReasonShown(report, domain, reason, pseudonyms ?? new Pseudonymiser()) : reason;
 }

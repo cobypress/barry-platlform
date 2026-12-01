@@ -15,8 +15,8 @@ import { createJobHandler } from "../worker.ts";
 import { baseDeps, consoleRun, RUN_ID, runInput, syntheticConnection } from "./helpers.ts";
 
 // A saved automatic calibration's closed stages set again when its run starts
-// afresh (DECISIONS.md 756): the customer's newest answer and, with
-// HC_STAGE_NAMES on, the name rule, through one guarded write of the stages
+// afresh (DECISIONS.md 756): the customer's newest answer and the name rule
+// (unconditional since 781), through one guarded write of the stages
 // only, never on a person's calibration, and reading no Salesforce.
 
 const ORG15 = ORG_ID.slice(0, 15);

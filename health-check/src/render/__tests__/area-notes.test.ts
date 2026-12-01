@@ -17,11 +17,11 @@ import { loadRun } from "../render-run.ts";
 import { renderReleased, type ApprovedRun } from "../render-released.ts";
 import type { ReportSection, SectionVersion } from "../../schemas/index.ts";
 
-// An unscored area's reason in the documents of a run analysed with
-// HC_AREA_REASONS on (DECISIONS.md 769): the scorecard chart prints a whole
+// An unscored area's reason in the documents of a run analysed with the areas'
+// own reasons (DECISIONS.md 769; every analysis since 781): the scorecard chart prints a whole
 // sentence or nothing, never one cut; the full report lists every area the score
 // leaves out with its reason whole, paginated as that list already is; the
-// documents' own number and fit checks pass. Any other run's documents are as before.
+// documents' own number and fit checks pass. A run analysed before 781, without the marker, renders as it did.
 
 const recorded = await runFromRecording({ answers: loadAnswers(), modules: ALL_MODULES, log: () => {} });
 const extracts = loadExtracts(recorded.dir);

@@ -396,7 +396,7 @@ const SIGNED_OFF: string[] = [
   "src/domains/activity/index.ts: dimensionWords(hotspots[0]!.dimension)",
   "src/domains/activity/index.ts: dimensionWords(worst.dimension)",
   "src/domains/current-pipeline/index.ts: dimensionWords(worst!.dimension)",
-  // cur.stuck-in-stage 4 (HC_STUCK_UNSCORED, DECISIONS.md 778), each read in review: version 2's counts and the
+  // cur.stuck-in-stage 4 (DECISIONS.md 778; the check since 781), each read in review: version 2's counts and the
   // calibration's minimum (typed numbers), its lead and left-out sentences (said made), plural over our literal noun.
   "src/domains/current-pipeline/index.ts: ctx.calibration.minSample",
   "src/domains/current-pipeline/index.ts: left",
@@ -405,7 +405,8 @@ const SIGNED_OFF: string[] = [
   "src/domains/current-pipeline/index.ts: read.n",
   "src/domains/current-pipeline/index.ts: read.rate",
   "src/domains/current-pipeline/index.ts: note",
-  // cur.stuck-in-stage 3 (HC_STUCK_EXPECTED, DECISIONS.md 777), each read in review: typed numbers the rule works out
+  // Signed off with cur.stuck-in-stage 3 (DECISIONS.md 777), each read in review; version 3 went in 781 and these are what
+  // the file's other checks still interpolate of the same kinds: typed numbers the rule works out
   // (counts, rounded shares, the calibration's minimum), sentences said made (the lead, left-out, total and segment
   // sentences and their helpers, the scope label), plural over our literal noun, and the dimension's name as version 2's.
   "src/domains/current-pipeline/index.ts: n",
@@ -867,7 +868,7 @@ const SIGNED_OFF: string[] = [
   "src/domains/account-engagement/index.ts: plural(synced, \"lead\")",
   "src/domains/account-engagement/index.ts: plural(synced, \"lead\")",
   "src/domains/account-engagement/index.ts: queued",
-  // The case status paths (DECISIONS.md 776), behind HC_CASE_PATHS. Numbers: counts, rates, days and constants the rules work out, each typed number;
+  // The case status paths (DECISIONS.md 776; the engine since 781). Numbers: counts, rates, days and constants the rules work out, each typed number;
   // sentences said made (daySaid, periodSaid, daysSaid, plural over literal nouns, dimensionWords of our names or org words, lead, hidden,
   // lineSaid, openSaid, timesSaid, who, few, within, unit, NOT_A_CAUSE, and `what`, a Said parameter every caller passes said`…`).
   'src/domains/service/paths.ts: FAR_MIN',
@@ -1082,7 +1083,7 @@ const SIGNED_OFF: string[] = [
   'src/domains/service/paths.ts: within',
   // lead funnel (DECISIONS.md 657).
   // Numbers: counts, rates, limits and constants the rule works out (each typed number).
-  // The lead journey (DECISIONS.md 770), behind HC_LEAD_JOURNEY. Numbers: counts, rates, days and constants the rules work out, each typed number;
+  // The lead journey (DECISIONS.md 770; the engine since 781). Numbers: counts, rates, days and constants the rules work out, each typed number;
   // sentences said made (daySaid, periodSaid, plural over literal nouns, andList of org words, stillOpen, who, within, NOT_A_CAUSE, smallestTellable's number).
   "src/domains/lead-funnel/journey.ts: daySaid(from)",
   'src/domains/lead-funnel/journey.ts: plural(early, "lead")',

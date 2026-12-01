@@ -15,7 +15,7 @@ import { Simulator, type SimulatorOptions } from "../../testing/simulator.ts";
 import type { Transport } from "../../salesforce/transport.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 
-// An automatic run with the lead journey on (HC_LEAD_JOURNEY, DECISIONS.md 770),
+// An automatic run with the lead journey (DECISIONS.md 770; the engine since 781),
 // end to end through the real reads, analysis and digest check: released with
 // nothing unmarked or unmatched, a lead source served as the org's words, and
 // the stored insight in the run folder and nowhere a customer reads.

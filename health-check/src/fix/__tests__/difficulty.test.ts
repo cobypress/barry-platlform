@@ -28,8 +28,7 @@ import { Pseudonymiser } from "../../privacy/pseudonymiser.ts";
 // hours and its rule's fix complexity, never lower than the hours' band, and
 // nothing at all where there are no hours.
 
-// With the lead journey's rules (HC_LEAD_JOURNEY, DECISIONS.md 770), which the table declares though they run only with the switch on.
-// And the case status paths' (HC_CASE_PATHS, DECISIONS.md 776), on the same terms.
+// With the lead journey's rules (DECISIONS.md 770) and the case status paths' (776), part of the modules since 781.
 const rules = ALL_MODULES.flatMap((m) => m.rules);
 const readFindings = (dir: string): Finding[] => (JSON.parse(readFileSync(join(dir, "findings.json"), "utf8")) as unknown[]).map((f) => Finding.parse(f));
 const { dir } = await runFromRecording({ answers: loadAnswers(), modules: ALL_MODULES });

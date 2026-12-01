@@ -17,9 +17,9 @@ import { loadAnswers, syntheticProvider } from "../../testing/replay.ts";
 import { Simulator, type SimulatorOptions } from "../../testing/simulator.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 
-// An area we couldn't score says why from its own checks' reasons, behind
-// HC_AREA_REASONS (DECISIONS.md 769). Off, every area reads as before. On, the
-// reason is the checks' own sentence, said once, or two short ones, or the first
+// An area we couldn't score says why from its own checks' reasons (DECISIONS.md
+// 769; every analysis since 781). A run analysed before, without the marker, reads
+// as it did. The reason is the checks' own sentence, said once, or two short ones, or the first
 // and a pointer to the rest; "too little" keeps its sentence and adds the reason
 // most unmeasured checks give. The edition's reason leads; no reason is made up;
 // the digest marks each part as its check's reason is marked, so an automatic
@@ -167,7 +167,7 @@ describe("the real run's three areas, constructed on the synthetic org's automat
     assert.deepEqual(spansOf(c.digest!, "activity"), ["Closed Lost", "Closed Lost - No Budget", "Closed No Decision"]);
   });
 
-  test("released as before, switch on and off: nothing held, unmarked, untraced or masked; the score's caveat unchanged", () => {
+  test("released as before, with the areas' reasons and as a run analysed without them: nothing held, unmarked, untraced or masked; the score's caveat unchanged", () => {
     for (const [name, c] of [["real", real], ["thin", thin], ["plain", plain]] as const) {
       const on = checked(c, c.on);
       const off = checked(c, c.off);
@@ -206,7 +206,7 @@ describe("the real run's three areas, constructed on the synthetic org's automat
   });
 });
 
-describe("every unscored area on an automatic run, with the switch on (DECISIONS.md 769)", () => {
+describe("every unscored area on an automatic run (DECISIONS.md 769)", () => {
   const REASONS = ["The org reported no limits.", refusalSentence("Account", "no_permission")];
   const unreadable = (value: unknown, reason: string): unknown => {
     const v = value as Record<string, unknown>;

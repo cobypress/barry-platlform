@@ -49,7 +49,7 @@ export async function setStagesBeforeRun(o: { runId: string; input: RunJobInput;
   // With no saved stages nothing new can be checked, so nothing is added; a model's readings go where no model can read now.
   const byModel = stageModelOn(deps) && input.run.product === "barometer";
   const set = org ? withMachineStages(c, org, answer) : withoutModel(c, byModel);
-  if (!org) log(`Automatic run ${runId} has no saved stages to check its closed stages against, so ${set.changed ? "only the readings from stage names were taken out" : "they are left as its calibration has them"}.`);
+  if (!org) log(`Automatic run ${runId} has no saved stages to check its closed stages against, so ${set.changed ? "only the model's readings were taken out" : "they are left as its calibration has them"}.`);
   // Below every other word, the model reads only what is still undecided, reusing what it read before while the stage's label is unchanged (DECISIONS.md 766).
   const model = org && byModel ? await modelStages({ runId, org, decided: new Set(set.stages.map((s) => s.name)), previous: c.stages, previousUnsure: c.modelUnsure, client: deps.narrative, log }) : null;
   const read = model?.stages ?? [];

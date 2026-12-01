@@ -22,8 +22,8 @@ import { createJobHandler } from "../worker.ts";
 import { baseDeps, consoleRun, RUN_ID, runInput, syntheticConnection } from "./helpers.ts";
 
 // A model reads the closed, not-won stages the word list leaves undecided
-// (DECISIONS.md 766), behind HC_STAGE_NAMES_MODEL with HC_STAGE_NAMES on and
-// HC_STAGE_NAMES_MODEL_CONSOLE "ready": only a name whose every word is on the
+// (DECISIONS.md 766), wherever the worker has Claude set up (781; with no client
+// the word list alone decides): only a name whose every word is on the
 // fixed vocabulary goes, one stage a call, any answer but a plain one leaves
 // the stage undecided, a reading and an "unsure" are kept while the label
 // holds, it ranks below a person, Salesforce, the customer and the word rule,
