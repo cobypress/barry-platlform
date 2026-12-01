@@ -61,7 +61,7 @@ const listed = (items: Array<string | number>): string => (items.length <= 1 ? S
 type Reading = { id: string; question: string; says: string };
 
 const READINGS = {
-  charge: { id: "fill-cost.batch-charge", question: "fill-cost.a", says: "Salesforce charges a composite batch of five queries as five calls against the daily API limit, as the engine charges it (DECISIONS.md 609)." },
+  charge: { id: "fill-cost.batch-charge", question: "fill-cost.a", says: "Salesforce charges a composite batch of five queries as five calls against the daily API limit, as the engine charges it." },
   size: { id: "fill-cost.query-size", question: "fill-cost.b", says: "Salesforce accepts 100, 200 and all of an object's countable fields' counts in one query sent as a composite subrequest." },
   fieldList: { id: "fill-cost.field-list", question: "fill-cost.c", says: "Tooling's EntityParticle lists the same fields as the describe for the core objects, with the same type and formula flag." },
   required: { id: "fill-cost.required-fields", question: "fill-cost.d", says: "A field the describe marks not nillable is counted on every record." },
