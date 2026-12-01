@@ -6,7 +6,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { buildTickets, buildWorkbook, FOR_REVIEW_NOTE, FOR_REVIEW_SHEET, loadActionLists, recordCounts } from "../../actions/index.ts";
 import { buildReport, type ReportInput } from "../../narrative/sections.ts";
 import { buildPlan, issuesOf } from "../../narrative/select.ts";
-import { loadRun } from "../../render/render-run.ts";
+import { EXECUTIVE_PAGES, loadRun } from "../../render/render-run.ts";
 import { renderRawNotesDocx } from "../../render/raw-notes-docx.ts";
 import { noLongerScored, progressPage, SCORE_MOVED_UNSCORED } from "../../render/progress.ts";
 import { renderContext } from "../../render/html.ts";
@@ -19,9 +19,10 @@ import type { Finding } from "../../schemas/index.ts";
 import { currentPipelineUnscoredModule, reviewRows, reviewTimes } from "../current-pipeline/index.ts";
 import { progressColumns, progressFigures, progressListed, progressTitles, PROGRESS_LISTED, type Progress, type RuleChange } from "../../progress/compare.ts";
 import { micrositePages } from "../../microsite/pages.ts";
-import { executiveHtml } from "../../render/executive.ts";
-import { fullReportHtml } from "../../render/full-report.ts";
-import { launchBrowser, layoutOf } from "../../render/pdf.ts";
+import { executiveHtml, executiveMaxPages } from "../../render/executive.ts";
+import { deckRangeFor, fullReportHtml } from "../../render/full-report.ts";
+import { launchBrowser, layoutOf, renderPdf } from "../../render/pdf.ts";
+import { carryOver } from "../../render/carry-over.ts";
 import { domainLabel } from "../../narrative/select.ts";
 import type { Score } from "../../schemas/index.ts";
 import type { Rule } from "../../engine/rule.ts";
@@ -394,6 +395,59 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
         assert.ok(slide.includes(`${longest.replace(/'/g, "&#39;")}`), deck);
         const layout = await layoutOf(browser!, `${parts[0]}${slide.replace(/<\/body>[\s\S]*$/, "")}</body></html>`, { minPages: 1, maxPages: 1 });
         assert.deepEqual(layout.problems, [], `${deck}: ${JSON.stringify(layout.problems)}`);
+      }
+    });
+  }
+
+  // Decision 783: where not one title a list fits the slide alone, the documents job's own call (printDocuments in
+  // render-run.ts: renderPdf, the whole deck, carry-over on) continues the notes on a second slide with no layout problem.
+  const ALL: Note[] = ["moves", "sentence", "unknown", "firstTime", "changed", "stricter", "storage"];
+  const heaviest: Array<[3 | 4, Note[]]> = [[3, ALL], [4, ALL], [4, ["moves", "unknown", "changed", "stricter", "storage"]]];
+  const NOTE_TEXT: Record<Note, string> = {
+    moves: "Biggest moves:",
+    sentence: SCORE_MOVED_UNSCORED,
+    unknown: "We can't tell yet for 99 more",
+    firstTime: "We checked 99 more for the first time",
+    changed: "We've changed how we check 99 of the earlier issues",
+    stricter: "We've made 99 of our checks stricter",
+    storage: "Data storage:",
+  };
+  for (const [lists, notes] of heaviest) {
+    test(`decision 783: ${lists} lists, ${notes.join(", ")}: through the documents job's call, every note once, the slide continued under its heading`, async () => {
+      const p = fullest(lists, notes);
+      const r = { ...report, progress: p };
+      const listed = progressListed(p);
+      assert.equal(listed, 1, "not one more title a list fits the slide alone");
+      assert.ok(progressFigures(p).includes(99 - listed));
+      for (const [deck, html, range] of [
+        ["executive", executiveHtml(r, loaded.pseudonyms), { min: EXECUTIVE_PAGES.min, max: executiveMaxPages(r) }],
+        ["full", fullReportHtml(r, loaded.pseudonyms), deckRangeFor(r.input.run)],
+      ] as const) {
+        const printed = await renderPdf(browser!, html, { minPages: range.min, maxPages: range.max, carryOver: true });
+        assert.deepEqual(printed.layout.problems, [], `${deck}: ${JSON.stringify(printed.layout.problems)}`);
+        // The same steps renderPdf takes, on a page kept open, to read what the slide and its continuation say.
+        const context = await browser!.newContext({ javaScriptEnabled: true, offline: true });
+        try {
+          const page = await context.newPage();
+          await page.setContent(html, { waitUntil: "load" });
+          await page.evaluate(() => document.fonts.ready.then(() => undefined));
+          await page.emulateMedia({ media: "print" });
+          await carryOver(page);
+          const texts = await page.evaluate(() => [...document.querySelectorAll("section.page")].map((el) => (el as HTMLElement).innerText));
+          const at = texts.findIndex((t) => t.includes("What has changed"));
+          const continued = texts.slice(at + 1).filter((t) => t.includes("What has changed, continued"));
+          if (deck === "full") assert.ok(continued.length >= 1, "the full report's slide is continued");
+          for (const t of continued) assert.ok(t.includes("Since your last health check"), `${deck}: the eyebrow on the continued slide`);
+          const slide = [texts[at]!, ...continued].join("\n");
+          const count = (needle: string) => slide.split(needle).length - 1;
+          for (const n of notes) assert.equal(count(NOTE_TEXT[n]), 1, `${deck}: ${n} once`);
+          if (notes.includes("storage")) assert.equal(count("File storage:"), 1, `${deck}: storage once`);
+          assert.equal(count("Some of the change in money can come from the business itself"), 1, `${deck}: the money line once`);
+          assert.equal(count(longest), lists * listed, `${deck}: the titles shown are progressListed's`);
+          assert.equal(count(`And ${99 - listed} more in the raw notes.`), lists, `${deck}: the overflow the number check holds`);
+        } finally {
+          await context.close();
+        }
       }
     });
   }
