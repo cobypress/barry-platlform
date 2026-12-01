@@ -419,7 +419,8 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
   const items = (tag: string): RuleChange[] => Array.from({ length: 99 }, (_, i) => ({ ruleId: `${tag}.${i}`, title: longest, findingIds: [ids[i % ids.length]!] }));
   const areas = ["revenue_opportunities", "security", "adoption", "historic_pipeline"];
   // "sentence": the score-moved note on one area; "twoNotes": on two (786); "checks": the sentence that our checks changed (786).
-  type Note = "moves" | "sentence" | "twoNotes" | "unknown" | "firstTime" | "changed" | "stricter" | "storage" | "checks";
+  // "unscored": one of the changed checks read now at a version we show and don't score, so the plainer note (806).
+  type Note = "moves" | "sentence" | "twoNotes" | "unknown" | "firstTime" | "changed" | "unscored" | "stricter" | "storage" | "checks";
   const fullest = (lists: 3 | 4, notes: Note[]): Progress => {
     const has = new Set(notes);
     return {
@@ -431,6 +432,8 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
       unknown: has.has("unknown") ? items("u") : [],
       newlyMeasured: has.has("firstTime") ? items("m") : undefined,
       ruleChanged: has.has("changed") ? items("c") : undefined,
+      // Every changed check a scored pass, so the note at its longest ("and they pass now"), as measured for 782 (806).
+      changedUnscored: has.has("changed") ? (has.has("unscored") ? ["c.0"] : []) : undefined,
       stricter: has.has("stricter") ? items("s") : undefined,
       areas: has.has("moves") ? areas.map((domain, i) => ({ domain, before: 100, after: 10 + i })) : [],
       unscoredMoves: has.has("twoNotes") ? [areas[2]!, areas[3]!] : has.has("sentence") ? [areas[3]!] : undefined,
@@ -475,7 +478,7 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
   // Decision 786: every note now possible, two score-moved notes and the sentence that our checks changed among them.
   const ALL: Note[] = ["moves", "twoNotes", "unknown", "firstTime", "changed", "stricter", "storage", "checks"];
   const BEFORE_786: Note[] = ["moves", "sentence", "unknown", "firstTime", "changed", "stricter", "storage"];
-  const heaviest: Array<[3 | 4, Note[]]> = [[3, ALL], [4, ALL], [3, BEFORE_786], [4, BEFORE_786], [4, ["moves", "unknown", "changed", "stricter", "storage"]]];
+  const heaviest: Array<[3 | 4, Note[]]> = [[3, ALL], [4, ALL], [3, BEFORE_786], [4, BEFORE_786], [4, ["moves", "unknown", "changed", "stricter", "storage"]], [3, [...ALL, "unscored"]], [4, [...ALL, "unscored"]]];
   const NOTE_TEXT: Record<Note, string> = {
     moves: "Biggest moves:",
     sentence: SCORE_MOVED_UNSCORED,
@@ -484,6 +487,7 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
     unknown: "We can't tell yet for 99 more",
     firstTime: "We checked 99 more for the first time",
     changed: "We've changed how we check 99 of the earlier issues",
+    unscored: "We've changed how we check 99 of the earlier issues. We can't tell",
     stricter: "We've made 99 of our checks stricter",
     storage: "Data storage:",
   };
@@ -516,6 +520,8 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
           const slide = [texts[at]!, ...continued].join("\n");
           const count = (needle: string) => slide.split(needle).length - 1;
           for (const n of notes) assert.equal(count(NOTE_TEXT[n]), n === "twoNotes" ? 2 : 1, `${deck}: ${n} once`);
+          // The longest form where every changed check is a scored pass; never "pass now" beside an unscored one (806).
+          if (notes.includes("changed")) assert.equal(count("and they pass now"), notes.includes("unscored") ? 0 : 1, `${deck}: the note's form`);
           // The "Biggest moves" line names only the areas without a note of their own (786).
           if (notes.includes("twoNotes")) assert.equal(count(`${domainLabel(areas[2]!)} 100 to 12.`), 1, `${deck}: the third area in its own note`);
           if (notes.includes("storage")) assert.equal(count("File storage:"), 1, `${deck}: storage once`);

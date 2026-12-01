@@ -51,6 +51,14 @@ export type Progress = {
    */
   ruleChanged?: RuleChange[];
   /**
+   * The rules in ruleChanged whose later reading is a version shown and not scored (UNSCORED_VERSIONS, 778), told by
+   * that reading's rule and version, never its words (DECISIONS.md 806): the note then says nothing of passing, and
+   * the raw notes list them under a heading of their own. Set wherever ruleChanged is, empty where none is of that
+   * kind. Absent on a comparison made before 806, which can't say which kind each is: the note then takes the form
+   * true of both, and the raw notes list them as they did.
+   */
+  changedUnscored?: string[];
+  /**
    * Rules with an issue now that the earlier run passed, found only because we
    * tightened the rule since (DECISIONS.md 754): open, so in the open count, the
    * score, the plan and the value, but never new; said once. Only when there are any.
@@ -337,7 +345,8 @@ export function compareWithBaseline(baseline: ProgressSide, current: ProgressSid
     unknown,
     // Only when there are some, so a comparison without them is as it was.
     ...(newlyMeasured.length ? { newlyMeasured } : {}),
-    ...(ruleChanged.length ? { ruleChanged } : {}),
+    // Which of them this run reads at a version it shows and doesn't score (DECISIONS.md 806), by that reading's version.
+    ...(ruleChanged.length ? { ruleChanged, changedUnscored: ruleChanged.filter((c) => (now.get(c.ruleId) ?? []).some((f) => f.status === "passed" && unscoredVersion(f))).map((c) => c.ruleId) } : {}),
     ...(stricter.length ? { stricter } : {}),
     ...(changedBack.length ? { changedBack } : {}),
     ...(notRunNow.length ? { notRunNow } : {}),
@@ -508,6 +517,24 @@ export function checksChangedOf(p: Pick<Progress, "score" | "worth">, then: stri
 export const checksChangedSentence = (p: Pick<Progress, "checksChanged">): string | null => (p.checksChanged ? CHECKS_CHANGED[p.checksChanged] : null);
 
 /**
+ * The "we changed how we check" group in its two kinds (DECISIONS.md 806): those whose later reading is a scored pass,
+ * then those whose later reading is unscored. A comparison made before 806 can't tell them apart, so all are in the
+ * first, as its raw notes listed them.
+ */
+export function changedKinds(p: Pick<Progress, "ruleChanged" | "changedUnscored">): [RuleChange[], RuleChange[]] {
+  const unscored = new Set(p.changedUnscored ?? []);
+  const all = p.ruleChanged ?? [];
+  return [all.filter((c) => !unscored.has(c.ruleId)), all.filter((c) => unscored.has(c.ruleId))];
+}
+
+/**
+ * Whether the note may say the group passes now (DECISIONS.md 806): only where every one of them is known to pass at
+ * a version we score. Any one unscored, or a comparison that can't say (made before 806), takes the plainer form, which
+ * is true of both kinds.
+ */
+export const changedPassNow = (p: Pick<Progress, "ruleChanged" | "changedUnscored">): boolean => p.changedUnscored !== undefined && p.changedUnscored.length === 0;
+
+/**
  * How much room the notes under the slide's lists take, besides the line on money it always carries: one for the
  * biggest moves, each score-moved note (786), can't tell and first time; two for the changed checks, the stricter
  * checks and storage (one paragraph for both kinds), which run to two lines or more; the sentence that our checks
@@ -562,7 +589,8 @@ export function progressFigures(p: Progress): number[] {
   // "The two health checks'" reads as a figure, so the sentence that says it carries its 2.
   const notCompared = p.storage && "notCompared" in p.storage && p.storage.notCompared === "not_alike" ? [2] : [];
   const firstTime = p.newlyMeasured?.length ? [p.newlyMeasured.length] : [];
-  const changedCheck = p.ruleChanged?.length ? [p.ruleChanged.length] : [];
+  // The note's count, and each raw-notes heading's where the two kinds are printed apart (DECISIONS.md 806).
+  const changedCheck = p.ruleChanged?.length ? [p.ruleChanged.length, ...changedKinds(p).map((k) => k.length).filter((n) => n > 0)] : [];
   const stricterCheck = p.stricter?.length ? [p.stricter.length] : [];
   const notChecked = p.notRunNow?.length ? [p.notRunNow.length] : [];
   return [...pairs, ...changes, p.fixed.length, p.remaining.length, p.added.length, p.unknown.length, ...overflow, ...storage, ...notCompared, ...firstTime, ...changedCheck, ...stricterCheck, ...notChecked];

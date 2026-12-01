@@ -1,4 +1,4 @@
-import { compareWithBaseline, limitsReadAt, NOT_CHECKED_HEADING, progressDays, progressFigures, progressTitles, storageSentences, stricterHeading, unscoredMovesOf, worthFigures, checksChangedOf, checksChangedSentence, type Progress } from "../progress/compare.ts";
+import { changedKinds, compareWithBaseline, limitsReadAt, NOT_CHECKED_HEADING, progressDays, progressFigures, progressTitles, storageSentences, stricterHeading, unscoredMovesOf, worthFigures, checksChangedOf, checksChangedSentence, type Progress } from "../progress/compare.ts";
 import { passedOnMerit } from "../domains/scoring.ts";
 import { readFromNameNote } from "../connect/stage-outcomes.ts";
 import { factsText, type FactsSummary } from "../facts/summary.ts";
@@ -380,7 +380,9 @@ function progressText(p: Progress, currency: string): string {
     list("Checked for the first time", p.newlyMeasured ?? [], ", so not counted as new"),
     // Open issues this run didn't check, under the portal's approved heading (DECISIONS.md 780).
     list(NOT_CHECKED_HEADING, p.notRunNow ?? []),
-    list("Passing since we changed the check", p.ruleChanged ?? [], ", so not counted as fixed"),
+    // Apart by the later reading's kind (DECISIONS.md 806): a scored pass, or a version we show and don't score.
+    list("Passing since we changed the check", changedKinds(p)[0], ", so not counted as fixed"),
+    list("No longer scored since we changed the check", changedKinds(p)[1], ", so not counted as fixed or as open"),
     // Open, not new (DECISIONS.md 754): the heading is ours, made by said; the titles are the run's own.
     p.stricter?.length ? [stricterHeading(p.stricter.length), ...p.stricter.map((c) => c.title)].join("\n") : null,
     storageSentences(p).join("\n"),

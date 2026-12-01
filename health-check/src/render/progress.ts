@@ -1,6 +1,6 @@
 import type { BuiltReport } from "../narrative/sections.ts";
 import { domainLabel } from "../narrative/select.ts";
-import { BIGGEST_MOVES, checksChangedSentence, movedAreas, noLongerScoredIn, NOT_CHECKED_HEADING, progressColumns, progressListed, storageSentences, stricterNote } from "../progress/compare.ts";
+import { BIGGEST_MOVES, changedPassNow, checksChangedSentence, movedAreas, noLongerScoredIn, NOT_CHECKED_HEADING, progressColumns, progressListed, storageSentences, stricterNote } from "../progress/compare.ts";
 import { compactMoney } from "./format.ts";
 import type { Render } from "./html.ts";
 
@@ -24,6 +24,22 @@ export const SCORE_MOVED_UNSCORED = "This area's score moved partly because we n
 
 /** Whether the approved note is true of an area in this report (DECISIONS.md 780): see noLongerScoredIn. */
 export const noLongerScored = (report: BuiltReport, domain: string): boolean => noLongerScoredIn(report.input.baseline, report.teamFindings, domain);
+
+/**
+ * The note for issues that pass or are read differently only because we changed how we check them (DECISIONS.md 732,
+ * 778), said once. "Passes now" only where every one of them passes at a version we score; where any is read at a
+ * version we show and don't score, the owner's approved plainer sentence (1 December 2026, DECISIONS.md 806), true of
+ * both kinds, for the whole group.
+ */
+export function changedNote(n: number, passNow: boolean): string {
+  if (passNow)
+    return n === 1
+      ? "We've changed how we check one of the earlier issues, and it passes now. We can't tell from this whether it was fixed, so we don't count it as fixed or as open. The raw notes name it."
+      : `We've changed how we check ${n} of the earlier issues, and they pass now. We can't tell from this whether they were fixed, so we don't count them as fixed or as open. The raw notes name them.`;
+  return n === 1
+    ? "We've changed how we check one of the earlier issues. We can't tell from this whether it was fixed, so we don't count it as fixed or as open. The raw notes name it."
+    : `We've changed how we check ${n} of the earlier issues. We can't tell from this whether they were fixed, so we don't count them as fixed or as open. The raw notes name them.`;
+}
 
 /** Empty unless the run re-checks an earlier one. */
 export function progressPage(r: Render, report: BuiltReport): string {
@@ -58,9 +74,7 @@ export function progressPage(r: Render, report: BuiltReport): string {
   const firstTime = p.newlyMeasured?.length ? `<p class="note">${r.t(`We checked ${p.newlyMeasured.length} more for the first time, so they aren't counted as new. The raw notes list them.`)}</p>` : "";
   // Passes after we loosened the check aren't fixes (DECISIONS.md 732): said once a comparison, never counted.
   const n = p.ruleChanged?.length ?? 0;
-  const changedCheck = n
-    ? `<p class="note">${r.t(n === 1 ? "We've changed how we check one of the earlier issues, and it passes now. We can't tell from this whether it was fixed, so we don't count it as fixed or as open. The raw notes name it." : `We've changed how we check ${n} of the earlier issues, and they pass now. We can't tell from this whether they were fixed, so we don't count them as fixed or as open. The raw notes name them.`)}</p>`
-    : "";
+  const changedCheck = n ? `<p class="note">${r.t(changedNote(n, changedPassNow(p)))}</p>` : "";
   // Issues only a stricter check found are open, not new (DECISIONS.md 754): said once a comparison, counted open only.
   const stricter = p.stricter?.length ? `<p class="note">${r.t(stricterNote(p.stricter.length))}</p>` : "";
   // One paragraph for both kinds, so the slide keeps its room (DECISIONS.md 501).
