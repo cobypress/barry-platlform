@@ -10,8 +10,8 @@ One orchestrator runs both.
 
 | Repo | Path | Working branch | Ships by |
 | --- | --- | --- | --- |
-| Engine and worker | `Black Cloud/barry-platlform`, code in `health-check/` | `health-check` | Coby pushes `health-check`; Render deploys the worker |
-| Console | `Black Cloud/blackcloud-next`, code in `lib/health-check`, `app/internal/health-check`, `app/barometer-scan`, `e2e/health-check`, `migrations/` | `health-check` | A release branch `hc/release-N` from `main` with `health-check` merged; Coby pushes it to `main`; Vercel deploys |
+| Engine and worker | `Black Cloud/barry-platlform`, code in `health-check/` | `health-check` | The orchestrator pushes `health-check` once a lane is reviewed and gated; Render deploys the worker |
+| Console | `Black Cloud/blackcloud-next`, code in `lib/health-check`, `app/internal/health-check`, `app/barometer-scan`, `e2e/health-check`, `migrations/` | `health-check` | `origin/main` merged into `health-check`, gated, then pushed by the orchestrator as `main` and `health-check`; Vercel deploys |
 
 Worktrees go in `Black Cloud/worktrees/<lane>-<slug>`, one branch each, named `hc/<slug>`. The orchestrator merges into the working branches. It never commits on `main`.
 
@@ -84,8 +84,7 @@ When unsure, it's high risk.
 
 Only this list waits for him. Blocked work is parked in the ledger, and everything else carries on.
 
-- `git push` in either repo, and anything that deploys: Vercel, Render, a release branch going to `main`.
-- Production: applying a migration or writing to the production database. Migrations are written as files with an apply script, and listed in the morning report in the order to run them.
+- Not `git push` any more (Coby, 1 December 2026: "if something is developed and tested - just release it/push it"): a lane that has passed its gates and its independent review is merged, pushed and deployed by the orchestrator, engine and console together where they meet, and is not parked for his go-ahead. A migration reaches production before the code that reads it is pushed (his standing authority of 21 November 2026 covers applying it); each is listed in the morning report.
 - Any Salesforce org: `sf`, `sfdx`, `npm run hc -- run` or `facts` against an org. The synthetic org and its recordings are always fine.
 - Spending on the real Claude key. Tests use stub clients.
 - Real data: `Desktop/Clients Orgs`, `.env` files, `~/.barometer`, the Keychain.
