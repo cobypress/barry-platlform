@@ -1,5 +1,6 @@
 import type { JobHandler } from "./worker.ts";
 import { BadJobError, type WorkerStore } from "./types.ts";
+import { JobBusyError } from "./lock.ts";
 
 // A thin adapter between BullMQ and the job handler, for the console's
 // "health-check-jobs" queue (blackcloud-next lib/health-check/jobs.ts). BullMQ
@@ -136,6 +137,26 @@ export function lostForGood(job: Pick<QueueJob, "attemptsMade" | "opts">, err: E
   return job.attemptsMade >= Math.max(job.opts.attempts ?? 1, 1);
 }
 
+/** What the console shows for a run whose last try was turned away by a lock nobody is coming back for (DECISIONS.md 792). */
+export const ABANDONED_LOCK_REASON = "Every try at this run found it still marked as in use by an earlier worker, so it was given up. Run it again: it picks up from where it got to.";
+
+/**
+ * Whether a run job's last try was refused by a lock another process holds
+ * and older than a heavy job's lock time (DECISIONS.md 792). A live holder
+ * renews nothing, so age alone proves nothing; but the queue has given up, and
+ * nobody is coming back for a run whose lock is that old. A younger lock may
+ * be a delivery still working it, so that records nothing, as before.
+ */
+export function busyGivenUp(job: Pick<QueueJob, "attemptsMade" | "opts" | "data">, err: Error): boolean {
+  return turnedAwayAtLast(job, err) !== null && ((err as JobBusyError).holder.ageMs ?? 0) > HEAVY_LOCK_MS;
+}
+
+/** A run job's last try refused by a lock this process doesn't hold: the error, or null. */
+function turnedAwayAtLast(job: Pick<QueueJob, "attemptsMade" | "opts" | "data">, err: Error): JobBusyError | null {
+  if (!(err instanceof JobBusyError) || err.holder.ours || (job.data as { kind?: unknown } | null)?.kind !== "run") return null;
+  return job.attemptsMade >= Math.max(job.opts.attempts ?? 1, 1) ? err : null;
+}
+
 const isHeavy = (data: unknown): boolean => typeof data === "object" && data !== null && HEAVY_KINDS.has(String((data as { kind?: unknown }).kind));
 const isPortal = (data: unknown): boolean => isHeavy(data) && (data as { kind?: unknown; deliver?: unknown }).kind === "documents" && (data as { deliver?: unknown }).deliver === "portal";
 
@@ -230,8 +251,15 @@ export function startQueueWorker(
     worker.on("failed", (job, err) => {
       options.log(`${job?.id ?? "?"} failed (attempt ${(job?.attemptsMade ?? 0)} of ${job?.opts.attempts ?? 1}): ${err.message}`);
       if (!job || !options.onLost) return;
-      // One BullMQ raised without running the handler: nobody has recorded it.
-      const reason = STALLED_TOO_OFTEN.test(err.message) ? LOST_REASON : lostForGood(job, err) ? LAST_TRY_LOST_REASON : null;
+      // One BullMQ raised without running the handler, or a run turned away for good by an old lock (792): nobody has recorded it.
+      const abandoned = busyGivenUp(job, err);
+      const turnedAway = turnedAwayAtLast(job, err);
+      if (turnedAway) {
+        const { pid, ageMs } = turnedAway.holder;
+        const age = ageMs === undefined ? "of unknown age" : `${Math.round(ageMs / 60_000)} minutes old`;
+        options.log(`${job.id ?? "?"} was turned away on its last try by a lock held by process ${pid ?? "?"}, ${age}, so ${abandoned ? "the run is recorded as failed" : "nothing is recorded"}.`);
+      }
+      const reason = STALLED_TOO_OFTEN.test(err.message) ? LOST_REASON : lostForGood(job, err) ? LAST_TRY_LOST_REASON : abandoned ? ABANDONED_LOCK_REASON : null;
       if (reason) void options.onLost(job.data, reason).catch((e: unknown) => options.log(`${job.id ?? "?"} couldn't be recorded as failed: ${e instanceof Error ? e.message : "unknown error"}`));
     });
     worker.on("error", (err) => options.log(`Queue error: ${err.message}`));
