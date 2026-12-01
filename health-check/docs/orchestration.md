@@ -51,6 +51,8 @@ Run from the worktree. Never two browser suites at once: Playwright's server tak
 
 Known noise: `next build` stops locally at `/api/csat` page-data collection, which isn't health-check code. The engine's fingerprint test (`src/testing/__tests__/fingerprint.test.ts`) changes only on purpose: recompute it after an intended change, and say so in the commit.
 
+A console lane is not gated by the e2e specs its builder names. On the merge, before the push, the orchestrator runs every e2e spec of each page area the diff touches: all `e2e/health-check/portal*` specs for a portal change, the console's run and automatic specs for a staff-page change, and a lane that adds an import to a module a page uses counts as touching that page (tsc and the unit suite do not build the browser bundle). A browser run counts only when its "N passed" line has been read; no summary line means it did not run. After a browser run that ends by its time limit, check `lsof -i :3100 -sTCP:LISTEN` and stop what it left.
+
 A change to a query or the synthetic org runs `npm run fixtures` first. A change to anything printed runs the sample layout checks in `src/render/__tests__/pdf.test.ts`.
 
 ## Review by risk
