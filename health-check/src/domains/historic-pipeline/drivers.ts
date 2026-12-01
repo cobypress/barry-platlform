@@ -23,6 +23,8 @@ export const DRIVER_GAP = 10;
 const REPEAT_PUSHES = 2;
 /** A long cycle is longer than this share of won deals took, the same line as a long wait in a stage. */
 const LONG_SHARE = 0.75;
+/** The same share as the sentences print it, worked out once, for the strict check's named values (DECISIONS.md 768). */
+const LONG_PCT = LONG_SHARE * 100;
 
 export type FactorKey = "activity" | "pushed" | "skipped" | "backwards" | "long";
 
@@ -55,7 +57,7 @@ aside(DEFINITION, "one");
 const FACTOR_NOTE = `The factors: ${FACTORS.map((f) => f.label.toLowerCase()).join("; ")}. Win rate is won deals as a share of won and lost deals, as in the headline win rate, so no decision deals are left out`;
 // The long cycle's share it writes, named, and "twice" in the pushed factor, a word with no figure (DECISIONS.md 768, 773):
 // reached on an automatic run since its closed stages are read from their names (781).
-named(FACTOR_NOTE, { longPct: [75, "percent"] });
+named(FACTOR_NOTE, { longPct: [LONG_PCT, "percent"] });
 aside(FACTOR_NOTE, "twice");
 
 const isWon = (d: Deal): boolean => d.category === "won";
@@ -121,7 +123,7 @@ export function driverMetrics(ctx: Ctx): Metric[] {
     said`${eng(FACTOR_NOTE)}`,
     "Logged activity means the deal has a last activity date: at least one task or event was logged against it",
     ...(p.expected.length ? [expectedNote(p)] : []),
-    ...(line === null ? [] : [named(said`A long cycle is longer than ${line} days from creation to close, the time 75% of won deals closed within`, { line: [line, "day"], longPct: [75, "percent"] })]),
+    ...(line === null ? [] : [named(said`A long cycle is longer than ${line} days from creation to close, the time 75% of won deals closed within`, { line: [line, "day"], longPct: [LONG_PCT, "percent"] })]),
   ];
   const exclusions = [...data.exclusions, ...(noDecision ? [named(said`${noDecision} no decision deals, which the win rate leaves out`, { noDecision })] : [])];
   const b = { ...base(ctx, data, { ...definition, assumptions }), exclusions };

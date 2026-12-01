@@ -150,10 +150,11 @@ function winRate(ctx: Ctx, data: Ready): Metric[] {
   else metrics.push(measured(definitions.count, { value: rate(decided), n: decided.length, dateRange: ctx.window, segments: segment(decided, dims, minSample, rate), stats: { won: won.length, lost: decided.length - won.length } }));
 
   const missingAmount = decided.filter((d) => d.Amount === null).length;
+  const missingAmountPct = pct(missingAmount, decided.length);
   if (unsplit) metrics.push(notMeasurable(definitions.value, unsplit));
   else if (data.multiCurrency) metrics.push(notMeasurable(definitions.value, "The org is multi-currency, and amounts can't be added until historic rates are supplied."));
   else if (decided.length < minSample) metrics.push(notMeasurable(definitions.value, thin(decided.length)));
-  else if (pct(missingAmount, decided.length) > MAX_MISSING_AMOUNT_PCT) metrics.push(notMeasurable(definitions.value, named(said`${pct(missingAmount, decided.length)}% of closed deals have no amount, so a value-weighted rate would mislead.`, { missingAmountPct: [pct(missingAmount, decided.length), "percent"] })));
+  else if (missingAmountPct > MAX_MISSING_AMOUNT_PCT) metrics.push(notMeasurable(definitions.value, named(said`${missingAmountPct}% of closed deals have no amount, so a value-weighted rate would mislead.`, { missingAmountPct: [missingAmountPct, "percent"] })));
   else {
     const valueRate = (group: Deal[]): number | null => {
       if (pct(group.filter((d) => d.Amount === null).length, group.length) > MAX_MISSING_AMOUNT_PCT) return null;
