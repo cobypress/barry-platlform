@@ -6,6 +6,7 @@ import { HEALTH_CHECK_QUEUE, HEAVY_QUEUE, type BullModule, type QueueJob, type Q
 import { readWorkerEnv } from "../env.ts";
 import { expectRunStores, org, said, withRunOrgWords } from "../../engine/org-words.ts";
 import { temp } from "./helpers.ts";
+import { startSignature, startSignatureLine } from "../lock.ts";
 
 // The worker no longer recycles itself (DECISIONS.md 749, replacing 666): each
 // health check keeps its own store of org-worded sentences, freed when it ends
@@ -153,5 +154,19 @@ describe("a sentence with the org's words made outside a check's own store, in t
     assert.equal(lines.length, 1);
     assert.match(lines[0]!, /outside any health check's own org-word store/);
     assert.ok(!/Secret/.test(lines[0]!));
+  });
+});
+
+describe("the start and stop lines of 792 and 793", () => {
+  test("the worker says at start whether it can read a process's start, by kind only, and at stop that no run is in hand", T, async () => {
+    const { lines, signal, running, workers } = start(undefined);
+    await workers();
+    signal();
+    assert.equal(await running, 0);
+    const own = startSignature(process.pid);
+    assert.ok(own, "this machine's reader found nothing");
+    assert.equal(lines.filter((l) => l === startSignatureLine(own)).length, 1, lines.join("\n"));
+    assert.ok(!lines.some((l) => l.includes(own.slice(own.indexOf(":") + 1))));
+    assert.ok(lines.includes("Stopping: finishing the jobs in hand (no run)."));
   });
 });

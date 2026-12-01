@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createJobHandler } from "../worker.ts";
 import { baseDeps, consoleRun, RUN_ID, runInput, syntheticConnection } from "./helpers.ts";
@@ -10,7 +10,7 @@ import { ORG_ID } from "../../testing/synthetic-org.ts";
 import { isUnavailable, lastDelivery, SalesforceError } from "../../salesforce/client.ts";
 import { refusalReason } from "../../extract/types.ts";
 import { refusalSpans } from "../../salesforce/refusal-words.ts";
-import { HEAVY_QUEUE, LAST_TRY_LOST_REASON, lostForGood, lostRecorder, startQueueWorker, type BullModule, type QueueJob, type QueueWorker } from "../bullmq.ts";
+import { ABANDONED_LOCK_REASON, HEAVY_LOCK_MS, HEAVY_QUEUE, LAST_TRY_LOST_REASON, lostForGood, lostRecorder, startQueueWorker, type BullModule, type QueueJob, type QueueWorker } from "../bullmq.ts";
 import { JobBusyError } from "../lock.ts";
 import { AGAIN_FILE, lossLooksLikeOutage } from "../run-job.ts";
 import { keepRefused } from "../../engine/run.ts";
@@ -177,6 +177,70 @@ describe("a last delivery that never reaches the engine is recorded (round 3, fi
     failed({ id: `run-${RUN_ID}`, name: "health-check-run", data: { kind: "run", runId: RUN_ID }, attemptsMade: 3, opts: { attempts: 3 } }, new JobBusyError(`run-${RUN_ID}`));
     for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
     assert.equal(w.stored().run.status, "extracting");
+  });
+
+  // Decision 792: a lock this process doesn't hold, older than a heavy job's lock time, has nobody coming back for it.
+  const busy = (ageMs: number, ours = false) => new JobBusyError(`run-${RUN_ID}`, { pid: 59, ageMs, ours });
+  const failedOf = () => FakeWorker.made.find((x) => x.name === HEAVY_QUEUE)!.listeners.get("failed") as unknown as (job: QueueJob, err: Error) => void;
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  };
+  const counted = (w: { deps: { store: { recordRunFailure: (...a: never[]) => Promise<void> } } }) => {
+    const calls: string[] = [];
+    const real = w.deps.store.recordRunFailure.bind(w.deps.store);
+    w.deps.store.recordRunFailure = (async (...a: never[]) => (calls.push(String(a[1])), real(...a))) as never;
+    return calls;
+  };
+
+  test("another process's lock older than the heavy lock time on the last try: the run is recorded failed with a plain reason, once, and logged", async () => {
+    const w = await world(() => null, "automatic");
+    const calls = counted(w as never);
+    failedOf()({ id: `run-${RUN_ID}`, name: "health-check-run", data: { kind: "run", runId: RUN_ID }, attemptsMade: 3, opts: { attempts: 3 } }, busy(HEAVY_LOCK_MS + 60_000));
+    await settle();
+    assert.equal(w.stored().run.status, "failed");
+    assert.equal(w.stored().run.steps.find((s) => s.id === "worker")?.error, ABANDONED_LOCK_REASON);
+    assert.deepEqual(w.flags(), ["run_failed"]);
+    assert.deepEqual(calls, [ABANDONED_LOCK_REASON]);
+    assert.ok(w.lines.includes(`run-${RUN_ID} was turned away on its last try by a lock held by process 59, 11 minutes old, so the run is recorded as failed.`), w.lines.join("\n"));
+  });
+
+  test("the same old lock on a try that isn't the last, or held by this process, or a young one: nothing recorded", async () => {
+    const w = await world(() => null, "automatic");
+    const calls = counted(w as never);
+    const job = (attemptsMade: number): QueueJob => ({ id: `run-${RUN_ID}`, name: "health-check-run", data: { kind: "run", runId: RUN_ID }, attemptsMade, opts: { attempts: 3 } });
+    failedOf()(job(2), busy(HEAVY_LOCK_MS + 60_000));
+    failedOf()(job(3), busy(HEAVY_LOCK_MS + 60_000, true));
+    failedOf()(job(3), busy(HEAVY_LOCK_MS - 60_000));
+    await settle();
+    assert.equal(w.stored().run.status, "extracting");
+    assert.deepEqual(calls, []);
+    assert.ok(w.lines.some((l) => /9 minutes old, so nothing is recorded/.test(l)), w.lines.join("\n"));
+  });
+
+  test("a documents job turned away by an old lock on its last try records nothing: the row is about run jobs", async () => {
+    const w = await world(() => null, "automatic");
+    const calls = counted(w as never);
+    const made: string[] = [];
+    (w.deps.store as { failDocuments: unknown }).failDocuments = async (runId: string) => void made.push(runId);
+    failedOf()({ id: "documents-1", name: "health-check-documents", data: { kind: "documents", runId: RUN_ID }, attemptsMade: 3, opts: { attempts: 3 } }, busy(HEAVY_LOCK_MS + 60_000));
+    await settle();
+    assert.deepEqual(calls, []);
+    assert.deepEqual(made, []);
+    assert.equal(w.stored().run.status, "extracting");
+  });
+
+  test("through the real job: a live holder (same start) whose lock is 11 minutes old turns away all three tries, and the last records the run failed", async () => {
+    const w = await world(() => null, "automatic");
+    w.deps.lock = { isAlive: () => true, startOf: (pid) => (pid === 59 ? "s59" : "me") };
+    mkdirSync(w.deps.locksDir, { recursive: true });
+    writeFileSync(join(w.deps.locksDir, `run-${RUN_ID}.lock`), JSON.stringify({ pid: 59, token: "another", at: new Date(Date.now() - 11 * 60_000).toISOString(), start: "s59" }));
+    for (const nth of [1, 2]) {
+      assert.match(String((await w.deliver(nth) as { threw?: string }).threw), /Another job/);
+      assert.equal(w.stored().run.status, "extracting");
+    }
+    await w.deliver(3);
+    assert.equal(w.stored().run.status, "failed");
+    assert.equal(w.stored().run.steps.find((s) => s.id === "worker")?.error, ABANDONED_LOCK_REASON);
   });
 });
 

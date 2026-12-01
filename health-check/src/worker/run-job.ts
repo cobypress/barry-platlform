@@ -175,7 +175,8 @@ export const AGAIN_FILE = "again.json";
 
 export async function processRunJob(runId: string, deps: WorkerDeps, attempt: Attempt, options: RunJobOptions = {}): Promise<JobOutcome> {
   if (!RUN_ID.test(runId)) return { outcome: "failed", detail: "The run id isn't one the worker can use as a folder name" };
-  return withJobLock(deps.locksDir, `run-${runId}`, () => runThenLetGo(runId, deps, attempt, options));
+  // A lock left by a process that's gone is taken over, and said once (DECISIONS.md 792).
+  return withJobLock(deps.locksDir, `run-${runId}`, () => runThenLetGo(runId, deps, attempt, options), { ...deps.lock, ...(deps.log ? { log: deps.log } : {}) });
 }
 
 /**

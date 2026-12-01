@@ -357,6 +357,7 @@ export async function printDocuments(
  */
 export function keepRuleChanges(dir: string, carried: Readonly<Record<string, number>> | undefined): void {
   const file = join(dir, RULE_CHANGES_FILE);
-  if (carried && Object.keys(carried).length) writeFileSync(file, `${JSON.stringify({ carried }, null, 2)}\n`, { mode: 0o600 });
+  // Renamed over: the next delivery reads it before writing it again (DECISIONS.md 792).
+  if (carried && Object.keys(carried).length) writeByRename(file, `${JSON.stringify({ carried }, null, 2)}\n`);
   else rmSync(file, { force: true });
 }
