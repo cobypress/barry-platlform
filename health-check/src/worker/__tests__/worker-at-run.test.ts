@@ -50,6 +50,12 @@ describe("what is stored: the boolean switches, by name, and nothing else (DECIS
     assert.deepEqual(Object.keys(stored), ["version", "at", "build", "switches"]);
     assert.deepEqual(Object.keys(stored.switches), WORKER_SWITCHES.map((s) => s.key));
     for (const [key, s] of Object.entries(stored.switches)) assert.deepEqual(Object.keys(s), ["on", "state"], key);
+    // Each key in the console's SWITCH_KEY shape, so the console's table reads every one.
+    for (const key of Object.keys(stored.switches)) assert.match(key, /^[A-Za-z][A-Za-z0-9]{0,39}$/);
+    // The retired feature variables (DECISIONS.md 781), set as a deploy may still set them: nowhere in the record.
+    const retired = atRunRow(atRunOf({ HC_STAGE_NAMES: "on", HC_STUCK_UNSCORED: "on", HC_LEAD_JOURNEY: "" }), "2026-11-26T10:00:00.000Z");
+    assert.deepEqual(Object.keys(retired.switches), ["automatic", "documentsOnDemand", "handbookSummaries"]);
+    assert.doesNotMatch(JSON.stringify(retired), /stage|stuck|journey|HC_/i);
   });
 
   test("each is an on/off switch of the worker's, never a key, address, folder, org list, id or model name", () => {
