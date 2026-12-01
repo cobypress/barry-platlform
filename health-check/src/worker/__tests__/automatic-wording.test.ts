@@ -53,10 +53,10 @@ describe("an automatic run's words", () => {
     assert.equal(f.notMeasurableKind, "needs_input");
   });
 
-  test("the stages it took from the flags say so as the customer's to tell us; lost or no decision likewise", () => {
+  test("the stages it took from the flags say so as the customer's to tell us; lost or no decision, read from their names, likewise (DECISIONS.md 756, 781)", () => {
     const text = customerText(auto).join("\n");
     assert.match(text, /You haven't told us yet what (?:one stage means|some stages mean), so we used Salesforce's own setting/);
-    assert.match(text, /If you tell us which each is, your next health check can measure this\./);
+    assert.match(text, /We've assumed what some stages mean from their names, and you can tell us if any is wrong/);
   });
 
   test("the stated problems it has none of are the customer's to tell, not a consultant's to link", () => {

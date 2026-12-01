@@ -16,7 +16,7 @@ import { scoreDomains } from "../scoring.ts";
 import { analyseExtracts, loadExtracts, runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers, loadCalibration } from "../../testing/replay.ts";
 import type { Finding } from "../../schemas/index.ts";
-import { currentPipelineUnscoredModule, reviewRows, reviewTimes } from "../current-pipeline/index.ts";
+import { currentPipelineModule, reviewRows, reviewTimes } from "../current-pipeline/index.ts";
 import { progressColumns, progressFigures, progressListed, progressTitles, PROGRESS_LISTED, type Progress, type RuleChange } from "../../progress/compare.ts";
 import { micrositePages } from "../../microsite/pages.ts";
 import { executiveHtml, executiveMaxPages } from "../../render/executive.ts";
@@ -40,8 +40,13 @@ const sheetsOf = (bytes: Uint8Array): Record<string, string> => {
 };
 const docText = async (report: ReturnType<typeof buildReport>, pseudonyms: Parameters<typeof renderRawNotesDocx>[1]) => strFromU8(unzipSync(new Uint8Array(await renderRawNotesDocx(report, pseudonyms)))["word/document.xml"]!).replace(/<[^>]+>/g, "");
 
-const on = await runFromRecording({ answers: loadAnswers(), stuckUnscored: true });
-const off = await runFromRecording({ answers: loadAnswers() });
+const on = await runFromRecording({ answers: loadAnswers() });
+const off = on;
+
+// As an engine before 781 stored them: stuck-in-stage scored at version 2 (an issue on the synthetic org), the lead
+// journey's two checks at their earlier versions, and its own check not run.
+const olderStuck = (fs: Finding[]): Finding[] => fs.map((f) => (f.ruleId === RULE ? { ...f, ruleVersion: 2, status: "issue" as const, severity: "high" as const } : f));
+const olderLeads = (fs: Finding[]): Finding[] => fs.filter((f) => f.ruleId !== "lead.source-win-rate").map((f) => (f.ruleId === "lead.response-time" ? { ...f, ruleVersion: 1 } : f.ruleId === "lead.no-first-response" ? { ...f, ruleVersion: 2 } : f));
 
 describe("the For review sheet (decision 780)", () => {
   const lists = loadActionLists(on.dir)!;
@@ -82,22 +87,18 @@ describe("the For review sheet (decision 780)", () => {
     assert.ok(entry.includes(`For review${FOR_REVIEW_NOTE}`) || entry.includes(`For review: ${FOR_REVIEW_NOTE}`), entry.slice(0, 900));
   });
 
-  test("the digest carries no deal of it, and with the switch off nothing changes", () => {
+  test("the digest carries no deal of it, and no list means no sheet", () => {
     const digest = JSON.stringify(buildDigest({ report, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: report.input.run.asOf }));
     for (const r of lists.reviews![0]!.rows) assert.ok(!digest.includes(r.id));
     assert.ok(!digest.includes(FOR_REVIEW_NOTE) && !digest.includes("stays there ended within"));
-    const offLists = loadActionLists(off.dir)!;
-    assert.equal(offLists.reviews, undefined);
-    assert.ok(!("reviews" in JSON.parse(readFileSync(join(off.dir, "action-lists.json"), "utf8"))));
-    const offLoaded = loadRun(off.dir);
-    assert.equal(offLoaded.input.forReview, undefined);
-    assert.equal(sheetsOf(buildWorkbook(buildReport(offLoaded.input), offLoaded.pseudonyms, offLists).bytes)["For review"], undefined);
+    const { reviews: _r, ...none } = lists;
+    assert.equal(sheetsOf(buildWorkbook(report, loaded.pseudonyms, none).bytes)["For review"], undefined);
   });
 
   test("only a finding that ends as a pass keeps its list: a pass the engine can't trust (no segments) keeps none", () => {
     const review = { object: "Opportunity" as const, rows: [{ id: "006000000000001AAA", line: "In Stage for 9 days, where about three quarters of won deals' stays there ended within 3 days" }] };
     const rule = (segmented: boolean): Rule => ({ id: RULE, version: 4, domain: "current_pipeline", title: "T", evaluate: () => ({ outcome: "pass", summary: "S", evidence: on.output!.findings.find((f) => f.ruleId === RULE)!.evidence, ...(segmented ? { segmentExemptReason: "None to segment." } : {}), review }) });
-    const run = (segmented: boolean) => analyseExtracts(loadExtracts(on.dir), { modules: [{ ...currentPipelineUnscoredModule, rules: [rule(segmented)] }] });
+    const run = (segmented: boolean) => analyseExtracts(loadExtracts(on.dir), { modules: [{ ...currentPipelineModule, rules: [rule(segmented)] }] });
     assert.equal(run(true).reviews?.length, 1);
     const untrusted = run(false);
     assert.equal(untrusted.findings.find((f) => f.ruleId === RULE)!.status, "not_measurable");
@@ -113,14 +114,12 @@ describe("the For review sheet (decision 780)", () => {
 describe("the score-moved note (decision 780)", () => {
   const extracts = loadExtracts(off.dir);
   const run = JSON.parse(readFileSync(join(off.dir, "run.json"), "utf8"));
-  const inputOf = (o: Parameters<typeof analyseExtracts>[1]): ReportInput => {
-    const out = analyseExtracts(extracts, o);
-    return { run, calibration: loadCalibration(), findings: out.findings, metrics: out.metrics, manualSteps: out.manualSteps, scores: scoreDomains(run.modules, out.findings) };
-  };
+  const out = analyseExtracts(extracts);
+  const inputOf = (findings: Finding[]): ReportInput => ({ run, calibration: loadCalibration(), findings, metrics: out.metrics, manualSteps: out.manualSteps, scores: scoreDomains(run.modules, findings) });
   const recheck = (then: ReportInput, now: ReportInput) => buildReport({ ...now, run: { ...run, id: `${run.id}-recheck`, baselineRunId: run.id }, baseline: then });
   const page = (r: ReturnType<typeof buildReport>) => progressPage(renderContext(loadRun(off.dir).pseudonyms, "GBP", false), r).replace(/&#39;/g, "'");
-  const v2 = inputOf({});
-  const v4 = inputOf({ stuckUnscored: true });
+  const v4 = inputOf(out.findings);
+  const v2 = inputOf(olderStuck(out.findings));
 
   test("printed, word for word, after the area it is true of, listed last: scored then, shown and not scored now", () => {
     assert.equal(SCORE_MOVED_UNSCORED, "This area's score moved partly because we no longer score one of its checks.");
@@ -133,11 +132,11 @@ describe("the score-moved note (decision 780)", () => {
 
   test("never elsewhere: the check scored again, the lead journey's changed checks, a check counted for the first time, no change", () => {
     for (const [name, then, now] of [
-      ["switched off again", v4, v2],
+      ["scored again", v4, v2],
       ["version 4 both times", v4, v4],
       ["version 2 both times", v2, v2],
-      ["the lead journey turned on", v2, inputOf({ leadJourney: true })],
-      ["the lead journey turned off", inputOf({ leadJourney: true }), v2],
+      ["the lead journey's checks changed, and one added", inputOf(olderLeads(out.findings)), v4],
+      ["the lead journey's checks back to their earlier versions", v4, inputOf(olderLeads(out.findings))],
     ] as const) {
       const r = recheck(then, now);
       assert.ok(!page(r).includes(SCORE_MOVED_UNSCORED), name);
@@ -258,7 +257,7 @@ describe("the For review sheet's owner and line (decision 782)", () => {
     const raw = `In ${name} for 9 days, where about three quarters of won deals' stays there ended within 3 days`;
     const review = { object: "Opportunity" as const, rows: [{ id: "006000000000001AAA", line: raw }] };
     const rule: Rule = { id: RULE, version: 4, domain: "current_pipeline", title: "T", evaluate: () => ({ outcome: "pass", summary: "S", evidence: on.output!.findings.find((f) => f.ruleId === RULE)!.evidence, segmentExemptReason: "None to segment.", review }) };
-    const analysed = analyseExtracts(loadExtracts(on.dir), { modules: [{ ...currentPipelineUnscoredModule, rules: [rule] }] });
+    const analysed = analyseExtracts(loadExtracts(on.dir), { modules: [{ ...currentPipelineModule, rules: [rule] }] });
     const kept = analysed.reviews![0]!.rows[0]!.line;
     assert.ok(!kept.includes(name), `scrubbed: ${kept}`);
     const scrubbed = loaded.pseudonyms.scrub(raw);
@@ -272,15 +271,13 @@ describe("the For review sheet's owner and line (decision 782)", () => {
 describe("the score-moved note's place and truth (decision 782)", () => {
   const extracts = loadExtracts(off.dir);
   const run = JSON.parse(readFileSync(join(off.dir, "run.json"), "utf8"));
-  const inputOf = (o: Parameters<typeof analyseExtracts>[1]): ReportInput => {
-    const out = analyseExtracts(extracts, o);
-    return { run, calibration: loadCalibration(), findings: out.findings, metrics: out.metrics, manualSteps: out.manualSteps, scores: scoreDomains(run.modules, out.findings) };
-  };
+  const out = analyseExtracts(extracts);
+  const inputOf = (findings: Finding[]): ReportInput => ({ run, calibration: loadCalibration(), findings, metrics: out.metrics, manualSteps: out.manualSteps, scores: scoreDomains(run.modules, findings) });
   const recheck = (then: ReportInput, now: ReportInput) => buildReport({ ...now, run: { ...run, id: `${run.id}-recheck`, baselineRunId: run.id }, baseline: then });
   const pseudonyms = loadRun(off.dir).pseudonyms;
   const page = (r: ReturnType<typeof buildReport>) => progressPage(renderContext(pseudonyms, "GBP", false), r).replace(/&#39;/g, "'");
-  const v2 = inputOf({});
-  const v4 = inputOf({ stuckUnscored: true });
+  const v4 = inputOf(out.findings);
+  const v2 = inputOf(olderStuck(out.findings));
   const r = recheck(v2, v4);
 
   test("the area it is true of is listed last, even where its move is the biggest", () => {
@@ -343,11 +340,9 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
   const loaded = loadRun(off.dir);
   const run = JSON.parse(readFileSync(join(off.dir, "run.json"), "utf8"));
   const extracts = loadExtracts(off.dir);
-  const inputOf = (o: Parameters<typeof analyseExtracts>[1]): ReportInput => {
-    const out = analyseExtracts(extracts, o);
-    return { ...loaded.input, findings: out.findings, metrics: out.metrics, manualSteps: out.manualSteps, scores: scoreDomains(run.modules, out.findings) };
-  };
-  const report = buildReport({ ...inputOf({ stuckUnscored: true }), run: { ...run, id: `${run.id}-recheck`, baselineRunId: run.id }, baseline: inputOf({}) });
+  const out = analyseExtracts(extracts);
+  const inputOf = (findings: Finding[]): ReportInput => ({ ...loaded.input, findings, metrics: out.metrics, manualSteps: out.manualSteps, scores: scoreDomains(run.modules, findings) });
+  const report = buildReport({ ...inputOf(out.findings), run: { ...run, id: `${run.id}-recheck`, baselineRunId: run.id }, baseline: inputOf(olderStuck(out.findings)) });
   // The longest title any finding has, on every title; every list longer than it shows; every note at its longest.
   const longest = report.teamFindings.reduce((a, f) => (f.title.length > a.length ? f.title : a), "");
   const ids = report.teamFindings.filter((f) => f.status === "issue").map((f) => f.id);

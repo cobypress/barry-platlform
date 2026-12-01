@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { workerCommand, type WorkerModules } from "../../cli/worker.ts";
 import { MemoryWorkerStore } from "../memory-store.ts";
 import { HEALTH_CHECK_QUEUE, HEAVY_QUEUE, LAST_TRY_LOST_REASON, lostRecorder, LOST_REASON, processorFor, redisConnection, startQueueWorker, type BullModule, type QueueJob, type QueueWorker } from "../bullmq.ts";
-import { readWorkerEnv, WORKER_ENV } from "../env.ts";
+import { readWorkerEnv, RETIRED_VARIABLES, retiredStartLine, WORKER_ENV } from "../env.ts";
 import type { JobHandler } from "../worker.ts";
 import { BadJobError } from "../types.ts";
 import { temp } from "./helpers.ts";
@@ -161,15 +161,17 @@ describe("the worker's environment", () => {
     assert.ok("HC_HANDBOOK_SUMMARIES" in WORKER_ENV.optional, "listed with the worker's variables");
   });
 
-  test("closed stages read by name (HC_STAGE_NAMES, DECISIONS.md 756) are on only for the exact value on", () => {
-    const on = (value?: string) => {
-      const read = readWorkerEnv({ ...goodEnv(), ...(value === undefined ? {} : { HC_STAGE_NAMES: value }) });
-      assert.ok(read.ok);
-      return read.config.stageNames;
-    };
-    assert.equal(on("on"), true);
-    for (const value of [undefined, "", "ON", "On", " on", "on ", "1", "true", "yes", "off"]) assert.equal(on(value), false, JSON.stringify(value));
-    assert.ok("HC_STAGE_NAMES" in WORKER_ENV.optional, "listed with the worker's variables");
+  test("the retired feature variables (DECISIONS.md 781): not listed, never refused, named at start when set, never their values", () => {
+    const read = readWorkerEnv({ ...goodEnv(), HC_STAGE_NAMES: "on", HC_LEAD_JOURNEY: "Off ", HC_CASE_PATHS: "" });
+    assert.ok(read.ok);
+    assert.deepEqual(read.config.retiredSet, ["HC_STAGE_NAMES", "HC_LEAD_JOURNEY", "HC_CASE_PATHS"], "set at all, empty included, in the list's order");
+    assert.deepEqual(readWorkerEnv(goodEnv()).ok && (readWorkerEnv(goodEnv()) as { config: { retiredSet: string[] } }).config.retiredSet, []);
+    const two = readWorkerEnv({ ...goodEnv(), HC_STAGE_NAMES: "on", HC_LEAD_JOURNEY: "Off " });
+    assert.ok(two.ok);
+    for (const name of RETIRED_VARIABLES) assert.ok(!(name in WORKER_ENV.optional) && !(name in WORKER_ENV.required), name);
+    const line = retiredStartLine(two.config.retiredSet)!;
+    assert.equal(line, "No longer used, and ignored: HC_STAGE_NAMES, HC_LEAD_JOURNEY. What they turned on is part of the engine now (DECISIONS.md 781); they can be removed from the service.");
+    assert.equal(retiredStartLine([]), null);
   });
 
   test("Claude is optional: a key, or OIDC federation with an identity token", () => {

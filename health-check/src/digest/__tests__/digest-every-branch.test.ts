@@ -36,7 +36,7 @@ const extracts = loadExtracts(made.dir);
 
 /** The automatic run's digest check over these extracts, as the worker makes it. */
 function checked(changed: Map<string, unknown>, cal = calibration): CheckedDigest {
-  const analysis = analyseExtracts(changed, { calibration: cal });
+  const analysis = analyseExtracts(changed, { calibration: cal, markPeriods: true });
   const input: ReportInput = { ...loaded.input, calibration: cal, findings: analysis.findings, metrics: analysis.metrics, scores: scoreDomains(loaded.input.run.modules, analysis.findings, loaded.input.run.ruleSetVersion) };
   return checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT });
 }
@@ -108,7 +108,7 @@ describe("every sample too thin, on an automatic run (DECISIONS.md 743)", () => 
   test("readiness's withheld texts stay out of the hold counts: the run is released or held as it is without the block (742)", () => {
     const thin = { ...clone(calibration), minSample: 1_000_000 };
     for (const [cal, changed] of [[thin, extracts], [calibration, new Map([...extracts].map(([id, v]) => [id, unreadable(v, REASONS[0]!)]))]] as const) {
-      const analysis = analyseExtracts(changed, { calibration: cal });
+      const analysis = analyseExtracts(changed, { calibration: cal, markPeriods: true });
       const input: ReportInput = { ...loaded.input, calibration: cal, findings: analysis.findings, metrics: analysis.metrics, scores: scoreDomains(loaded.input.run.modules, analysis.findings, loaded.input.run.ruleSetVersion) };
       const withBlock = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT });
       const without = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT, build: (i) => ({ ...buildReport(i), readiness: undefined }) as unknown as ReturnType<typeof buildReport> });

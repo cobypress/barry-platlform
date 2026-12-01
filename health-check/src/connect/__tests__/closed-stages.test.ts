@@ -8,8 +8,8 @@ import { Calibration } from "../../schemas/calibration.ts";
 import { stageMap } from "../../domains/historic-pipeline/cohort.ts";
 
 // Which closed, not-won stages are lost and which no decision on an automatic
-// calibration (DECISIONS.md 756): the customer's answer, and behind
-// HC_STAGE_NAMES the name rule, below a person's word and Salesforce's flags.
+// calibration (DECISIONS.md 756): the customer's answer, and the name rule
+// (unconditional since 781), below a person's word and Salesforce's flags.
 
 const ORG = "00D000000000001AAA";
 const AT = "2026-11-25T09:00:00.000Z";
@@ -29,7 +29,7 @@ const answer = (value: unknown): StageAnswer => {
   assert.notEqual(a, "malformed");
   return a as StageAnswer;
 };
-const build = (o: { stageAnswer?: StageAnswer | null; stageNames?: boolean } = {}): Calibration => {
+const build = (o: { stageAnswer?: StageAnswer | null } = {}): Calibration => {
   const b = automaticCalibration(STAGES, { orgId: ORG, at: AT, currency: "GBP", ...o });
   assert.ok(b.ok);
   return b.calibration;
@@ -145,9 +145,12 @@ describe("the customer's answer, as read", () => {
     assert.equal(answer({ ...big, "Kestrel Down": "no_decision" }).outcomes.get("Kestrel Down"), "no_decision");
   });
 
-  test("empty: nothing set, nothing ignored", () => {
+  test("empty: nothing set by the answer, nothing ignored; the names read as with no answer", () => {
     const c = build({ stageAnswer: answer({}) });
-    assert.deepEqual(closed(c), []);
+    assert.deepEqual(closed(c), [
+      { name: "Kestrel Down", category: "lost", from: "name" },
+      { name: "Kestrel Quiet", category: "no_decision", from: "name" },
+    ]);
     assert.deepEqual(c, build());
   });
 });
@@ -155,49 +158,58 @@ describe("the customer's answer, as read", () => {
 describe("at calibration: what an answer can set", () => {
   test("a partial answer sets the stages it names, closed and not won, marked as the customer's, in the org's order", () => {
     const c = build({ stageAnswer: answer({ "Kestrel Quiet": "no_decision" }) });
-    assert.deepEqual(closed(c), [{ name: "Kestrel Quiet", category: "no_decision", from: "customer" }]);
+    assert.deepEqual(closed(c), [
+      { name: "Kestrel Down", category: "lost", from: "name" },
+      { name: "Kestrel Quiet", category: "no_decision", from: "customer" },
+    ]);
   });
 
   test("a won stage named: ignored, and the won stage stays won and unmarked", () => {
     const c = build({ stageAnswer: answer({ "Kestrel Won": "lost" }) });
     assert.deepEqual(c.stages.find((s) => s.name === "Kestrel Won"), { name: "Kestrel Won", category: "won" });
-    assert.deepEqual(closed(c), []);
-    assert.equal(withMachineStages(c, STAGES, answer({ "Kestrel Won": "lost" }), false).ignored, 1);
+    assert.deepEqual(closed(c), [
+      { name: "Kestrel Down", category: "lost", from: "name" },
+      { name: "Kestrel Quiet", category: "no_decision", from: "name" },
+    ]);
+    assert.equal(withMachineStages(c, STAGES, answer({ "Kestrel Won": "lost" })).ignored, 1);
   });
 
   test("an open stage named (active or not): ignored", () => {
     for (const name of ["Kestrel One", "Kestrel Old"]) {
       const c = build({ stageAnswer: answer({ [name]: "lost" }) });
-      assert.deepEqual(closed(c), [], name);
+      assert.deepEqual(closed(c), [
+      { name: "Kestrel Down", category: "lost", from: "name" },
+      { name: "Kestrel Quiet", category: "no_decision", from: "name" },
+    ], name);
       assert.ok(!c.stages.some((s) => s.name === name && s.category !== "open"), name);
     }
   });
 
   test("an unknown or stale stage: ignored, and counted", () => {
-    const set = withMachineStages(build(), STAGES, answer({ "Kestrel Gone": "lost", "Kestrel Down": "lost" }), false);
+    const set = withMachineStages(build(), STAGES, answer({ "Kestrel Gone": "lost", "Kestrel Down": "lost" }));
     assert.equal(set.answered, 1);
     assert.equal(set.ignored, 1);
     // Stale: closed when the customer answered, open in the stages read now.
     const reopened = STAGES.map((s) => (s.apiName === "Kestrel Down" ? { ...s, isClosed: false } : s));
-    assert.equal(withMachineStages(build(), reopened, answer({ "Kestrel Down": "lost" }), false).answered, 0);
+    assert.equal(withMachineStages(build(), reopened, answer({ "Kestrel Down": "lost" })).answered, 0);
   });
 
   test("a won stage the saved calibration doesn't name (added in Salesforce since): an answer or a name still never sets it", () => {
     const later = [...STAGES, st("Kestrel Won Too", "Lost and Won", { isClosed: true, isWon: true })];
-    const set = withMachineStages(build(), later, answer({ "Kestrel Won Too": "lost" }), true);
+    const set = withMachineStages(build(), later, answer({ "Kestrel Won Too": "lost" }));
     assert.ok(!set.stages.some((s) => s.name === "Kestrel Won Too"));
     assert.equal(set.answered, 0);
     assert.equal(set.ignored, 1);
   });
 
-  test("the switch off: no name is read; on: each closed stage the answer leaves out is read by its name, marked so", () => {
-    assert.deepEqual(closed(build()), []);
-    assert.deepEqual(closed(build({ stageNames: true })), [
+  test("each closed stage the answer leaves out is read by its name, marked so; one the word list can't read stays undecided", () => {
+    assert.deepEqual(closed(build()), [
       { name: "Kestrel Down", category: "lost", from: "name" },
       { name: "Kestrel Quiet", category: "no_decision", from: "name" },
     ]);
+    assert.ok(!build().stages.some((s) => s.name === "Kestrel Grey"));
     // Never a won or open stage, whatever its name: "Lost Interest Review" is open in Salesforce, and stays open.
-    assert.equal(build({ stageNames: true }).stages.find((s) => s.name === "Kestrel Two")!.category, "open");
+    assert.equal(build().stages.find((s) => s.name === "Kestrel Two")!.category, "open");
   });
 });
 
@@ -205,30 +217,28 @@ describe("precedence: a person's word, then the customer's, then the name, then 
   const person = (c: Calibration) => ({ ...c, stages: [...c.stages, { name: "Kestrel Down", category: "no_decision" as const }] });
 
   test("the customer's answer replaces the name's reading; the name fills what the answer leaves", () => {
-    const c = build({ stageNames: true, stageAnswer: answer({ "Kestrel Down": "no_decision" }) });
+    const c = build({ stageAnswer: answer({ "Kestrel Down": "no_decision" }) });
     assert.deepEqual(closed(c), [
       { name: "Kestrel Down", category: "no_decision", from: "customer" },
       { name: "Kestrel Quiet", category: "no_decision", from: "name" },
     ]);
     // Set again on a saved calibration read by names: the answer replaces the name.
-    const again = withMachineStages(build({ stageNames: true }), STAGES, answer({ "Kestrel Down": "no_decision" }), true);
+    const again = withMachineStages(build(), STAGES, answer({ "Kestrel Down": "no_decision" }));
     assert.deepEqual(again.stages, c.stages);
   });
 
   test("neither an answer nor a name changes a stage a person or Salesforce named", () => {
     const c = person(build());
-    for (const [a, names] of [[answer({ "Kestrel Down": "lost" }), false], [null, true], [answer({ "Kestrel Down": "lost" }), true]] as const) {
-      const set = withMachineStages(c, STAGES, a, names);
+    for (const a of [answer({ "Kestrel Down": "lost" }), null]) {
+      const set = withMachineStages(c, STAGES, a);
       assert.deepEqual(set.stages.find((s) => s.name === "Kestrel Down"), { name: "Kestrel Down", category: "no_decision" });
     }
   });
 
   test("a later answer replaces an earlier one whole: a stage it no longer names goes back to its name, or to undecided", () => {
     const first = build({ stageAnswer: answer({ "Kestrel Down": "lost", "Kestrel Grey": "no_decision" }) });
-    assert.equal(closed(first).length, 2);
-    const later = withMachineStages(first, STAGES, answer({ "Kestrel Grey": "lost" }), false);
-    assert.deepEqual(later.stages.filter(machineSet), [{ name: "Kestrel Grey", category: "lost", from: "customer" }]);
-    const named = withMachineStages(first, STAGES, answer({ "Kestrel Grey": "lost" }), true);
+    assert.equal(closed(first).length, 3, "the two answered, and Kestrel Quiet by its name");
+    const named = withMachineStages(first, STAGES, answer({ "Kestrel Grey": "lost" }));
     assert.deepEqual(named.stages.filter(machineSet), [
       { name: "Kestrel Down", category: "lost", from: "name" },
       { name: "Kestrel Quiet", category: "no_decision", from: "name" },
@@ -236,15 +246,12 @@ describe("precedence: a person's word, then the customer's, then the name, then 
     ]);
   });
 
-  test("the switch turned off drops what names read, at the next setting; nothing to set leaves the stages exactly as they were", () => {
-    const set = withMachineStages(build({ stageNames: true }), STAGES, null, false);
-    assert.deepEqual(set.stages, build().stages);
-    assert.equal(withMachineStages(build(), STAGES, null, false).changed, false);
-    assert.equal(withMachineStages(build({ stageNames: true }), STAGES, null, true).changed, false);
+  test("nothing to set leaves the stages exactly as they were", () => {
+    assert.equal(withMachineStages(build(), STAGES, null).changed, false);
   });
 
   test("the schema keeps the mark, and a stored row with it always parses", () => {
-    const c = build({ stageNames: true, stageAnswer: answer({ "Kestrel Down": "no_decision" }) });
+    const c = build({ stageAnswer: answer({ "Kestrel Down": "no_decision" }) });
     assert.deepEqual(Calibration.parse(JSON.parse(JSON.stringify(c))), c);
     assert.ok(Calibration.safeParse({ ...c, source: "confirmed", confirmedBy: "consultant@example.com" }).success, "a person's save with the mark still parses");
   });
@@ -252,7 +259,7 @@ describe("precedence: a person's word, then the customer's, then the name, then 
 
 describe("at analysis: a customer's or name's stage the run's own flags no longer hold as closed and not won", () => {
   const flag = (ApiName: string, IsClosed: boolean, IsWon = false) => ({ ApiName, MasterLabel: ApiName, IsActive: true, IsClosed, IsWon, SortOrder: null }) as never;
-  const c = build({ stageNames: true, stageAnswer: answer({ "Kestrel Grey": "no_decision" }) });
+  const c = build({ stageAnswer: answer({ "Kestrel Grey": "no_decision" }) });
 
   test("set aside, and the flags decide, as for a stage the calibration doesn't name", () => {
     const map = stageMap(c, [flag("Kestrel Down", false), flag("Kestrel Grey", true, true), flag("Kestrel Quiet", true)]);

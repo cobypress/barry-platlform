@@ -107,8 +107,9 @@ describe("rules writing their sentences with said (decisions 655 and 657)", () =
   test("every rule on the unconverted list exists", () => {
     const ids = new Set(ALL_MODULES.flatMap((m) => m.rules.map((r) => r.id)));
     for (const id of UNCONVERTED_RULES) assert.ok(ids.has(id), id);
-    // 127, PMD's six groups (decision 673), the path insights (decision 703) and the stage probabilities (706).
-    assert.equal(ids.size, 135);
+    // 127, PMD's six groups (decision 673), the path insights (decision 703), the stage probabilities (706), and since 781
+    // the lead journey's check and insight (770) and the case status paths' two checks and two insights (776).
+    assert.equal(ids.size, 141);
   });
 
   test("a rule not on the list has its title, summary and recommendation marked; only an extract's reason passed on stays unknown", () => {
@@ -290,6 +291,8 @@ const ENGINE_WORDS: ReadonlySet<string> = new Set([
   "picklist", "profile", "reference", "scheduled", "score", "shared", "update", "whole",
   // In value reasons and assumptions and hours' bases (DECISIONS.md 663): Salesforce's Amount field and Queue object, a duration, and ordinary words.
   "2 hours", "Amount", "Queue", "confirmed", "decisions", "installed",
+  // The case status paths' own word for a case's Status (DECISIONS.md 776), in every analysis with Service Cloud since 781.
+  "status",
 ]);
 
 /**

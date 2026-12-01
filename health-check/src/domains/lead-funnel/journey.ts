@@ -13,8 +13,8 @@ import { loadLeads, type Lead } from "./load.ts";
 
 // The lead journey (KAN-46 slice 1, DECISIONS.md 770), from what the engine
 // already reads: a lead's creation, its conversion and the deal it converted
-// into, followed to that deal's close. No new read. Behind HC_LEAD_JOURNEY
-// (index.ts leadJourneyModule): off, none of this runs.
+// into, followed to that deal's close. No new read. Part of the lead funnel
+// module since DECISIONS.md 781.
 //
 // Who is counted is chosen by the day a lead was made, never by when its deal
 // closed (712): leads made from the window's start to the run's date less the
@@ -76,7 +76,7 @@ const created = (l: Lead): Date => new Date(l.CreatedDate.replace(/\+0000$/, "Z"
  * so each carries what the leads' and deals' reads say of themselves.
  */
 export function journeyOf(ctx: Ctx): Cohort {
-  const data = loadLeads(ctx, true);
+  const data = loadLeads(ctx);
   if (data.status !== "ok") return { status: "not_measurable", reason: data.reason, evidence: data.evidence };
   const pipeline = loadPipeline(ctx);
   if (pipeline.status !== "ok") return { status: "not_measurable", reason: pipeline.reason, evidence: data.evidence };

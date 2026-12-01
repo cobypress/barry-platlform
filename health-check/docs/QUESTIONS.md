@@ -421,7 +421,7 @@ d) Is a field the describe marks not nillable always counted as every record, on
 
 ## The lead journey (DECISIONS.md 770)
 
-Settle on a real org, Professional Edition among them, before `HC_LEAD_JOURNEY` goes on:
+The lead journey runs on every health check now (DECISIONS.md 781), with none of these settled. Settle each on the first real run, our own org's Complete check first, then Professional Edition; a rule that can't measure says so:
 
 a) Is `Lead.ConvertedDate` a date with no time, and in which time zone is its day: the org's, the converting user's, or UTC? The journey reads it as a day and allows no finer.
 b) Does converting a lead write a `LeadHistory` row with `Field = 'Status'` when Lead Status history is tracked, and none when it isn't? Both the "not kept" and the "kept from a later day" readings rest on it.
@@ -435,7 +435,7 @@ i) Not the lead journey's, found in its re-review: an email-shaped lead source h
 
 ## The case status paths (DECISIONS.md 776)
 
-Settle on a real org, Professional Edition among them, before `HC_CASE_PATHS` goes on. Every one of these is assumed by the lane and none is verified:
+The case status paths run on every health check with Service Cloud now (DECISIONS.md 781), with none of these settled. Settle each on the first real run, our own org's Complete check first, then Professional Edition; a rule that can't measure says so. Every one of these is assumed by the lane and none is verified:
 
 a) Does `CaseHistory` hold `Field = 'Status'` rows only when field history tracking is switched on for Case Status, or does Salesforce keep Case Status changes without it (as it keeps OpportunityHistory)? The lane reads "no Status change at all while cases closed" as the history not kept, or not visible, and says both; it never names the setting as the cause.
 b) When a case is made, is a `Status` row written for its first status (with no old value), or only a `created` row? The lane takes a first Status row with no old value as the case being made, its new value the status it started in, only when it is within 5 seconds of the case's `CreatedDate` (a save taking longer than a second); further off, the case is left out and said. Is the creation row, where Salesforce writes one, always stamped with the case's own `CreatedDate`? otherwise the first row's `OldValue` is the starting status. A case made straight into a closed status with no Status row can't be told apart from a closed case whose change wasn't recorded, so it is left out as "no recorded status change", and the closed-straight check says how many it leaves out.

@@ -65,8 +65,9 @@ describe("a thin org", () => {
   const full = fullReportHtml(report, pseudonyms);
 
   test("is past the threshold, and the base sample isn't", () => {
-    assert.equal(checks, 103);
-    assert.equal(open, 35);
+    // 104 since the lead journey's check is part of the lead funnel (DECISIONS.md 781).
+    assert.equal(checks, 104);
+    assert.equal(open, 36);
     assert.ok(open / checks > THIN_DATA_SHARE);
     assert.ok(isThinData(report.teamFindings));
     assert.ok(!isThinData(buildReport(base).teamFindings));
@@ -209,14 +210,17 @@ describe("the base sample, below the threshold", () => {
   const full = fullReportHtml(report, pseudonyms);
 
   test("keeps the Verdict page's line naming each check", () => {
-    assert.deepEqual(counts(report), { checks: 103, open: 2 });
+    // 104 and 3 since the lead journey's check is part of the lead funnel, and can't be measured on the synthetic org (DECISIONS.md 781).
+    assert.deepEqual(counts(report), { checks: 104, open: 3 });
     const verdict = decode(pageWith(exec, '<div class="eyebrow">Verdict</div>'));
-    assert.ok(verdict.includes("Not measurable: Forecast accuracy; Dashboard use. The full report's appendix says why for each."), verdict);
+    // Three titles too long to name on the page (DECISIONS.md 781): the count's line, which says where each is named.
+    assert.ok(verdict.includes("The full report's appendix names each check we couldn't measure, and why."), verdict);
     assert.ok(!verdict.includes("says less than a full report would"));
   });
 
   test("keeps each area's note, and says nothing on the Overview", () => {
-    assert.equal([...decode(full).matchAll(/1 more check couldn't be measured here\. The appendix says why\./g)].length, 2);
+    // Three areas since the lead journey's check is part of the lead funnel (DECISIONS.md 781).
+    assert.equal([...decode(full).matchAll(/1 more check couldn't be measured here\. The appendix says why\./g)].length, 3);
     assert.ok(!decode(full).includes("says less than a full report would"));
   });
 

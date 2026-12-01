@@ -188,7 +188,7 @@
     "version": 2
   },
   "cur.stuck-in-stage": {
-    "version": 2,
+    "version": 4,
     "loosenedFrom": {
       "3": [
         1,
@@ -311,8 +311,11 @@
   "lead.converted-no-opportunity": {
     "version": 1
   },
+  "lead.fast-conversion": {
+    "version": 1
+  },
   "lead.no-first-response": {
-    "version": 2,
+    "version": 3,
     "changedFrom": {
       "3": [
         1,
@@ -324,7 +327,7 @@
     }
   },
   "lead.response-time": {
-    "version": 1,
+    "version": 2,
     "changedFrom": {
       "2": [
         1
@@ -335,6 +338,9 @@
     }
   },
   "lead.source-return": {
+    "version": 1
+  },
+  "lead.source-win-rate": {
     "version": 1
   },
   "mkt.campaign-influence": {
@@ -459,6 +465,9 @@
   "svc.case-customer": {
     "version": 1
   },
+  "svc.closed-straight": {
+    "version": 1
+  },
   "svc.escalation-rules": {
     "version": 1,
     "where": [
@@ -510,6 +519,15 @@
     ]
   },
   "svc.reopened-cases": {
+    "version": 1
+  },
+  "svc.reopened-time": {
+    "version": 1
+  },
+  "svc.sent-back-cases": {
+    "version": 1
+  },
+  "svc.stuck-in-status": {
     "version": 1
   },
   "svc.unassigned-cases": {

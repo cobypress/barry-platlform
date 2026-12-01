@@ -7,7 +7,6 @@ import { serviceActivityExtractor, serviceCasesExtractor } from "../../extract/s
 import { loadCalibration } from "../../testing/replay.ts";
 import { COUNTED_WHEN_MEASURED, INSIGHT_METRICS, INSIGHT_RULES, scoreDomains } from "../scoring.ts";
 import { ALL_MODULES, SERVICE_CLOUD_MODULES } from "../index.ts";
-import { casePathsModule, withCasePaths } from "../service/index.ts";
 import { serviceOperationsModule } from "../service/operations.ts";
 import { LEAST_LAG_DAYS, lengthSaid, lineSaid, snapshotAt, steadyMarginOf, steadyShare, STUCK_BAR, survival, type SnapCase } from "../service/paths.ts";
 import { zBar } from "../historic-pipeline/paths/insights.ts";
@@ -15,7 +14,7 @@ import type { AnalysisOutput } from "../../engine/evaluate.ts";
 import type { Finding, Metric } from "../../schemas/index.ts";
 
 // The case status paths (DECISIONS.md 776), on constructed case sets put through
-// the real analysis with the switch on, and the synthetic org with it off.
+// the real analysis, and the synthetic org. Part of service operations since DECISIONS.md 781.
 
 let extracts: Map<string, unknown>;
 before(async () => {
@@ -26,7 +25,7 @@ const NEW_RULES = ["svc.stuck-in-status", "svc.reopened-time", "svc.closed-strai
 const on = (specs: CaseSpec[], options: Parameters<typeof analyseExtracts>[1] & { statuses?: CaseStatus[]; zone?: string } = {}): AnalysisOutput => {
   const changed = withCases(extracts, caseRecords(specs, options.statuses));
   if (options.zone) (changed.get(orgExtractor.id) as { data: Array<{ TimeZoneSidKey: string }> }).data[0]!.TimeZoneSidKey = options.zone;
-  return analyseExtracts(changed, { modules: SERVICE_CLOUD_MODULES, ...options, casePaths: true });
+  return analyseExtracts(changed, { modules: SERVICE_CLOUD_MODULES, ...options });
 };
 const all = (a: AnalysisOutput): Finding[] => [...a.findings, ...a.insights];
 const one = (a: AnalysisOutput, ruleId: string): Finding => {
@@ -73,36 +72,25 @@ function sentBackOrg(groupSlow: number, otherSlow: number, quickN = 250): CaseSp
   return [...quick(quickN), ...side(60, groupSlow, true, 3), ...side(80, otherSlow, false, 5)];
 }
 
-describe("the switch", () => {
-  test("off, the modules are the engine's own; on, only service operations is swapped, its rules and metrics after the rest", () => {
-    assert.deepEqual(withCasePaths(ALL_MODULES).filter((m, i) => m !== ALL_MODULES[i]), [casePathsModule]);
-    assert.deepEqual(casePathsModule.rules.map((r) => r.id), [...serviceOperationsModule.rules.map((r) => r.id), ...NEW_RULES]);
+describe("the module", () => {
+  test("service operations' rules, the paths' checks and insights after the rest", () => {
+    assert.deepEqual(serviceOperationsModule.rules.map((r) => r.id).slice(-NEW_RULES.length), NEW_RULES);
     // The stuck check is stored and never served, as the send-back insight is (its seasonal probe, decision 776).
     assert.ok(INSIGHT_RULES.has("svc.sent-back-cases") && INSIGHT_RULES.has("svc.stuck-in-status") && INSIGHT_METRICS.has("service.status_paths"));
     assert.ok(!COUNTED_WHEN_MEASURED.has("svc.stuck-in-status"));
     for (const id of ["svc.reopened-time", "svc.closed-straight"]) assert.ok(COUNTED_WHEN_MEASURED.has(id) && !INSIGHT_RULES.has(id), id);
   });
 
-  test("a run without Service Cloud is the same with the switch on", () => {
-    const sales = ALL_MODULES.filter((m) => m.cloud === "sales");
-    assert.deepEqual(withCasePaths(sales), sales);
-    assert.deepEqual(analyseExtracts(extracts, { casePaths: true }), analyseExtracts(extracts));
-  });
-
-  test("off, the synthetic org's analysis with Service Cloud has none of it, and is the analysis with no switch given", () => {
-    const off = analyseExtracts(extracts, { modules: ALL_MODULES });
-    assert.deepEqual(analyseExtracts(extracts, { modules: ALL_MODULES, casePaths: false }), off);
-    const ids = JSON.stringify([all(off).map((f) => f.ruleId), off.metrics.map((m) => m.id), off.insightMetrics.map((m) => m.id), off.rulesRun]);
+  test("a run without Service Cloud has none of it: no automatic run reads service data", () => {
+    const sales = analyseExtracts(extracts);
+    const ids = JSON.stringify([all(sales).map((f) => f.ruleId), sales.metrics.map((m) => m.id), sales.insightMetrics.map((m) => m.id), sales.rulesRun]);
     for (const id of [...NEW_RULES, "service.status_paths"]) assert.ok(!ids.includes(id), id);
   });
 
-  test("on, the synthetic org's other findings and metrics are those with it off", () => {
-    const off = analyseExtracts(extracts, { modules: ALL_MODULES });
-    const a = analyseExtracts(extracts, { modules: ALL_MODULES, casePaths: true });
-    assert.deepEqual(a.findings.filter((f) => !NEW_RULES.includes(f.ruleId)), off.findings);
-    assert.deepEqual(a.metrics, off.metrics);
-    assert.deepEqual(a.insightMetrics.filter((m) => m.id !== "service.status_paths"), off.insightMetrics);
-    assert.deepEqual(a.rulesRun, [...off.rulesRun, "svc.closed-straight", "svc.reopened-time"].sort());
+  test("with Service Cloud, the synthetic org's analysis runs the paths' checks", () => {
+    const a = analyseExtracts(extracts, { modules: ALL_MODULES });
+    for (const id of ["svc.closed-straight", "svc.reopened-time"]) assert.ok(a.rulesRun.includes(id), id);
+    assert.ok(a.insightMetrics.some((m) => m.id === "service.status_paths"));
   });
 });
 
@@ -168,7 +156,7 @@ describe("who is counted", () => {
 
   test("no Status change at all while cases closed: not measurable, with what to check, and never a fault", () => {
     const records = caseRecords(richCases().map((s) => ({ ...s, noHistory: true })));
-    const a = analyseExtracts(withCases(extracts, records), { modules: SERVICE_CLOUD_MODULES, casePaths: true });
+    const a = analyseExtracts(withCases(extracts, records), { modules: SERVICE_CLOUD_MODULES });
     for (const id of NEW_RULES) {
       const f = one(a, id);
       assert.equal(f.status, "not_measurable");
@@ -199,7 +187,7 @@ describe("the order of changes and what a change says", () => {
   const analysed = (mutate: (x: Map<string, unknown>) => void) => {
     const x = withCases(extracts, caseRecords(tied()));
     mutate(x);
-    const a = analyseExtracts(x, { modules: SERVICE_CLOUD_MODULES, casePaths: true });
+    const a = analyseExtracts(x, { modules: SERVICE_CLOUD_MODULES });
     return JSON.stringify([all(a).filter((f) => NEW_RULES.includes(f.ruleId)).map((f) => [f.ruleId, f.status, f.summary ?? f.notMeasurableReason, f.facts]), metric(a)]);
   };
 
@@ -233,7 +221,7 @@ describe("the order of changes and what a change says", () => {
     };
     const x = withCases(extracts, caseRecords(quick(300)));
     withMade(x);
-    const f = all(analyseExtracts(x, { modules: SERVICE_CLOUD_MODULES, casePaths: true })).find((y) => y.ruleId === "svc.closed-straight")!;
+    const f = all(analyseExtracts(x, { modules: SERVICE_CLOUD_MODULES })).find((y) => y.ruleId === "svc.closed-straight")!;
     assert.equal(f.facts!.n, one(on(quick(300)), "svc.closed-straight").facts!.n);
   });
 });
@@ -366,7 +354,7 @@ describe("reopened cases (C2)", () => {
     // Salesforce keeping the first close date on one reopened case.
     const keep = cases.find((c) => c.Id === caseRecords(specs).cases[202]!.Id)!;
     keep.ClosedDate = new Date(Date.parse(keep.CreatedDate.replace("+0000", "Z")) + 4 * DAY).toISOString().replace("Z", "+0000");
-    const f = all(analyseExtracts(x, { modules: SERVICE_CLOUD_MODULES, casePaths: true })).find((y) => y.ruleId === "svc.reopened-time")!;
+    const f = all(analyseExtracts(x, { modules: SERVICE_CLOUD_MODULES })).find((y) => y.ruleId === "svc.reopened-time")!;
     assert.equal(f.status, "not_measurable");
     assert.equal(f.notMeasurableReason, "On 1 reopened case, the close date we read is its first close, though a later close is recorded, so we can't tell from the close date how long these cases took after their first close.");
   });
@@ -464,7 +452,7 @@ describe("before and after a first close, by place, never by time (review round 
       const cases = x.get(serviceCasesExtractor.id) as { closedCases: { data: Array<{ Id: string; CreatedDate: string }> } };
       const h = (x.get(serviceActivityExtractor.id) as { statusChanges: { data: unknown[] } }).statusChanges.data;
       for (const c of cases.closedCases.data.slice(0, 20)) h.push({ CaseId: c.Id, OldValue: null, NewValue: "New", CreatedDate: new Date(Date.parse(c.CreatedDate.replace("+0000", "Z")) + seconds * 1000).toISOString().replace("Z", "+0000") });
-      return all(analyseExtracts(x, { modules: SERVICE_CLOUD_MODULES, casePaths: true })).find((y) => y.ruleId === "svc.closed-straight")!;
+      return all(analyseExtracts(x, { modules: SERVICE_CLOUD_MODULES })).find((y) => y.ruleId === "svc.closed-straight")!;
     };
     assert.equal(withRow(5).facts!.n, one(on(quick(300)), "svc.closed-straight").facts!.n);
     const far = withRow(3600);
@@ -544,7 +532,7 @@ describe("closed straight, a segment we can't name (review round 2)", () => {
     const cases = x.get(serviceCasesExtractor.id) as { open: { missingFields?: string[] }; closedCases: { missingFields?: string[] } };
     cases.open.missingFields = ["Case.Origin"];
     cases.closedCases.missingFields = ["Case.Origin"];
-    const f = all(analyseExtracts(x, { modules: SERVICE_CLOUD_MODULES, casePaths: true })).find((y) => y.ruleId === "svc.closed-straight")!;
+    const f = all(analyseExtracts(x, { modules: SERVICE_CLOUD_MODULES })).find((y) => y.ruleId === "svc.closed-straight")!;
     assert.match(textOf(f), /in any one starting status or priority, and none is crossed\.$/);
     assert.match(textOf(one(on(quick(300)), "svc.closed-straight")), /in any one starting status, priority or origin, and none is crossed\.$/);
   });
@@ -665,7 +653,7 @@ describe("the org's words", () => {
 
 describe("scoring", () => {
   test("a new check not measurable never takes away a score the area has without it", () => {
-    const off = analyseExtracts(extracts, { modules: ALL_MODULES }).findings;
+    const off = analyseExtracts(extracts, { modules: ALL_MODULES }).findings.filter((f) => !NEW_RULES.includes(f.ruleId));
     // Half the area's checks unmeasured: scored at exactly half. Three more unmeasured checks would take that away.
     const ops = [...new Set(off.filter((f) => f.domain === "service_operations").map((f) => f.ruleId))];
     const half = off.map((f) => (f.domain === "service_operations" && ops.indexOf(f.ruleId) < ops.length / 2 ? { ...f, status: "not_measurable" as const, notMeasurableReason: "x" } : f));
@@ -675,8 +663,8 @@ describe("scoring", () => {
     assert.deepEqual(scoreDomains(["service_operations"], added as Finding[]), base);
   });
 
-  test("the synthetic org with the switch on: its open cases left in Working from before the year are raised as far older than any stay there that ended", () => {
-    const a = analyseExtracts(extracts, { modules: ALL_MODULES, casePaths: true });
+  test("the synthetic org: its open cases left in Working from before the year are raised as far older than any stay there that ended", () => {
+    const a = analyseExtracts(extracts, { modules: ALL_MODULES });
     assert.ok(!a.findings.some((x) => x.ruleId === "svc.stuck-in-status"), "stored, never among the findings");
     const f = a.insights.find((x) => x.ruleId === "svc.stuck-in-status")!;
     assert.equal(f.status, "issue", textOf(f));

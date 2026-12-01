@@ -55,11 +55,11 @@ describe("stage timing helpers", () => {
 });
 
 describe("share rules", () => {
-  test("stuck deals are measured against the org's own won deals", () => {
+  test("stuck deals are measured against the org's own won deals, and shown as a pass the score leaves out (decision 778)", () => {
     const f = run(extracts, "cur.stuck-in-stage");
-    assert.equal(f.status, "issue");
+    assert.equal(f.status, "passed");
+    assert.equal(f.ruleVersion, 4);
     assert.ok(f.facts.rate! > 40);
-    assert.equal(f.value.kind, "revenue");
   });
 
   test("open deals that couldn't be compared are counted in the summary, so its figures add up to the open pipeline (night 3 reading pass, item 21)", () => {

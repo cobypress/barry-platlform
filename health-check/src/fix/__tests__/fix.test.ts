@@ -3,8 +3,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ALL_MODULES } from "../../domains/index.ts";
-import { leadJourneyModule } from "../../domains/lead-funnel/index.ts";
-import { casePathsModule } from "../../domains/service/index.ts";
 import { runHealthCheck } from "../../engine/run.ts";
 import { buildReport } from "../../narrative/sections.ts";
 import { applyOverrides } from "../../narrative/overrides.ts";
@@ -31,9 +29,8 @@ import { FIX_TABLE, NEVER_RAISES } from "../table.ts";
 // or a record, never asks the assistant to change records (principle A), and
 // never takes access away before its replacement is in place (principle B).
 
-// With the lead journey's rules (HC_LEAD_JOURNEY, DECISIONS.md 770), which the table declares though they run only with the switch on.
-// And the case status paths' (HC_CASE_PATHS, DECISIONS.md 776), on the same terms.
-const rules = [...ALL_MODULES.flatMap((m) => m.rules), ...[...leadJourneyModule.rules, ...casePathsModule.rules].filter((r) => !ALL_MODULES.some((m) => m.rules.some((x) => x.id === r.id)))];
+// With the lead journey's rules (DECISIONS.md 770) and the case status paths' (776), part of the modules since 781.
+const rules = ALL_MODULES.flatMap((m) => m.rules);
 const generatedRecords = buildScaleOrg(scaled(FIVE_HUNDRED_USERS, 0.005));
 const readFindings = (dir: string): Finding[] => (JSON.parse(readFileSync(join(dir, "findings.json"), "utf8")) as unknown[]).map((f) => Finding.parse(f));
 const recordedRun = await runFromRecording({ answers: loadAnswers(), modules: ALL_MODULES });

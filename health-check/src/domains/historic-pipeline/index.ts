@@ -184,6 +184,8 @@ const segmentDivergence: Rule = {
     for (const m of measured) ctx.leanOn?.(m.id);
     if (measured.length === 0) {
       const first = watched[0];
+      // Its reason is the metric's, passed on: the values the metric's builder named for it back it here too (DECISIONS.md 768, 781).
+      if (first?.status === "not_measurable") ctx.leanOn?.(first.id);
       const reason = first?.status === "not_measurable" ? first.reason : said`No pipeline metric could be measured.`;
       return { outcome: "not_measurable", reason, evidence: first?.evidence ?? [ctx.ev({ kind: "rest", path: "pipeline metrics" }, { count: null })] };
     }

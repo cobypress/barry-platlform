@@ -45,7 +45,7 @@ export const API_USAGE_LINE_BEFORE_3 = 80;
 /**
  * cur.stuck-in-stage's limits before version 3 (DECISIONS.md 777): an issue above 40% of compared open deals past
  * the won deals' line, or above 60% in a segment of at least 10. Versions 1 and 2 decided alike (2 only added the
- * left-out sentence, DECISIONS.md 388), and version 2 still reads them while HC_STUCK_EXPECTED is off.
+ * left-out sentence, DECISIONS.md 388). Version 3 no longer runs (781); this and the judges below read stored findings.
  */
 export const STUCK_LIMITS_BEFORE_3 = { total: 40, segment: 60 } as const;
 
@@ -62,11 +62,11 @@ export function stuckBefore3(facts: Readonly<Record<string, number>>): "raised" 
   return total > STUCK_LIMITS_BEFORE_3.total || (worst !== undefined && worst > STUCK_LIMITS_BEFORE_3.segment) ? "raised" : "passed";
 }
 
-/** The day cur.stuck-in-stage version 3 was first committed, behind HC_STUCK_EXPECTED (DECISIONS.md 777). */
+/** The day cur.stuck-in-stage version 3 was first committed (DECISIONS.md 777), then behind a switch; removed in 781. */
 const STUCK_3_ON = "2026-11-27";
-/** The day version 4 was first committed, behind HC_STUCK_UNSCORED (DECISIONS.md 778). */
+/** The day version 4 was first committed (DECISIONS.md 778), then behind a switch; the check since 781. */
 const STUCK_4_ON = "2026-11-27";
-/** The day the lead journey's versions were first committed, behind HC_LEAD_JOURNEY (DECISIONS.md 770). */
+/** The day the lead journey's versions were first committed (DECISIONS.md 770), then behind a switch; the engine since 781. */
 const JOURNEY_ON = "2026-11-26";
 
 export const LOOSENED: Readonly<Record<string, readonly Loosening[]>> = {
@@ -139,7 +139,7 @@ export function issueUnder(f: { ruleId: string; ruleVersion: number; status: str
  * from rule-where.json and the digest (its portal/history.ts).
  */
 export function passedOnlyByChange(ruleId: string, issueVersion: number | undefined, passVersion: number | undefined, under: readonly number[] | undefined): boolean {
-  // A pass under an older version than the issue's (a switch turned back off, DECISIONS.md 777): the check changed
+  // A pass under an older version than the issue's (once a switch turned back off, DECISIONS.md 777): the check changed
   // back, so nothing shows the org fixed it. Any rule, declared or not.
   if (wentBack(issueVersion, passVersion)) return true;
   const between = loosenings(ruleId).filter((l) => (issueVersion === undefined || (l.version > issueVersion && l.from.includes(issueVersion))) && (passVersion === undefined || l.version <= passVersion));
@@ -157,13 +157,13 @@ export function passedOnlyByChange(ruleId: string, issueVersion: number | undefi
 export type Change = { version: number; on: string; from: readonly number[] };
 
 /**
- * The lead journey's versions, behind HC_LEAD_JOURNEY (DECISIONS.md 770, declared in 778): reading whether the
+ * The lead journey's versions (DECISIONS.md 770, declared in 778, the engine since 781): reading whether the
  * leads' Status history was kept can make either check not measurable where it was raised, count a status change as
  * a response (a pass where it was raised), and leave out leads made before that history starts (either way).
  */
 export const CHANGED: Readonly<Record<string, readonly Change[]>> = {
-  // cur.stuck-in-stage 4, behind HC_STUCK_UNSCORED (778): always a pass the score leaves out, so an issue before it is
-  // the check changing, said once, never fixed; a pass before it, or it again, says nothing.
+  // cur.stuck-in-stage 4 (778, the check since 781): always a pass the score leaves out, so an issue before it is the
+  // check changing, said once, never fixed; a pass before it, or it again, says nothing. From 3 too: a stored run may hold it.
   "cur.stuck-in-stage": [{ version: 4, on: STUCK_4_ON, from: [1, 2, 3] }],
   "lead.response-time": [{ version: 2, on: JOURNEY_ON, from: [1] }],
   "lead.no-first-response": [{ version: 3, on: JOURNEY_ON, from: [1, 2] }],
@@ -173,7 +173,7 @@ const changes = (ruleId: string, table: Readonly<Record<string, readonly Change[
 
 /**
  * Whether a declared change lies between two versions of a rule, read either way (DECISIONS.md 779): from a version it
- * changed the rule from up to it or past it, or back again, as a switch turned off reads the older version once more.
+ * changed the rule from up to it or past it, or back again, as a switch turned off once read the older version again.
  * Unknown or equal versions: no. `table` is CHANGED unless a test says otherwise.
  */
 export function changedAcross(ruleId: string, earlier: number | undefined, later: number | undefined, table: Readonly<Record<string, readonly Change[]>> = CHANGED): boolean {
@@ -200,8 +200,9 @@ export function changedProblems(table: Readonly<Record<string, readonly Change[]
 }
 
 /**
- * Whether a later run read a rule at an older version than an earlier run did (DECISIONS.md 777): a version behind a
- * worker switch, with the switch turned off again. Only when both versions are known.
+ * Whether a later run read a rule at an older version than an earlier run did (DECISIONS.md 777): a version once behind
+ * a worker switch, with the switch turned off again (there are none since 781, but stored runs keep their versions).
+ * Only when both versions are known.
  */
 export const wentBack = (earlier: number | undefined, later: number | undefined): boolean => earlier !== undefined && later !== undefined && later < earlier;
 
@@ -263,9 +264,9 @@ function changeProblems(table: Readonly<Record<string, readonly { version: numbe
 // A version may loosen some readings and tighten others, so the two tables are
 // apart and a version can be in both: a pass after an issue reads only LOOSENED,
 // an issue after a pass only TIGHTENED. The first rule tightened since the first
-// real runs is cur.stuck-in-stage 3 (DECISIONS.md 777), behind HC_STUCK_EXPECTED:
-// with the switch off the rule stays at 2, and a declaration for 3 reads no
-// version 2 finding differently.
+// real runs is cur.stuck-in-stage 3 (DECISIONS.md 777). It no longer runs (781),
+// but its declarations stay, so a stored version 3 finding compares between runs
+// as it did; a declaration for 3 reads no version 2 finding differently.
 
 export type Tightening = {
   /** The version that tightened the rule. */

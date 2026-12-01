@@ -28,48 +28,51 @@ import { DURATION_MEDIANS } from "../../domains/average.ts";
 // Decision 775 moved both runs' metrics.json and raw-notes.md, and only those: three metric texts no longer end in a
 // pointer to our own notes ("(QUESTIONS.md 3)", "(QUESTIONS.md)"). Each earlier decision's metrics.json hash below was
 // taken again from this run; no findings.json, scores.json or other hash moved.
+// Decision 781 moved both runs' findings.json, metrics.json, scores.json, action-lists.json and raw-notes.md: the
+// lead journey, the case status paths, the areas' own reasons and stuck-in-stage version 4 with its list for review
+// are the engine now, not switches. Every hash below, the earlier decisions' too, was taken again from this run.
 const GOLDEN: Record<string, Record<string, string>> = {
-  recorded: { "findings.json": "5030e28f0b262677", "metrics.json": "5f0c52583efbd22e", "scores.json": "17cdb1708449d000", "manual-steps.json": "c4daf1ca86584a33", "action-lists.json": "7018f033c3c80e0a", "raw-notes.md": "88ee0f6e233712b2", "handbook.json": "64dcafcf493eef42" },
-  generated: { "findings.json": "269e760d438adb2e", "metrics.json": "716b945b04143af4", "scores.json": "616e42570f940402", "manual-steps.json": "15ae87c4fd76d7b6", "action-lists.json": "8eeb97766d119778", "raw-notes.md": "bdca47c97dc7de42", "handbook.json": "23c075e2337e23a8" },
+  recorded: { "findings.json": "199072eda91c62b2", "metrics.json": "87676a86874e3782", "scores.json": "40b8f071a87dab6c", "manual-steps.json": "c4daf1ca86584a33", "action-lists.json": "6106519e281c82ce", "raw-notes.md": "142897e2a5981510", "handbook.json": "64dcafcf493eef42" },
+  generated: { "findings.json": "a6e76700b523e5aa", "metrics.json": "62f60ac3038fa4b5", "scores.json": "c9421c594040f3de", "manual-steps.json": "15ae87c4fd76d7b6", "action-lists.json": "e125ff977e0093bc", "raw-notes.md": "52e9f2139029bfb7", "handbook.json": "23c075e2337e23a8" },
 };
 
 // findings.json before decision 714 put a difficulty on each issue: that key is all that moved it, and nothing else moved.
-const BEFORE_714: Record<string, string> = { recorded: "27b379b80e5b3a77", generated: "998e50194fd092df" };
+const BEFORE_714: Record<string, string> = { recorded: "f965a8c3049fe4aa", generated: "998e50194fd092df" };
 
 // Before decision 709 kept each duration's average beside its median: with the stat taken out, metrics.json hashes as
 // it did. findings.json and scores.json never moved; raw-notes.md gains the stat in each measure's detail line.
 const BEFORE_709: Record<string, { "metrics.json": string }> = {
-  recorded: { "metrics.json": "d0225ed74639798c" },
-  generated: { "metrics.json": "5f118e9255247669" },
+  recorded: { "metrics.json": "fabf6d8f5aa7c279" },
+  generated: { "metrics.json": "19f324bde693ccb3" },
 };
 
 // Before decision 706 added the stage probabilities' finding and metric, and its stage read named the probability field:
 // with those taken out, and the stage read's evidence naming the query as it was, findings.json and metrics.json hash
 // as they did. raw-notes.md gains their sections and the counts they add to. Nothing else moved.
 const BEFORE_706: Record<string, { "findings.json": string; "metrics.json": string }> = {
-  recorded: { "findings.json": "8f182601bd09585d", "metrics.json": "cef6544ddee4cd3a" },
-  generated: { "findings.json": "7219673a53b25b6f", "metrics.json": "919787c4457d1fb5" },
+  recorded: { "findings.json": "5f2140131236d491", "metrics.json": "3b998705ab1b8c40" },
+  generated: { "findings.json": "ff7ca0c2038e6418", "metrics.json": "d5b7fb896eff1ab8" },
 };
 
 // Before decision 703 added the path insights' findings and the variant table's metric: with those taken out,
 // findings.json and metrics.json hash as they did. raw-notes.md gains their sections and the two counts they add to.
 const BEFORE_703: Record<string, { "findings.json": string; "metrics.json": string }> = {
-  recorded: { "findings.json": "8bda59fad6800f42", "metrics.json": "efde7f43d8f03003" },
-  generated: { "findings.json": "459bd0053c635176", "metrics.json": "8ae17fb3a2a8b452" },
+  recorded: { "findings.json": "20fb6f8b2cfebf60", "metrics.json": "97f1cb7a25f65c2f" },
+  generated: { "findings.json": "9292ff17250b0172", "metrics.json": "a5a1024857367646" },
 };
 
 // findings.json before decisions 628 and 636 added each issue's hours to fix, time band, fix complexity and fix prompt.
 // Those two keys are all that moved it: with them taken out it hashes as it did.
-const BEFORE_628: Record<string, string> = { recorded: "5a946242d665630e", generated: "d97796974efa6886" };
+const BEFORE_628: Record<string, string> = { recorded: "fa5f6f1198f1b5f5", generated: "dcf752acfa8561c0" };
 
 // findings.json before decision 655 marked the org's words in each finding's sentences: the key it added is all that moved it.
-const BEFORE_655: Record<string, string> = { recorded: "77daed943bd0f4b8", generated: "0c13fef3ebab5768" };
+const BEFORE_655: Record<string, string> = { recorded: "fbeebc357fc98e55", generated: "d5a5767d4a4886fc" };
 
 // findings.json before decision 663 marked the value's reason and assumptions and the hours' basis: those three keys of the marks are all that moved it.
-const BEFORE_663: Record<string, string> = { recorded: "2d43460bf6b58861", generated: "dee99efc933c915a" };
+const BEFORE_663: Record<string, string> = { recorded: "7298ba19702ffb78", generated: "f031b573b9cc8f36" };
 
 // findings.json before decision 672 marked the org's words in each issue's fix prompt: that key of the marks is all that moved it.
-const BEFORE_672: Record<string, string> = { recorded: "3a27b9476912cb8a", generated: "a25da837793b67c1" };
+const BEFORE_672: Record<string, string> = { recorded: "6d4b98534a64e14b", generated: "fc1474c1587bd0ba" };
 
 const recordedDir = async () => (await runFromRecording({ answers: loadAnswers(), modules: ALL_MODULES })).dir;
 const generatedDir = async () =>

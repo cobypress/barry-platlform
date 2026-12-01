@@ -22,8 +22,8 @@ import { createJobHandler } from "../worker.ts";
 import { baseDeps, consoleRun, RUN_ID, runInput, syntheticConnection } from "./helpers.ts";
 
 // A model reads the closed, not-won stages the word list leaves undecided
-// (DECISIONS.md 766), behind HC_STAGE_NAMES_MODEL with HC_STAGE_NAMES on and
-// HC_STAGE_NAMES_MODEL_CONSOLE "ready": only a name whose every word is on the
+// (DECISIONS.md 766), wherever the worker has Claude set up (781; with no client
+// the word list alone decides): only a name whose every word is on the
 // fixed vocabulary goes, one stage a call, any answer but a plain one leaves
 // the stage undecided, a reading and an "unsure" are kept while the label
 // holds, it ranks below a person, Salesforce, the customer and the word rule,
@@ -33,7 +33,7 @@ import { baseDeps, consoleRun, RUN_ID, runInput, syntheticConnection } from "./h
 const ORG15 = ORG_ID.slice(0, 15);
 const ON = { on: true, orgs: new Set([ORG15]) };
 const AT = "2026-10-31T09:00:00.000Z";
-const ROUTE = { stageNames: true, stageNamesModel: true, stageNamesModelConsole: true } as const;
+const ROUTE = {} as const;
 const first = await runFromRecording();
 const STAGES: OrgStage[] = stagesOf(first.dir);
 /** The synthetic org's stages with one closed stage's label the word list can't read: both outcomes in it, every word on the vocabulary. */
@@ -231,12 +231,18 @@ describe("one call a stage", () => {
   });
 });
 
-type Start = { calibration?: Calibration; answer?: unknown; names?: boolean; model?: boolean; consoleReady?: boolean; reviewMode?: Run["reviewMode"]; product?: Run["product"]; saved?: OrgStage[]; client?: FakeStageModel };
+/** An automatic calibration as one saved before any name was read: its closed stages undecided. */
+async function savedBefore(): Promise<Calibration> {
+  const c = await automaticSyntheticCalibration();
+  return { ...c, stages: c.stages.filter((x) => x.from !== "name") };
+}
+
+type Start = { calibration?: Calibration; answer?: unknown; model?: boolean; reviewMode?: Run["reviewMode"]; product?: Run["product"]; saved?: OrgStage[]; client?: FakeStageModel };
 
 async function setUp(s: Start = {}) {
   const client = s.client ?? fakeStageModel(answerAll("no_decision"));
-  const deps = baseDeps({ dataTransport: new AutomaticReplay(), automatic: ON, stageNames: s.names !== false, stageNamesModel: s.model !== false, stageNamesModelConsole: s.consoleReady !== false, narrative: client });
-  deps.store.addRun(runInput({ run: consoleRun({ reviewMode: s.reviewMode ?? "automatic", ...(s.product ? { product: s.product } : {}) }), calibration: structuredClone(s.calibration ?? (await automaticSyntheticCalibration())), intake: null, answers: [] }));
+  const deps = baseDeps({ dataTransport: new AutomaticReplay(), automatic: ON, ...(s.model !== false ? { narrative: client } : {}) });
+  deps.store.addRun(runInput({ run: consoleRun({ reviewMode: s.reviewMode ?? "automatic", ...(s.product ? { product: s.product } : {}) }), calibration: structuredClone(s.calibration ?? (await savedBefore())), intake: null, answers: [] }));
   await deps.tokens.save(syntheticConnection());
   await deps.store.saveOrgStages(RUN_ID, s.saved ?? WITH_UNREAD, AT);
   if (s.answer !== undefined) deps.store.customerStageAnswers.set(ORG15, s.answer);
@@ -246,7 +252,7 @@ const fresh = async (deps: Awaited<ReturnType<typeof setUp>>["deps"]) => setStag
 const readings = (store: MemoryWorkerStore) => closedOf(store.runs.get(RUN_ID)!.calibration).map((s) => [s.name, s.category, s.from]);
 
 describe("at a fresh start of an automatic run", () => {
-  test("all three on: the stage the word list can't read is read by the model, kept with its label's hash, and the run is released with the assumption said", async () => {
+  test("with Claude set up: the stage the word list can't read is read by the model, kept with its label's hash, and the run is released with the assumption said", async () => {
     const { deps, client, handle } = await setUp();
     const outcome = await handle({ kind: "run", runId: RUN_ID }, { final: false });
     assert.equal(outcome.outcome, "done", outcome.detail);
@@ -269,7 +275,7 @@ describe("at a fresh start of an automatic run", () => {
     const client = fakeStageModel(answerAll("unsure"));
     const { deps } = await setUp({ client });
     // As connect would: the calibration built, then the model's readings added.
-    const named = automaticCalibration(WITH_UNREAD, { orgId: ORG_ID, at: AT, currency: "GBP", stageNames: true });
+    const named = automaticCalibration(WITH_UNREAD, { orgId: ORG_ID, at: AT, currency: "GBP" });
     assert.ok(named.ok);
     const built = await withModelReadings(RUN_ID, named.calibration, WITH_UNREAD, { ...ROUTE, narrative: client }, () => {});
     deps.store.runs.get(RUN_ID)!.calibration = structuredClone(built);
@@ -322,7 +328,7 @@ describe("at a fresh start of an automatic run", () => {
   });
 
   test("precedence in every order: a person, Salesforce, the customer and the rule are never overridden or sent", async () => {
-    const base = await automaticSyntheticCalibration();
+    const base = await savedBefore();
     const sf = Calibration.parse({ ...base, stages: [...base.stages, { name: "Closed No Decision", category: "no_decision" }] });
     for (const [why, s] of [
       ["Salesforce's or a person's word on the stage", { calibration: sf }],
@@ -337,7 +343,7 @@ describe("at a fresh start of an automatic run", () => {
   });
 
   test("never on a person's calibration, a consultant-led run or a pulse's own start", async () => {
-    const base = await automaticSyntheticCalibration();
+    const base = await savedBefore();
     for (const [why, s] of [
       ["a person's", { calibration: Calibration.parse({ ...base, source: "confirmed", confirmedBy: "consultant@example.com" }) }],
       ["confirmed by a person", { calibration: Calibration.parse({ ...base, confirmedBy: "consultant@example.com" }) }],
@@ -364,8 +370,8 @@ describe("at a fresh start of an automatic run", () => {
     }
   });
 
-  test("the route turned off: no call, and a reading or unsure made before is dropped at the next fresh start", async () => {
-    for (const off of [{ stageNamesModel: false }, { stageNamesModelConsole: false }, { stageNames: false }]) {
+  test("Claude no longer set up: no call, and a reading or unsure made before is dropped at the next fresh start", async () => {
+    for (const off of [{ narrative: undefined }]) {
       const { deps, client } = await setUp();
       await fresh(deps);
       assert.ok(closedOf(deps.store.runs.get(RUN_ID)!.calibration).some(fromModel));
@@ -376,45 +382,29 @@ describe("at a fresh start of an automatic run", () => {
     }
   });
 
-  test("any one of the three off: zero calls, and the calibration exactly as with names alone", async () => {
+  test("with no Claude set up: zero calls, and the calibration as the word list alone makes it", async () => {
     const alone = await setUp({ model: false });
     await fresh(alone.deps);
-    const noConsole = await setUp({ consoleReady: false });
-    await fresh(noConsole.deps);
-    const modelOnly = await setUp({ names: false });
-    await fresh(modelOnly.deps);
-    assert.equal(alone.client.requests.length + noConsole.client.requests.length + modelOnly.client.requests.length, 0);
-    const namesAlone = [["Closed Lost", "lost", "name"], ["Closed Lost - No Budget", "lost", "name"]];
-    assert.deepEqual(readings(alone.deps.store), namesAlone);
-    assert.deepEqual(readings(noConsole.deps.store), namesAlone);
-    assert.deepEqual(noConsole.deps.store.runs.get(RUN_ID)!.calibration, alone.deps.store.runs.get(RUN_ID)!.calibration);
-    assert.deepEqual(readings(modelOnly.deps.store), []);
+    assert.equal(alone.client.requests.length, 0);
+    assert.deepEqual(readings(alone.deps.store), [["Closed Lost", "lost", "name"], ["Closed Lost - No Budget", "lost", "name"]]);
   });
 });
 
 describe("the analysis, the documents and the switches", async () => {
-  const base = await automaticSyntheticCalibration();
+  const base = await savedBefore();
   const withModel = Calibration.parse({
     ...base,
     stages: [...base.stages, { name: "Closed No Decision", category: "no_decision", from: "model", labelKey: "0123456789abcdef" }, { name: "Closed Lost", category: "lost", from: "name" }, { name: "Closed Lost - No Budget", category: "lost", from: "name" }],
   });
   const { loadRun } = await import("../../render/render-run.ts");
-  const runOf = async (calibration: Calibration, o: { stageNames?: boolean; stageNamesModel?: boolean }) => loadRun((await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay(), ...o })).dir);
-  const onDir = (await runFromRecording({ calibration: withModel, reviewMode: "automatic", transport: new AutomaticReplay(), stageNames: true, stageNamesModel: true })).dir;
+  const onDir = (await runFromRecording({ calibration: withModel, reviewMode: "automatic", transport: new AutomaticReplay() })).dir;
   const on = loadRun(onDir).input.findings;
-  const namesOnly = (await runOf(withModel, { stageNames: true })).input.findings;
-  const plainNames = (await runOf(Calibration.parse({ ...withModel, stages: withModel.stages.filter((s) => !fromModel(s)) }), { stageNames: true })).input.findings;
 
-  test("both on: the model's reading is used and every finding that leans on it says so, in its own sentence", () => {
+  test("the model's reading is used and every finding that leans on it says so, in its own sentence", () => {
     const leaning = on.filter((f) => JSON.stringify(f).includes(AI_ONE));
     assert.ok(leaning.length > 0);
     assert.ok(on.filter((f) => ["act.deals-without-activity", "rev.win-backs"].includes(f.ruleId)).every((f) => f.status !== "not_measurable"));
     for (const f of leaning) assert.ok(f.confidence !== "high", f.ruleId);
-  });
-
-  test("the model's switch off at analysis: its reading is set aside, exactly as if the row never held it", () => {
-    assert.deepEqual(namesOnly, plainNames);
-    assert.ok(!JSON.stringify(namesOnly).includes("used AI"));
   });
 
   test("the documents' stage meanings say which a machine read from a name; a calibration with none is printed as before", async () => {
@@ -456,28 +446,21 @@ describe("the switches and the stores", () => {
     assert.ok(read.ok);
     return read.config;
   };
-  test("on only when exactly \"on\" and the console exactly \"ready\", and in effect only with HC_STAGE_NAMES on", () => {
-    assert.equal(env({ HC_STAGE_NAMES_MODEL: "on" }).stageNamesModel, true);
-    for (const v of ["", "On", " on", "true", "1", "yes"]) assert.equal(env({ HC_STAGE_NAMES_MODEL: v }).stageNamesModel, false, v);
-    assert.equal(env({ HC_STAGE_NAMES_MODEL_CONSOLE: "ready" }).stageNamesModelConsole, true);
-    for (const v of ["", "Ready", "on", "yes", "ready "]) assert.equal(env({ HC_STAGE_NAMES_MODEL_CONSOLE: v }).stageNamesModelConsole, false, v);
-    assert.equal(stageModelOn({ ...ROUTE, stageNames: false }), false);
-    assert.equal(stageModelOn({ ...ROUTE, stageNamesModel: false }), false);
-    assert.equal(stageModelOn({ ...ROUTE, stageNamesModelConsole: false }), false);
-    assert.equal(stageModelOn(ROUTE), true);
+  test("the route is Claude being set up: nothing else turns it on or off (DECISIONS.md 781)", () => {
+    assert.equal(stageModelOn({ narrative: fakeStageModel(answerAll("lost")) }), true);
+    assert.equal(stageModelOn({}), false);
+    const config = env({ HC_STAGE_NAMES_MODEL: "on", HC_STAGE_NAMES_MODEL_CONSOLE: "ready" });
+    assert.deepEqual(config.retiredSet, ["HC_STAGE_NAMES_MODEL", "HC_STAGE_NAMES_MODEL_CONSOLE"], "named at start as no longer used");
   });
-  test("said at start, every way, and plainly when the console isn't ready", () => {
-    assert.equal(stageModelStartLine(true, false, true, true), "Closed stages read by a model are off: HC_STAGE_NAMES_MODEL isn't on, so no stage name is sent to a model.");
-    assert.equal(stageModelStartLine(true, true, true, false), "Closed stages read by a model: HC_STAGE_NAMES_MODEL is on but ignored: the console doesn't carry model readings yet (HC_STAGE_NAMES_MODEL_CONSOLE isn't ready), so no stage name is sent to a model.");
-    assert.match(stageModelStartLine(false, true, true, true), /but HC_STAGE_NAMES isn't, so no stage name is sent/);
-    assert.match(stageModelStartLine(true, true, false, true), /but Claude isn't set up/);
-    assert.match(stageModelStartLine(true, true, true, true), /^Closed stages read by a model are on/);
+  test("said at start, both ways", () => {
+    assert.match(stageModelStartLine(true), /^Closed stages read by a model: an automatic calibration sends/);
+    assert.match(stageModelStartLine(false), /Claude isn't set up, so no stage name is sent/);
   });
-  test("withModelReadings: with any switch off, or no stages, the calibration as given and no call", async () => {
+  test("withModelReadings: with no Claude, or no stages, the calibration as given and no call", async () => {
     const c = await automaticSyntheticCalibration();
     const client = fakeStageModel(answerAll("lost"));
-    for (const off of [{ stageNamesModel: false }, { stageNames: false }, { stageNamesModelConsole: false }]) assert.equal(await withModelReadings(RUN_ID, c, WITH_UNREAD, { ...ROUTE, ...off, narrative: client }, () => {}), c);
-    assert.equal(await withModelReadings(RUN_ID, c, null, { ...ROUTE, narrative: client }, () => {}), c);
+    assert.equal(await withModelReadings(RUN_ID, c, WITH_UNREAD, {}, () => {}), c);
+    assert.equal(await withModelReadings(RUN_ID, c, null, { narrative: client }, () => {}), c);
     assert.equal(client.requests.length, 0);
     assert.equal(ORG_SETTINGS_CALIBRATOR, c.confirmedBy);
   });

@@ -87,7 +87,11 @@ describe("first response", () => {
   });
 
   test("a status change counts as a response when no task was logged", () => {
-    const blind = leads((l) => (l.statusChanges.data = []));
+    // The converted leads keep theirs, so the history still reads as kept (DECISIONS.md 770): only the others lose a response.
+    const blind = leads((l) => {
+      const converted = new Set((l.leads.data as Array<{ Id: string; IsConverted?: boolean }>).filter((x) => x.IsConverted).map((x) => x.Id));
+      l.statusChanges.data = (l.statusChanges.data as Array<{ LeadId: string }>).filter((c) => converted.has(c.LeadId));
+    });
     assert.ok(run(extracts, "lead.no-first-response").facts.hits! < run(blind, "lead.no-first-response").facts.hits!);
   });
 

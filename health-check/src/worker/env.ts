@@ -49,14 +49,6 @@ export const WORKER_ENV = {
     HC_AUTOMATIC_ORGS: "Comma-separated 15-character org ids automatic runs are allowed for while they're proved. An automatic run for any other org is refused at connect, and fails at its claim, with nothing read",
     HC_MICROSITE_KEY: "The customer microsite: 32 bytes, base64 (openssl rand -base64 32), the same value as the console's, and different from HC_CONNECT_KEY and HC_TOKEN_KEY. Without it, released runs get documents but no microsite",
     HC_DOCUMENTS_ON_DEMAND: "on, exactly, to make a released automatic run's three PDFs when the portal asks, sealed into the console's database and put nowhere else (DECISIONS.md 698). Anything else, or unset, is off: every such request is refused",
-    HC_STAGE_NAMES: "on, exactly, to let an automatic run read a closed stage that isn't won as lost or no decision from its name, by the engine's fixed word list, said to the customer as an assumption they can correct (DECISIONS.md 756). Anything else, or unset, is off: such a stage stays undecided until the customer says which it is",
-    HC_STAGE_NAMES_MODEL: "on, exactly, and with HC_STAGE_NAMES also on, a model (Claude) reads a closed stage that isn't won as lost or no decision from its label and API name where the word list can't, sent to Anthropic with nothing else of the org, and said to the customer as an assumption they can correct (DECISIONS.md 766). Only a stage whose every word is on the engine's fixed vocabulary is sent, each in a call of its own. Anything else, or unset, is off: no stage name goes to a model. It has effect only with HC_STAGE_NAMES on and HC_STAGE_NAMES_MODEL_CONSOLE ready",
-    HC_STAGE_NAMES_MODEL_CONSOLE: "ready, exactly, once the console's copy of the calibration carries a model's readings of closed stages (DECISIONS.md 766: its schema refuses them until then, and every page that reads such a calibration would fail). Anything else, or unset: HC_STAGE_NAMES_MODEL is ignored, and the worker says so at start",
-    HC_AREA_REASONS: "on, exactly, to have an area we couldn't score say why from its own checks' reasons, said as each check says it, in the portal, the PDFs and the raw notes (DECISIONS.md 769). Anything else, or unset, is off: the area says what it said before",
-    HC_LEAD_JOURNEY: "on, exactly, to add the lead journey to the lead funnel (DECISIONS.md 770): the days from a lead to a won deal, the share of leads that became won deals, a check of lead sources whose deals are won more or less often than they convert, and a stored insight that isn't served; and to read whether Salesforce kept the leads' Status history, so first-response checks on an org that doesn't keep it say they couldn't be measured. It changes findings, metrics and lead funnel scores. Anything else, or unset, is off: every result is as before",
-    HC_CASE_PATHS: "on, exactly, to add the case status paths to service operations (DECISIONS.md 776): two checks, of the time reopened cases spend after their first close and of cases closed straight from the status they started in, and, stored and never served, a table of the paths cases take and two insights (open cases sitting in a status longer than usual, and cases sent back to an earlier status). It reaches only a health check that includes Service Cloud, which today only a consultant-led run can. It changes findings, metrics and service operations scores. Anything else, or unset, is off: every result is as before",
-    HC_STUCK_EXPECTED: "on, exactly, to run version 3 of the check for open deals stuck in their stage (DECISIONS.md 777): the share past the line is compared with the share the same entries would show at the pace every stay in the stage, finished or still running, shows; a stage the history we read doesn't cover is said so; a stage nobody enters any more and deals in their stage since before the read are raised in their own words. It changes that check's findings, sentences and fix prompt, and the current pipeline score. Anything else, or unset, is off: version 2, exactly as before",
-    HC_STUCK_UNSCORED: "on, exactly, to show the check for open deals stuck in their stage without scoring it (DECISIONS.md 778): version 2's line, count and deal list, as an observation that moves no score, with no exposure figure and words that don't call it a problem. With HC_STUCK_EXPECTED also on, version 3 wins and this has no effect. Anything else, or unset, is off: version 2, scored, exactly as before",
     RENDER_GIT_COMMIT: "Set by Render, not by hand: the commit the worker was built from. Each run records it, and which of the switches above were on, for staff on the run's page (DECISIONS.md 774). Anything that isn't 7 to 40 hex characters is taken as not given",
     HC_DOCUMENTS_KEY: "Seals the portal's documents: 32 bytes, base64 (openssl rand -base64 32), the same value as the console's, and different from HC_CONNECT_KEY, HC_TOKEN_KEY and HC_MICROSITE_KEY. Missing or wrong, the worker still starts and every portal request is refused, with nothing made",
   },
@@ -108,22 +100,8 @@ export type WorkerConfig = {
   automatic: AutomaticSwitch;
   /** HC_DOCUMENTS_ON_DEMAND=on, exactly, and HC_DOCUMENTS_KEY (DECISIONS.md 698). A bad key never stops the worker: it's kept as the reason every portal make is refused. */
   portalDocuments: PortalDocumentsSwitch;
-  /** HC_STAGE_NAMES=on, exactly: an automatic calibration reads undecided closed stages from their names (DECISIONS.md 756). */
-  stageNames: boolean;
-  /** HC_STAGE_NAMES_MODEL=on, exactly: a model reads what the name rule leaves undecided, with stageNames on (DECISIONS.md 766). */
-  stageNamesModel: boolean;
-  /** HC_STAGE_NAMES_MODEL_CONSOLE=ready, exactly: the console carries model readings, so stageNamesModel may take effect (DECISIONS.md 766). */
-  stageNamesModelConsole: boolean;
-  /** HC_AREA_REASONS=on, exactly: an unscored area says why from its own checks' reasons (DECISIONS.md 769). */
-  areaReasons: boolean;
-  /** HC_LEAD_JOURNEY=on, exactly: the lead funnel analyses the lead journey too (DECISIONS.md 770). */
-  leadJourney: boolean;
-  /** HC_CASE_PATHS=on, exactly: service operations analyses the case status paths too (DECISIONS.md 776). */
-  casePaths: boolean;
-  /** HC_STUCK_EXPECTED=on, exactly: cur.stuck-in-stage runs at version 3 (DECISIONS.md 777). */
-  stuckExpected: boolean;
-  /** HC_STUCK_UNSCORED=on, exactly: cur.stuck-in-stage at version 4, shown and not scored, unless stuckExpected (DECISIONS.md 778). */
-  stuckUnscored: boolean;
+  /** The feature variables a deploy may still set, all retired (DECISIONS.md 781): set here, they are ignored, and the start says so. */
+  retiredSet: string[];
   /** RENDER_GIT_COMMIT when it reads as a commit, lower case, or null (DECISIONS.md 774). */
   build: string | null;
 };
@@ -238,48 +216,21 @@ export function readWorkerEnv(env: NodeJS.ProcessEnv): { ok: true; config: Worke
       automatic: { on: env.HC_AUTOMATIC === "on", orgs: automaticOrgs.ok ? automaticOrgs.orgs : new Set() },
       // Exactly "on", untrimmed, as the other switches that put something before a customer with no person reading it.
       portalDocuments: { on: env.HC_DOCUMENTS_ON_DEMAND === "on", key: docsKey, keyProblem: docsKeyProblem },
-      // Exactly "on", untrimmed, as the other switches that change what a customer reads with no person reading it.
-      stageNames: env.HC_STAGE_NAMES === "on",
-      // Exactly "on", untrimmed, as the switch it depends on: it sends the org's words to a model with no person reading the result.
-      stageNamesModel: env.HC_STAGE_NAMES_MODEL === "on",
-      // Exactly "ready", untrimmed: the order of deploys (console first) made a switch, so it can't be got wrong by accident.
-      stageNamesModelConsole: env.HC_STAGE_NAMES_MODEL_CONSOLE === "ready",
-      // Exactly "on", untrimmed, as the other switches that change what a customer reads with no person reading it.
-      areaReasons: env.HC_AREA_REASONS === "on",
-      leadJourney: env.HC_LEAD_JOURNEY === "on",
-      casePaths: env.HC_CASE_PATHS === "on",
-      stuckExpected: env.HC_STUCK_EXPECTED === "on",
-      stuckUnscored: env.HC_STUCK_UNSCORED === "on",
+      // Set at all, empty included: whatever it holds, it is still on the service to be taken off. Never its value.
+      retiredSet: RETIRED_VARIABLES.filter((name) => env[name] !== undefined),
       // Only ever hex, so nothing else from the environment can ride into a run's row as its build.
       build: BUILD_COMMIT.test(get("RENDER_GIT_COMMIT").toLowerCase()) ? get("RENDER_GIT_COMMIT").toLowerCase() : null,
     },
   };
 }
 
-/** What the worker says at start about the areas' own reasons (DECISIONS.md 769), so a deploy that turns it on or off shows in the log. */
-export const areaReasonsStartLine = (on: boolean): string =>
-  on
-    ? "Areas' own reasons are on: an area we couldn't score says why from its own checks' reasons, as each check says it."
-    : "Areas' own reasons are off: HC_AREA_REASONS isn't on, so an area we couldn't score says what it said before.";
-/** What the worker says at start about the lead journey (DECISIONS.md 770). */
-export const leadJourneyStartLine = (on: boolean): string =>
-  on
-    ? "The lead journey is on: the lead funnel adds the days from a lead to a won deal, the share of leads that became won deals and a check of lead sources by the win rate of their deals, keeps a stored insight it doesn't serve, and says first responses couldn't be measured where Salesforce doesn't keep the leads' Status history."
-    : "The lead journey is off: HC_LEAD_JOURNEY isn't on, so the lead funnel is analysed exactly as before.";
-/** What the worker says at start about the case status paths (DECISIONS.md 776). */
-export const casePathsStartLine = (on: boolean): string =>
-  on
-    ? "The case status paths are on: a health check that includes Service Cloud adds two checks, of the time reopened cases spend after their first close and of cases closed straight from the status they started in, and keeps a table of paths and two insights it doesn't serve."
-    : "The case status paths are off: HC_CASE_PATHS isn't on, so service operations is analysed exactly as before.";
-/** What the worker says at start about stuck-in-stage's version 3 (DECISIONS.md 777). */
-export const stuckExpectedStartLine = (on: boolean): string =>
-  on
-    ? "Stuck-in-stage version 3 is on: open deals past the line are compared with the share the same entries would show at the pace every stay in the stage shows."
-    : "Stuck-in-stage version 3 is off: HC_STUCK_EXPECTED isn't on, so the check runs at version 2 exactly as before.";
-/** What the worker says at start about stuck-in-stage shown unscored (DECISIONS.md 778), and which wins with version 3. */
-export const stuckUnscoredStartLine = (on: boolean, expected: boolean): string =>
-  !on
-    ? "Stuck-in-stage shown unscored is off: HC_STUCK_UNSCORED isn't on, so the check is scored as before."
-    : expected
-      ? "Stuck-in-stage shown unscored is set, but HC_STUCK_EXPECTED is on too and version 3 wins, so it has no effect."
-      : "Stuck-in-stage shown unscored is on: the check shows version 2's figure and deal list as an observation and moves no score.";
+/**
+ * The feature variables the engine no longer reads (DECISIONS.md 781): what each turned on is part of the engine, and
+ * HC_STUCK_EXPECTED's version 3 is gone. A deploy that still sets one isn't refused: the start names it, so it can be
+ * taken off the service.
+ */
+export const RETIRED_VARIABLES = ["HC_STAGE_NAMES", "HC_STAGE_NAMES_MODEL", "HC_STAGE_NAMES_MODEL_CONSOLE", "HC_AREA_REASONS", "HC_LEAD_JOURNEY", "HC_CASE_PATHS", "HC_STUCK_EXPECTED", "HC_STUCK_UNSCORED"] as const;
+
+/** What the worker says at start of a retired variable still set, or nothing. Names only, never a value. */
+export const retiredStartLine = (set: readonly string[]): string | null =>
+  set.length ? `No longer used, and ignored: ${set.join(", ")}. What ${set.length === 1 ? "it" : "they"} turned on is part of the engine now (DECISIONS.md 781); ${set.length === 1 ? "it" : "they"} can be removed from the service.` : null;

@@ -15,7 +15,6 @@ import { notMeasurableKind } from "./not-measurable.ts";
 import { INSIGHT_METRICS, INSIGHT_RULES } from "../domains/scoring.ts";
 import { joinSaid, markSentence, orgWordsOf, said, saidMade, textSha256, withOrgWords, type MarkedSentence, type Said } from "./org-words.ts";
 import { passedOnSpans } from "./passed-on.ts";
-import { fromModel, fromName } from "../connect/stage-outcomes.ts";
 import type { IssueResult, ManualState, RecordList, ReviewList, Rule, RuleContext, RuleResult } from "./rule.ts";
 
 export type AnalysisInput = {
@@ -42,18 +41,6 @@ export type AnalysisInput = {
    * marked on its finding, for the digest (DECISIONS.md 756). Off, findings are as before.
    */
   markPeriods?: boolean;
-  /**
-   * HC_STAGE_NAMES (DECISIONS.md 756): off or absent, a stage the calibration
-   * holds as read from its name is set aside for this analysis and Salesforce's
-   * flags decide, whatever row a run or a copy of it still carries.
-   */
-  stageNames?: boolean;
-  /**
-   * HC_STAGE_NAMES_MODEL (DECISIONS.md 766): a stage read from its name by a
-   * model is used only with this and stageNames both on; otherwise it is set
-   * aside, as a name's reading is with stageNames off.
-   */
-  stageNamesModel?: boolean;
 };
 
 /** An issue's records, by finding. Worker-only: never part of a finding or anything sent on. */
@@ -396,19 +383,10 @@ export function analyse(input: AnalysisInput): AnalysisOutput {
 /** Set for one analysis whose digest is checked (DECISIONS.md 756): its findings keep a period's marks. Analyses run one at a time, synchronously. */
 let markingPeriods = false;
 
-/** A calibration read from the org's settings without the stages the name rule read (DECISIONS.md 756), or a model (766), as `drop` says; any other, or one with none, as it is. */
-function withoutNameReadings(calibration: Calibration, drop: (s: Calibration["stages"][number]) => boolean = fromName): Calibration {
-  if (calibration.source !== "org_settings" || !calibration.stages.some(drop)) return calibration;
-  return { ...calibration, stages: calibration.stages.filter((s) => !drop(s)) };
-}
-
 function analyseWithin(input: AnalysisInput): AnalysisOutput {
-  const calibration =
-    input.stageNames !== true
-      ? withoutNameReadings(input.calibration, (s) => fromName(s) || fromModel(s))
-      : input.stageNamesModel === true
-        ? input.calibration
-        : withoutNameReadings(input.calibration, fromModel);
+  // A stage the calibration holds as read from its name, by the word list or a model, is used as any other
+  // (DECISIONS.md 756, 766; unconditional since 781): the customer is told it is an assumption they can correct.
+  const { calibration } = input;
   const { modules, extracts, now, window, answers, pseudonyms, userDirectory, scope = "complete", unanswered = "ask" } = input;
   const raised = new Map<string, ManualStep>();
   let currentRule: string | null = null;

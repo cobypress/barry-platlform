@@ -12,6 +12,12 @@ import { Simulator } from "../../testing/simulator.ts";
 import { AS_OF, CONNECTED_USER, usersTable } from "../../testing/synthetic-org.ts";
 import { Finding, ManualStep, Metric, Run } from "../../schemas/index.ts";
 import { z } from "zod";
+import { RULE_SET_VERSION } from "../../config.ts";
+import { exportBenchmark } from "../../benchmark/export.ts";
+import { loadRun } from "../../render/render-run.ts";
+import { buildReport } from "../../narrative/sections.ts";
+import { renderRawNotesDocx } from "../../render/raw-notes-docx.ts";
+import { strFromU8, unzipSync } from "fflate";
 
 const read = <T>(dir: string, file: string): T => JSON.parse(readFileSync(join(dir, file), "utf8")) as T;
 const service = dirname(dirname(FIXTURE_DIR.replace(/\/$/, "")));
@@ -231,6 +237,55 @@ describe("budget and resume (rule 9)", () => {
 
   test("refuses a run id that doesn't exist", async () => {
     await assert.rejects(simulatorRun(new Simulator(), tempDir(), { resume: "hc-nope" }), /No run "hc-nope"/);
+  });
+
+  // DECISIONS.md 785: a run started by an earlier rule set and resumed after a deploy is analysed by this one.
+  const EARLIER = "2026.11-m3";
+  const exported = (dir: string) => exportBenchmark({ runDir: dir, storeDir: tempDir(), industry: "technology", headcount: "51-200", consent: "Synthetic Person, agreed by email", now: new Date("2026-11-03T10:00:00.000Z") }).rows;
+
+  test("a run stopped part-way under an earlier rule set and resumed carries this engine's, in run.json, every score and every benchmark row", async () => {
+    assert.notEqual(RULE_SET_VERSION, EARLIER);
+    const out = tempDir();
+    const stopped = await simulatorRun(new Simulator({ used: 49_990 }), out);
+    assert.equal(stopped.run.status, "stopped_budget");
+    const done = stopped.run.steps.filter((s) => s.status === "done");
+    assert.ok(done.length > 0 && done.length < stopped.run.steps.length, `${done.length} of ${stopped.run.steps.length} steps done`);
+    assert.ok(done.some((s) => s.id === "org"));
+    // As the earlier engine left it: its rule set, and its org step at another extractor version.
+    const path = join(stopped.dir, "run.json");
+    const earlier = JSON.parse(readFileSync(path, "utf8"));
+    earlier.ruleSetVersion = EARLIER;
+    earlier.steps = earlier.steps.map((s: { id: string; version: number }) => (s.id === "org" ? { ...s, version: s.version + 1 } : s));
+    writeFileSync(path, JSON.stringify(earlier));
+
+    const lines: string[] = [];
+    const second = new Simulator({ used: 1000 });
+    const resumed = await simulatorRun(second, out, { resume: stopped.run.id, answers: loadAnswers(), log: (l: string) => lines.push(l) });
+    assert.equal(resumed.run.status, "in_review");
+    assert.equal(read<{ ruleSetVersion: string }>(resumed.dir, "run.json").ruleSetVersion, RULE_SET_VERSION);
+    const scores = read<Array<{ ruleSetVersion: string }>>(resumed.dir, "scores.json");
+    assert.ok(scores.length > 0);
+    assert.deepEqual([...new Set(scores.map((s) => s.ruleSetVersion))], [RULE_SET_VERSION]);
+    const rows = exported(resumed.dir);
+    assert.ok(rows.some((r) => r.metricKey.startsWith("score.")));
+    assert.deepEqual([...new Set(rows.map((r) => r.ruleSetVersion))], [RULE_SET_VERSION]);
+    assert.equal(lines.filter((l) => l.includes(`started under rule set ${EARLIER}`)).length, 1, lines.join("\n"));
+    // Steps keep their own versions: the org step, at another version, ran again; the other finished steps didn't.
+    assert.equal(second.requests.filter((r) => decodeURIComponent(r.url).includes("FROM Organization")).length > 0, true, "the org step ran again");
+    assert.ok(lines.some((l) => /reused from checkpoint/.test(l)), "the others were reused");
+  });
+
+  test("a run already analysed under an earlier rule set and made again keeps it: only a resume that analyses changes it", async () => {
+    const { dir } = await runFromRecording({ answers: loadAnswers() });
+    for (const file of ["run.json", "scores.json"]) writeFileSync(join(dir, file), readFileSync(join(dir, file), "utf8").replaceAll(`"ruleSetVersion":"${RULE_SET_VERSION}"`, `"ruleSetVersion":"${EARLIER}"`).replaceAll(`"ruleSetVersion": "${RULE_SET_VERSION}"`, `"ruleSetVersion": "${EARLIER}"`));
+    const loaded = loadRun(dir);
+    assert.equal(loaded.input.run.ruleSetVersion, EARLIER);
+    assert.deepEqual([...new Set(loaded.input.scores!.map((s) => s.ruleSetVersion))], [EARLIER]);
+    const report = buildReport(loaded.input);
+    const notes = strFromU8(unzipSync(new Uint8Array(await renderRawNotesDocx(report, loaded.pseudonyms)))["word/document.xml"]!).replace(/<[^>]+>/g, "");
+    assert.ok(notes.includes(`Rule set ${EARLIER}.`));
+    assert.equal(read<{ ruleSetVersion: string }>(dir, "run.json").ruleSetVersion, EARLIER, "rendering never writes run.json");
+    assert.deepEqual([...new Set(exported(dir).map((r) => r.ruleSetVersion))], [EARLIER]);
   });
 });
 

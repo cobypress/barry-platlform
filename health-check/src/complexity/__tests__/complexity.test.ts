@@ -181,15 +181,16 @@ describe("the synthetic org", () => {
     const { dir } = await recorded;
     // The fingerprint test's golden hashes from before this lane (src/testing/__tests__/fingerprint.test.ts).
     const print = fingerprint(dir);
-    assert.equal(print["scores.json"], "17cdb1708449d000");
+    // Moved by decision 781 alone (stuck-in-stage shown and not scored, the areas' own reasons), as the fingerprint test holds.
+    assert.equal(print["scores.json"], "40b8f071a87dab6c");
     // Moved since by decision 628's hours and prompts, then 655's, 663's and 672's org-word marks, alone, and by
     // decision 703's path insights and their table, then 706's stage probabilities and the stage read naming its
     // probability field, then 709's averages beside the medians, then 714's difficulty on each issue, added to the run's
     // files, then 712's period start in 706's sentence and closing-out count in 703's table, then 726's daily allowance
-    // rule and its trap at 96%, which the fingerprint test holds.
-    assert.equal(print["findings.json"], "5030e28f0b262677");
-    assert.equal(print["metrics.json"], "5f0c52583efbd22e");
-    assert.equal(print["raw-notes.md"], "88ee0f6e233712b2");
+    // rule and its trap at 96%, then 781's switches made the engine, which the fingerprint test holds.
+    assert.equal(print["findings.json"], "199072eda91c62b2");
+    assert.equal(print["metrics.json"], "87676a86874e3782");
+    assert.equal(print["raw-notes.md"], "142897e2a5981510");
     const scores = JSON.parse(readFileSync(join(dir, "scores.json"), "utf8")) as Score[];
     const findings = JSON.parse(readFileSync(join(dir, "findings.json"), "utf8")) as Finding[];
     const overall = overallScore(scores, findings);

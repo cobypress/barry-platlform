@@ -16,8 +16,7 @@ export type Lead = LeadRow & {
 };
 
 /**
- * What the leads' Status history read shows of itself (HC_LEAD_JOURNEY,
- * DECISIONS.md 770), as the stage history's absence is read for deals
+ * What the leads' Status history read shows of itself (DECISIONS.md 770), as the stage history's absence is read for deals
  * (paths/variants.ts): no new read, and never a claim about Salesforce's
  * setting. `complete`: nothing says otherwise. `untracked`: no Status change at
  * all, while at least the calibrated minimum of leads converted in the window,
@@ -38,12 +37,11 @@ export type LeadData =
 const stamp = (value: string): Date => new Date(value.replace(/\+0000$/, "Z"));
 
 /**
- * The leads, each with its first touch. With `inferHistory` (the lead journey's
- * switch on, DECISIONS.md 770), whether the Status history was kept is read too,
- * and a lead made before the history starts can't show a first touch by status;
- * off, every lead is read exactly as before and the history counts as complete.
+ * The leads, each with its first touch, and whether the Status history was kept
+ * (DECISIONS.md 770): a lead made before the history starts can't show a first
+ * touch by status.
  */
-export function loadLeads(ctx: Omit<RuleContext, "metrics">, inferHistory = false): LeadData {
+export function loadLeads(ctx: Omit<RuleContext, "metrics">): LeadData {
   const { leads, statusChanges } = ctx.data(leadsExtractor);
   const activity = ctx.data(activityExtractor);
   const evidence = [ctx.ev(leads.source, { count: leads.status === "ok" ? leads.data.length : null, dateRange: ctx.window })];
@@ -65,7 +63,7 @@ export function loadLeads(ctx: Omit<RuleContext, "metrics">, inferHistory = fals
   if (activity.events.status === "ok") for (const event of activity.events.data) note(event.WhoId, event.StartDateTime);
   const statusReadable = statusChanges.status === "ok" && !statusChanges.truncated;
   if (statusChanges.status === "ok") for (const change of statusChanges.data) note(change.LeadId, change.CreatedDate);
-  const statusHistory: StatusHistory = inferHistory && statusReadable ? historyOf(ctx, leads.data, statusChanges.data) : { kind: "complete" };
+  const statusHistory: StatusHistory = statusReadable ? historyOf(ctx, leads.data, statusChanges.data) : { kind: "complete" };
   const zone = statusHistory.kind === "from" ? zoneOf(ctx) : null;
 
   const readableFrom = daysBefore(ctx.now, 365);

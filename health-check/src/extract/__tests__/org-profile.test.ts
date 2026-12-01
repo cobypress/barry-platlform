@@ -134,6 +134,17 @@ describe("the one table: only the Metadata API's retrieve is ever skipped", () =
     assert.ok(!isScoreCaveat("Your Barometer score leaves out the areas we couldn't score: Acme Widgets."));
     assert.ok(!isScoreCaveat("Your Barometer score leaves out the areas we couldn't score: Automation, Technical health."));
   });
+
+  // DECISIONS.md 785: area labels that hold " and " themselves, so the " and " before the last label isn't the last one.
+  test("a caveat of four areas, two of whose labels hold ' and ', is ours; one with a name not in our table isn't", () => {
+    const caveat = (list: string) => `Your Barometer score leaves out the areas we couldn't score: ${list}.`;
+    assert.ok(isScoreCaveat(caveat("Adoption and usage, Current pipeline, Automation and Security and access")));
+    assert.ok(isScoreCaveat(caveat("Security and access, Automation, Current pipeline and Adoption and usage")));
+    assert.ok(isScoreCaveat(caveat("Automation, Adoption and usage, Security and access and Current pipeline")));
+    assert.ok(!isScoreCaveat(caveat("Adoption and usage, Acme Widgets, Automation and Security and access")));
+    assert.ok(!isScoreCaveat(caveat("Adoption and usage, Current pipeline, Automation and Acme and access")));
+    assert.ok(!isScoreCaveat(caveat("Adoption and usage, Current pipeline, Automation, Security and access")), "listed() writes ' and ' before the last");
+  });
 });
 
 // The synthetic org, live through the simulator, as an automatic run reads it.

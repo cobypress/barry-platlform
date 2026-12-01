@@ -4,7 +4,7 @@ import type { StageOutcome } from "./stage-outcomes.ts";
 // a fixed rule (DECISIONS.md 756): no model, no network, the same answer every
 // time. Salesforce's flags have already said the stage is closed and not won;
 // a name never makes a stage won or open, and is never read for any other
-// stage. Used only on an automatic run with HC_STAGE_NAMES on, below a
+// stage. Used only on an automatic run, below a
 // person's calibration and the customer's answer, and always said as an
 // assumption the customer can correct. A wrong reading moves a win rate, so
 // the rule reads a name only when it is plainly an outcome and nothing else:

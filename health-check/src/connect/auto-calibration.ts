@@ -19,8 +19,8 @@ import { machineStages, type StageAnswer } from "./stage-outcomes.ts";
 //   lost from the flags (598) and nothing that splits lost from no decision is
 //   measured from it (600). "No decision" is never inferred from the flags.
 //   Only where the customer said in the portal which it is (DECISIONS.md 756)
-//   is it named, as they said, marked as theirs; else, with HC_STAGE_NAMES
-//   on, where its name says so by our fixed rule, marked as read from it.
+//   is it named, as they said, marked as theirs; else, where its name says
+//   so by our fixed rule, marked as read from it.
 // - An inactive open stage, or one with no sort order, is left out too: its
 //   place in the order would be a guess, so a check that needs it stays not
 //   measurable, as for any stage the calibration doesn't name.
@@ -78,10 +78,10 @@ const REASONS: Record<HoldCause, string> = { stages_unread: STAGES_UNREAD, no_wo
  * `stageAnswer` is the customer's answer to which closed stages are lost and
  * which no decision (DECISIONS.md 756): it names only stages read here as
  * closed and not won, after the open and won ones, and never holds a run.
- * `stageNames` (HC_STAGE_NAMES on) reads each such stage the answer leaves out
- * from its name, by the fixed rule in stage-names.ts, marked "name".
+ * Each such stage the answer leaves out is read from its name, by the fixed rule
+ * in stage-names.ts, marked "name" (unconditional since DECISIONS.md 781).
  */
-export function automaticCalibration(stages: OrgStage[] | null, options: { orgId: string; at: string; currency: OrgCurrency | string | null; answered?: string | null; stageAnswer?: StageAnswer | null; stageNames?: boolean }): AutomaticCalibration {
+export function automaticCalibration(stages: OrgStage[] | null, options: { orgId: string; at: string; currency: OrgCurrency | string | null; answered?: string | null; stageAnswer?: StageAnswer | null }): AutomaticCalibration {
   const won = (stages ?? []).filter((s) => s.isClosed && s.isWon);
   const hold = (cause: HoldCause): AutomaticCalibration => ({ ok: false, heldReason: CALIBRATION_UNREADABLE, cause, reason: REASONS[cause], counts: { stages: stages?.length ?? 0, won: won.length } });
   if (!stages) return hold("stages_unread");
@@ -103,7 +103,7 @@ export function automaticCalibration(stages: OrgStage[] | null, options: { orgId
     stages: [
       ...open.map((s, i) => ({ name: s.apiName, category: "open", order: i + 1 })),
       ...won.map((s) => ({ name: s.apiName, category: "won" })),
-      ...machineStages(stages, new Set([...open, ...won].map((s) => s.apiName)), options.stageAnswer ?? null, options.stageNames === true).stages,
+      ...machineStages(stages, new Set([...open, ...won].map((s) => s.apiName)), options.stageAnswer ?? null).stages,
     ],
     scope: { recordTypes: "all", businessLines: [] },
     users: [],

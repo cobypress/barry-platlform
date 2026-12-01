@@ -22,9 +22,9 @@ const build = (stages: OrgStage[] | null): Calibration => {
 const stage = (apiName: string, sortOrder: number | null, flags: Partial<OrgStage> = {}): OrgStage => ({ apiName, label: apiName, isActive: true, isClosed: false, isWon: false, sortOrder, ...flags });
 
 describe("the calibration built from the synthetic org's stages", () => {
-  test("names won stages won and active open stages open in Salesforce's sort order; lost, no decision and inactive stages are left to the run", () => {
+  test("names won stages won and active open stages open in Salesforce's sort order, and closed stages from their names; inactive stages are left to the run", () => {
     const c = build(synthetic());
-    assert.deepEqual(c.stages, [
+    assert.deepEqual(c.stages.filter((s) => !s.from), [
       { name: "Prospecting", category: "open", order: 1 },
       { name: "Discovery", category: "open", order: 2 },
       { name: "Proposal", category: "open", order: 3 },
@@ -32,8 +32,13 @@ describe("the calibration built from the synthetic org's stages", () => {
       { name: "Legal Review", category: "open", order: 5 },
       { name: "Closed Won", category: "won" },
     ]);
-    // Closed and not won, Closed No Decision among them, is never named: the run reads it as lost from the flags (598, 600), never no decision.
-    assert.ok(!c.stages.some((s) => s.category === "lost" || s.category === "no_decision" || s.category === "excluded"));
+    // Closed and not won: read from their names, marked so, as an assumption the customer can correct (DECISIONS.md 756, 781).
+    assert.deepEqual(c.stages.filter((s) => s.from), [
+      { name: "Closed Lost", category: "lost", from: "name" },
+      { name: "Closed No Decision", category: "no_decision", from: "name" },
+      { name: "Closed Lost - No Budget", category: "lost", from: "name" },
+    ]);
+    assert.ok(!c.stages.some((s) => s.category === "excluded"));
     // The inactive open stage has no place in the order Salesforce's list could give.
     assert.ok(!c.stages.some((s) => s.name === "Qualified"));
   });
@@ -165,7 +170,9 @@ describe("what the synthetic org can't measure under it", () => {
   before(async () => {
     extracts = loadExtracts((await runFromRecording({ answers: loadAnswers() })).dir);
     fixture = analyseExtracts(extracts, { answers: loadAnswers() });
-    automatic = analyseExtracts(extracts, { answers: loadAnswers(), calibration: build(synthetic()) });
+    // With no closed stage read from its name, as for an org whose names say nothing of an outcome: what Salesforce's flags alone can't measure.
+    const flagsAlone = build(synthetic());
+    automatic = analyseExtracts(extracts, { answers: loadAnswers(), calibration: { ...flagsAlone, stages: flagsAlone.stages.filter((s) => s.from !== "name") } });
   });
   const unmeasured = (o: { findings: Finding[] }) => new Set(o.findings.filter((f) => f.status === "not_measurable").map((f) => f.ruleId));
   const unmeasuredMetrics = (o: { metrics: Metric[] }) => new Set(o.metrics.filter((m) => m.status === "not_measurable").map((m) => m.id));

@@ -851,17 +851,13 @@ describe("the customer's closed stages, and the name rule, at connect (DECISIONS
     noStageNames(f, outcome.detail);
   });
 
-  test("with HC_STAGE_NAMES on and no answer: read from its name, marked so; off: left out, as before", async () => {
+  test("with no answer: read from its name, marked so (DECISIONS.md 756, unconditional since 781)", async () => {
     const on = await flow();
-    on.deps.stageNames = true;
     // A name plainly an outcome; "Quokka Lost label" is not (a word beside the outcome), and stays undecided.
     on.org.stages = [...STAGES, { ...stage("Closed_Lost", 6, { IsClosed: true }), MasterLabel: "Closed Lost" }];
     await on.handle(on.job, once);
     assert.deepEqual(on.deps.store.runs.get(RUN_ID)!.calibration!.stages.filter((s) => s.from), [{ name: "Closed_Lost", category: "lost", from: "name" }]);
     noStageNames(on, "");
-    const off = await flow();
-    await off.handle(off.job, once);
-    assert.ok(off.deps.store.runs.get(RUN_ID)!.calibration!.stages.every((s) => s.name !== "Quokka Lost"));
   });
 
   test("an answer the store can't give, or can't be read: calibrated and queued as before", async () => {
@@ -880,11 +876,11 @@ describe("the customer's closed stages, and the name rule, at connect (DECISIONS
 
 describe("a model reading what the word list can't, at connect (DECISIONS.md 766)", () => {
   // "Quokka Lost label" holds a word off the vocabulary, so it never goes; "Parked Pending Review" is undecided by the word list and every word is on it.
-  test("all three on: only the undecided closed stage whose words are all on the vocabulary goes, read as the model says, marked so, and queued", async () => {
+  test("with Claude set up: only the undecided closed stage whose words are all on the vocabulary goes, read as the model says, marked so, and queued", async () => {
     const f = await flow();
     f.org.stages = [...STAGES, { ...stage("Parked_Pending", 6, { IsClosed: true }), MasterLabel: "Parked Pending Review" }];
     const model = fakeStageModel(answerAll("no_decision"));
-    Object.assign(f.deps, { stageNames: true, stageNamesModel: true, stageNamesModelConsole: true, narrative: model });
+    Object.assign(f.deps, { narrative: model });
     const outcome = await f.handle(f.job, once);
     assert.equal(model.requests.length, 1);
     assert.deepEqual(model.sent(), [{ label: "Parked Pending Review", apiName: "Parked_Pending" }]);
@@ -895,34 +891,25 @@ describe("a model reading what the word list can't, at connect (DECISIONS.md 766
     for (const line of f.deps.lines) assert.ok(!line.includes("Parked"), line);
   });
 
-  test("the model's switch off, HC_STAGE_NAMES off, or a consultant-led run: no call, calibrated as before", async () => {
+  test("no Claude set up, or a consultant-led run: no call, calibrated by the word list alone", async () => {
     const parked = [...STAGES, { ...stage("Parked_Pending", 6, { IsClosed: true }), MasterLabel: "Parked Pending Review" }];
-    const before = await flow();
-    before.org.stages = parked;
-    before.deps.stageNames = true;
-    await before.handle(before.job, once);
-    const asBefore = before.deps.store.runs.get(RUN_ID)!.calibration!;
-    for (const [why, set, options] of [
-      ["the model's switch off", { stageNames: true, stageNamesModel: false, stageNamesModelConsole: true }, {}],
-      ["the console not ready", { stageNames: true, stageNamesModel: true, stageNamesModelConsole: false }, {}],
-      ["HC_STAGE_NAMES off", { stageNames: false, stageNamesModel: true, stageNamesModelConsole: true }, {}],
-      ["a consultant-led run", { stageNames: true, stageNamesModel: true, stageNamesModelConsole: true }, { reviewMode: "consultant" }],
-    ] as const) {
-      const f = await flow(options as { reviewMode?: Run["reviewMode"] });
-      f.org.stages = parked;
-      const model = fakeStageModel(answerAll("lost"));
-      Object.assign(f.deps, set, { narrative: model });
-      await f.handle(f.job, once);
-      assert.equal(model.requests.length, 0, why);
-      if (why === "the model's switch off" || why === "the console not ready") assert.deepEqual(f.deps.store.runs.get(RUN_ID)!.calibration, asBefore, why);
-    }
+    const none = await flow();
+    none.org.stages = parked;
+    await none.handle(none.job, once);
+    assert.ok(none.deps.store.runs.get(RUN_ID)!.calibration!.stages.every((s) => s.from !== "model"), "no Claude: no model reading");
+    const f = await flow({ reviewMode: "consultant" });
+    f.org.stages = parked;
+    const model = fakeStageModel(answerAll("lost"));
+    Object.assign(f.deps, { narrative: model });
+    await f.handle(f.job, once);
+    assert.equal(model.requests.length, 0, "a consultant-led run");
   });
 
   test("a model that throws, refuses or answers nonsense: calibrated and queued as without it, the stage undecided", async () => {
     for (const model of [fakeStageModel(() => { throw new Error("Quokka Lost"); }), fakeStageModel(() => reply("", "refusal")), fakeStageModel(() => reply("{"))]) {
       const f = await flow();
       f.org.stages = [...STAGES, { ...stage("Parked_Pending", 6, { IsClosed: true }), MasterLabel: "Parked Pending Review" }];
-      Object.assign(f.deps, { stageNames: true, stageNamesModel: true, stageNamesModelConsole: true, narrative: model });
+      Object.assign(f.deps, { narrative: model });
       const outcome = await f.handle(f.job, once);
       assert.equal(outcome.outcome, "connected");
       assert.ok(f.deps.store.runs.get(RUN_ID)!.calibration!.stages.every((s) => s.name !== "Quokka Lost" && s.name !== "Parked_Pending"));

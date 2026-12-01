@@ -125,6 +125,17 @@ describe("the worker's switch", () => {
     };
     assert.deepEqual(await startLines({}), ["Automatic runs are off: HC_AUTOMATIC isn't on, so an automatic run's connect is refused and its run fails at its claim."]);
     assert.deepEqual(await startLines({ HC_AUTOMATIC: "on", HC_AUTOMATIC_ORGS: ORG15 }), ["Automatic runs are switched on for 1 org: one connects, is calibrated and queued, and its run is checked and released or held by code."]);
+    // The retired feature variables (DECISIONS.md 781): never refused, and named once, names only, whatever they hold.
+    const all = async (extra: Record<string, string>) => {
+      const lines: string[] = [];
+      assert.equal(await workerCommand(env(extra), { load: async () => modules, until: Promise.resolve(), log: (l) => lines.push(l), sweep: async () => [], scanSweep: (async () => {}) as never }), 0, "the worker starts");
+      return lines;
+    };
+    assert.equal((await all({})).filter((l) => /No longer used/.test(l)).length, 0, "none set: no line");
+    const set = await all({ HC_STUCK_EXPECTED: "on", HC_AREA_REASONS: "", HC_CASE_PATHS: "maybe-SECRETISH-123", HC_STAGE_NAMES_MODEL_CONSOLE: "ready" });
+    const retired = set.filter((l) => /HC_(STAGE_NAMES|AREA_REASONS|LEAD_JOURNEY|CASE_PATHS|STUCK_)/.test(l));
+    assert.deepEqual(retired, ["No longer used, and ignored: HC_STAGE_NAMES_MODEL_CONSOLE, HC_AREA_REASONS, HC_CASE_PATHS, HC_STUCK_EXPECTED. What they turned on is part of the engine now (DECISIONS.md 781); they can be removed from the service."]);
+    assert.ok(!set.some((l) => /SECRETISH|maybe-/.test(l)), "never a value, on any line");
   });
 });
 

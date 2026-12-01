@@ -18,6 +18,7 @@ import { loadAnswers, loadCalibration, syntheticProvider } from "../../testing/r
 import { Simulator, type SimulatorOptions } from "../../testing/simulator.ts";
 import type { Transport, TransportResponse } from "../../salesforce/transport.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
+import { INSIGHT_RULES } from "../../domains/scoring.ts";
 
 // Which rules a run checked, and which the engine knew (DECISIONS.md 718): the
 // run folder's rules.json and the digest's rulesRun and rulesKnown, true on
@@ -27,7 +28,8 @@ import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 /** The areas a set-up review covers, written out here rather than read from scope.ts. */
 const SETUP_AREAS = new Set(["configuration", "automation", "technical_health", "security", "integrations", "best_practice", "utilisation", "adoption", "service_setup", "cpq_setup", "account_engagement"]);
 /** The insights, written out: nothing serves them, so no list names them. */
-const INSIGHTS = ["pipe.path-insights", "pipe.probability-vs-reality"];
+/** Every insight the engine keeps and never serves (DECISIONS.md 703): the lead journey's and the case paths' too, part of the engine since 781. */
+const INSIGHTS = [...INSIGHT_RULES];
 /** The code checker's six, written out. */
 const CHECKER = ["tech.lint-complexity", "tech.lint-data-access", "tech.lint-injection", "tech.lint-limits", "tech.lint-swallowed-errors", "tech.lint-tests"];
 /** The rule an automatic run's calibration, the org's own stage flags, gives nothing to compare, written out: not run on one. */

@@ -214,15 +214,17 @@ describe("a result written before kinds", () => {
 });
 
 // The area and overall scores of the fingerprint test's two runs before this
-// change (base f6ec2b4), held here so a kind can never move a point.
+// change (base f6ec2b4), held here so a kind can never move a point. Decision 781
+// moved current pipeline (59 to 63, 70 to 76) and the generated run's overall (76 to
+// 77): stuck-in-stage is shown and not scored. No other area moved.
 const BEFORE: Record<string, { scores: Array<[string, number]>; overall: [number, string] }> = {
   recorded: {
-    scores: [["configuration", 79], ["automation", 53], ["technical_health", 73], ["utilisation", 63], ["adoption", 68], ["data_quality", 65], ["historic_pipeline", 65], ["security", 64], ["integrations", 63], ["best_practice", 71], ["current_pipeline", 59], ["forecast", 65], ["activity", 72], ["lead_funnel", 71], ["revenue_opportunities", 72], ["service_operations", 71], ["service_setup", 73], ["cpq_setup", 77], ["cpq_quoting", 59], ["account_engagement", 69]],
+    scores: [["configuration", 79], ["automation", 53], ["technical_health", 73], ["utilisation", 63], ["adoption", 68], ["data_quality", 65], ["historic_pipeline", 65], ["security", 64], ["integrations", 63], ["best_practice", 71], ["current_pipeline", 63], ["forecast", 65], ["activity", 72], ["lead_funnel", 71], ["revenue_opportunities", 72], ["service_operations", 71], ["service_setup", 73], ["cpq_setup", 77], ["cpq_quoting", 59], ["account_engagement", 69]],
     overall: [67, "C"],
   },
   generated: {
-    scores: [["configuration", 79], ["automation", 53], ["technical_health", 73], ["utilisation", 69], ["adoption", 68], ["data_quality", 83], ["historic_pipeline", 93], ["security", 64], ["integrations", 66], ["best_practice", 80], ["current_pipeline", 70], ["forecast", 80], ["activity", 98], ["lead_funnel", 84], ["revenue_opportunities", 72], ["service_operations", 91], ["service_setup", 73], ["cpq_setup", 77], ["cpq_quoting", 70], ["account_engagement", 88]],
-    overall: [76, "B"],
+    scores: [["configuration", 79], ["automation", 53], ["technical_health", 73], ["utilisation", 69], ["adoption", 68], ["data_quality", 83], ["historic_pipeline", 93], ["security", 64], ["integrations", 66], ["best_practice", 80], ["current_pipeline", 76], ["forecast", 80], ["activity", 98], ["lead_funnel", 84], ["revenue_opportunities", 72], ["service_operations", 91], ["service_setup", 73], ["cpq_setup", 77], ["cpq_quoting", 70], ["account_engagement", 88]],
+    overall: [77, "B"],
   },
 };
 
@@ -266,17 +268,17 @@ describe("round 2: what may be called not in use", () => {
   const APEX = new Set(["aut.old-api-versions", "aut.apex-coverage", "aut.multiple-triggers", "tech.test-quality", "tech.governor-limit-risk", "tech.apex-code-size"]);
   const tech = recordedFindings.filter((f) => f.domain === "technical_health");
 
-  test("Professional Edition with two measured issues keeps the old reason, with no kind", () => {
+  test("Professional Edition with two measured issues: too little measured, with the checks' reason (769), and no kind", () => {
     const seen = new Set<string>();
     const findings = tech.flatMap((f) => (APEX.has(f.ruleId) ? (seen.has(f.ruleId) ? [] : (seen.add(f.ruleId), [asOpen(f, PE, "not_in_use")])) : [f]));
     assert.ok(findings.some((f) => f.status === "issue"));
-    assert.deepEqual(reasonOf(scoreDomain("technical_health", findings)), ["Too little of this area could be measured to score it fairly.", undefined]);
+    assert.deepEqual(reasonOf(scoreDomain("technical_health", findings)), ["Too little of this area could be measured to score it fairly. Professional Edition has no Apex, so there's no code to check.", undefined]);
   });
 
-  test("the rest unreadable keeps the old reason, with no kind", () => {
+  test("the rest unreadable: the checks' reasons (769), with no kind", () => {
     const rules = [...new Set(tech.map((f) => f.ruleId))];
     const findings = tech.map((f) => (f.ruleId === rules[0] ? asOpen(f, PE, "not_in_use") : asOpen(f, "Users couldn't be read: INSUFFICIENT_ACCESS", "unreadable")));
-    assert.deepEqual(reasonOf(scoreDomain("technical_health", findings)), ["We couldn't measure this area.", undefined]);
+    assert.deepEqual(reasonOf(scoreDomain("technical_health", findings)), ["Professional Edition has no Apex, so there's no code to check. Users couldn't be read: INSUFFICIENT_ACCESS", undefined]);
   });
 
   test("the rest too little data or needing something keeps the old reason too", () => {

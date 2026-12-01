@@ -1,7 +1,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { checkedDigest, digestTextsAt, marksOf, type CheckedDigest } from "../checked.ts";
-import { scoreDomain, scoreDomains, SHORT_REASON, type ScoreOptions } from "../../domains/scoring.ts";
+import { areaReasonFrom, scoreDomain, scoreDomains, SHORT_REASON } from "../../domains/scoring.ts";
 import { SALES_CLOUD_MODULES } from "../../domains/index.ts";
 import { runHealthCheck } from "../../engine/run.ts";
 import { scoreCaveatFor } from "../../narrative/edition-note.ts";
@@ -17,9 +17,9 @@ import { loadAnswers, syntheticProvider } from "../../testing/replay.ts";
 import { Simulator, type SimulatorOptions } from "../../testing/simulator.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 
-// An area we couldn't score says why from its own checks' reasons, behind
-// HC_AREA_REASONS (DECISIONS.md 769). Off, every area reads as before. On, the
-// reason is the checks' own sentence, said once, or two short ones, or the first
+// An area we couldn't score says why from its own checks' reasons (DECISIONS.md
+// 769; every analysis since 781). A run analysed before, without the marker, reads
+// as it did. The reason is the checks' own sentence, said once, or two short ones, or the first
 // and a pointer to the rest; "too little" keeps its sentence and adds the reason
 // most unmeasured checks give. The edition's reason leads; no reason is made up;
 // the digest marks each part as its check's reason is marked, so an automatic
@@ -27,7 +27,6 @@ import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 // areas on the synthetic org: no real data.
 
 const MADE_AT = "2026-11-26T09:00:00.000Z";
-const ON: ScoreOptions = { areaReasons: true };
 const NONE = "We couldn't measure this area.";
 const TOO_LITTLE = "Too little of this area could be measured to score it fairly.";
 const OTHERS = "We couldn't measure other checks in this area either, and they give their own reasons.";
@@ -50,8 +49,8 @@ function check(ruleId: string, status: Finding["status"], reason: string | null 
   const { orgWords: _o, notMeasurableKind: _k, ...rest } = template;
   return { ...clone(rest), id: `f-${seq}`, ruleId, domain, status, notMeasurableReason: status === "not_measurable" ? reason : null };
 }
-const reasonOf = (findings: Finding[], options: ScoreOptions = ON, domain = "historic_pipeline"): string => {
-  const s = scoreDomain(domain, findings, "test", options);
+const reasonOf = (findings: Finding[], domain = "historic_pipeline"): string => {
+  const s = scoreDomain(domain, findings, "test");
   assert.equal(s.status, "not_measurable");
   return s.status === "not_measurable" ? s.reason : "";
 };
@@ -78,11 +77,10 @@ describe("an unscored area's reason from its own checks (DECISIONS.md 769)", () 
     test(name, () => assert.equal(reasonOf(findings), expected));
   }
 
-  test("with the switch off, every case reads exactly as before", () => {
-    for (const [name, findings] of cases) {
-      const before = reasonOf(findings, {});
-      assert.ok(before === NONE || before === TOO_LITTLE, `${name}: ${before}`);
-      assert.deepEqual(scoreDomain("historic_pipeline", findings, "test"), scoreDomain("historic_pipeline", findings, "test", { areaReasons: false }), name);
+  test("every case's reason, as an engine before 769 said it, is the reason the parts were made from", () => {
+    for (const [name, findings, expected] of cases) {
+      const from = areaReasonFrom("historic_pipeline", findings, expected);
+      assert.ok(expected === NONE || expected === TOO_LITTLE || (from && (from.today === NONE || from.today === TOO_LITTLE)), name);
     }
   });
 
@@ -96,20 +94,10 @@ describe("an unscored area's reason from its own checks (DECISIONS.md 769)", () 
   test("where the area's own words already say why, they stand: not in use (627), no checks at all", () => {
     const off = [check("fct.forecasting-in-use", "not_measurable", "No revenue forecast type is active, so Forecasting isn't in use for revenue, and we don't report a forecast figure.", "forecast")];
     off[0]!.notMeasurableKind = "not_in_use";
-    assert.equal(reasonOf(off, ON, "forecast"), "You don't use forecasting, so there is nothing to score.");
-    assert.equal(reasonOf([], ON), "We couldn't assess this area.");
-    const s = scoreDomain("forecast", off, "test", ON);
+    assert.equal(reasonOf(off, "forecast"), "You don't use forecasting, so there is nothing to score.");
+    assert.equal(reasonOf([]), "We couldn't assess this area.");
+    const s = scoreDomain("forecast", off, "test");
     assert.equal(s.status === "not_measurable" && s.notMeasurableKind, "not_in_use");
-  });
-
-  test("a scored area, and an unscored area's kind, are the same either way", () => {
-    const scored = [check("a", "passed"), check("b", "issue"), check("c", "not_measurable", THIN)];
-    assert.deepEqual(scoreDomain("historic_pipeline", scored, "test", ON), scoreDomain("historic_pipeline", scored, "test"));
-    for (const [, findings] of cases) {
-      const [on, off] = [scoreDomain("historic_pipeline", findings, "test", ON), scoreDomain("historic_pipeline", findings, "test")];
-      assert.equal(on.status, off.status);
-      assert.equal("notMeasurableKind" in on ? on.notMeasurableKind : undefined, "notMeasurableKind" in off ? off.notMeasurableKind : undefined);
-    }
   });
 
   test("the short reasons are short, and the long one isn't", () => {
@@ -131,11 +119,16 @@ function realCase(): Map<string, unknown> {
 /** The automatic calibration with the open stage it doesn't know put in order, as a customer would answer it. */
 const ordered: Calibration = { ...calibration, stages: [...calibration.stages.map((s) => (s.category === "open" && s.order !== undefined ? { ...s, order: s.order + (s.order >= 2 ? 1 : 0) } : s)), { name: "Qualified", category: "open", order: 2 }] };
 
+/** `on` the scores as made; `off` the same with each unscored area's reason as an engine before 769 said it, as a stored run has it. */
 type Case = { input: ReportInput; off: ReturnType<typeof scoreDomains>; on: ReturnType<typeof scoreDomains> };
-function constructed(changed: Map<string, unknown>, cal: Calibration): Case {
-  const a = analyseExtracts(changed, { calibration: cal });
+function constructed(changed: Map<string, unknown>, given: Calibration): Case {
+  // The real run's closed stages were undecided: no name was read for them then, so none is here.
+  const cal = { ...given, stages: given.stages.filter((x) => x.from !== "name") };
+  const a = analyseExtracts(changed, { calibration: cal, markPeriods: true });
   const input: ReportInput = { ...loaded.input, calibration: cal, findings: a.findings, metrics: a.metrics };
-  return { input, off: scoreDomains(loaded.input.run.modules, a.findings, loaded.input.run.ruleSetVersion), on: scoreDomains(loaded.input.run.modules, a.findings, loaded.input.run.ruleSetVersion, ON) };
+  const on = scoreDomains(loaded.input.run.modules, a.findings, loaded.input.run.ruleSetVersion);
+  const off = on.map((s) => (s.status === "not_measurable" ? { ...s, reason: areaReasonFrom(s.domain, a.findings, s.reason)?.today ?? s.reason } : s));
+  return { input, off, on };
 }
 const checked = (c: Case, scores: Case["on"]): CheckedDigest => checkedDigest({ input: { ...c.input, scores }, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT });
 const unmarkedIn = (d: RunDigest | null): string[] => (d ? digestTextsAt(d).filter((t) => !marksOf(d, t)).map((t) => `${t.path}: ${t.text}`) : []);
@@ -174,7 +167,7 @@ describe("the real run's three areas, constructed on the synthetic org's automat
     assert.deepEqual(spansOf(c.digest!, "activity"), ["Closed Lost", "Closed Lost - No Budget", "Closed No Decision"]);
   });
 
-  test("released as before, switch on and off: nothing held, unmarked, untraced or masked; the score's caveat unchanged", () => {
+  test("released as before, with the areas' reasons and as a run analysed without them: nothing held, unmarked, untraced or masked; the score's caveat unchanged", () => {
     for (const [name, c] of [["real", real], ["thin", thin], ["plain", plain]] as const) {
       const on = checked(c, c.on);
       const off = checked(c, c.off);
@@ -213,7 +206,7 @@ describe("the real run's three areas, constructed on the synthetic org's automat
   });
 });
 
-describe("every unscored area on an automatic run, with the switch on (DECISIONS.md 769)", () => {
+describe("every unscored area on an automatic run (DECISIONS.md 769)", () => {
   const REASONS = ["The org reported no limits.", refusalSentence("Account", "no_permission")];
   const unreadable = (value: unknown, reason: string): unknown => {
     const v = value as Record<string, unknown>;
@@ -254,34 +247,22 @@ describe("every unscored area on an automatic run, with the switch on (DECISIONS
   });
 });
 
-describe("the switch through a run, and dormant (DECISIONS.md 769)", () => {
-  test("off or absent: the run's files are as before; on: only the unscored areas' reasons change", async () => {
-    const { fingerprint } = await import("../../testing/fingerprint.ts");
+describe("through a run (DECISIONS.md 769, unconditional since 781)", () => {
+  test("every run says it gives the areas' own reasons, and its scores give them", async () => {
     const { readFileSync } = await import("node:fs");
     const { join } = await import("node:path");
-    const run = async (areaReasons?: boolean) => (await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay(), log: () => {}, ...(areaReasons === undefined ? {} : { areaReasons }) })).dir;
-    const [absent, off, on] = [await run(), await run(false), await run(true)];
-    assert.deepEqual(fingerprint(off), fingerprint(absent));
-    const scores = (dir: string) => JSON.parse(readFileSync(join(dir, "scores.json"), "utf8")) as Array<{ domain: string; reason?: string }>;
-    const changed = scores(on).filter((s, i) => s.reason !== scores(absent)[i]!.reason);
-    assert.deepEqual(changed.map((s) => [s.domain, s.reason]), [["historic_pipeline", `${TOO_LITTLE} You haven't told us where these open stages come in your sales order: Qualified.`]]);
-    assert.ok(readFileSync(join(on, "raw-notes.md"), "utf8").includes("Not measurable. Too little of this area could be measured to score it fairly. You haven't told us"));
-    assert.deepEqual(JSON.parse(readFileSync(join(on, "findings.json"), "utf8")), JSON.parse(readFileSync(join(absent, "findings.json"), "utf8")));
+    const dir = (await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay(), log: () => {} })).dir;
+    assert.equal(JSON.parse(readFileSync(join(dir, "run.json"), "utf8")).areaReasons, true);
+    const scores = JSON.parse(readFileSync(join(dir, "scores.json"), "utf8")) as Array<{ domain: string; reason?: string }>;
+    assert.equal(scores.find((s) => s.domain === "historic_pipeline")!.reason, `${TOO_LITTLE} You haven't told us where these open stages come in your sales order: Qualified.`);
+    assert.ok(readFileSync(join(dir, "raw-notes.md"), "utf8").includes("Not measurable. Too little of this area could be measured to score it fairly. You haven't told us"));
   });
 
-  test("a consultant-led run and the simulator's connections: off as absent, on released", async () => {
-    const consultant = async (areaReasons?: boolean) => (await runFromRecording({ answers: loadAnswers(), log: () => {}, ...(areaReasons === undefined ? {} : { areaReasons }) })).dir;
-    const { fingerprint } = await import("../../testing/fingerprint.ts");
-    assert.deepEqual(fingerprint(await consultant(false)), fingerprint(await consultant()));
+  test("the simulator's connections: released", async () => {
     const VARIANTS: SimulatorOptions[] = [{ readOnly: true }, { organizationType: "Professional Edition" }, { readOnly: true, organizationType: "Professional Edition" }, { cpq: false, pardot: false }];
     for (const options of VARIANTS) {
-      const go = async (areaReasons: boolean, product?: "pulse") =>
-        loadRun((await runHealthCheck({ provider: syntheticProvider, calibration, modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator(options), connectedUser: CONNECTED_USER, log: () => {}, reviewMode: "automatic", areaReasons, ...(product ? { product } : {}) })).dir);
-      const on = await go(true);
+      const on = loadRun((await runHealthCheck({ provider: syntheticProvider, calibration, modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator(options), connectedUser: CONNECTED_USER, log: () => {}, reviewMode: "automatic" })).dir);
       released(checkedDigest({ input: on.input, pseudonyms: on.pseudonyms, inventory: null, madeAt: MADE_AT }), JSON.stringify(options));
-      const off = await go(false);
-      assert.deepEqual(on.input.findings, off.input.findings);
-      assert.deepEqual((on.input.scores ?? []).map((s) => s.status), (off.input.scores ?? []).map((s) => s.status));
     }
   });
 });
@@ -289,7 +270,7 @@ describe("the switch through a run, and dormant (DECISIONS.md 769)", () => {
 describe("a check's reason the name or id guard would change, and checks marking one sentence differently (review of 769)", () => {
   const base = clone(extracts) as Map<string, any>;
   base.get("forecast").items = { ...base.get("forecast").items, data: [] };
-  const a = analyseExtracts(base, { calibration });
+  const a = analyseExtracts(base, { calibration, markPeriods: true });
   /** Every unmeasured forecast check giving this reason, with these words marked as the org's. */
   const withReason = (text: string, marked: (i: number) => string[]): Finding[] => {
     let k = 0;
@@ -300,7 +281,7 @@ describe("a check's reason the name or id guard would change, and checks marking
     });
   };
   const digestOf = (findings: Finding[]) => {
-    const scores = scoreDomains(loaded.input.run.modules, findings, loaded.input.run.ruleSetVersion, ON);
+    const scores = scoreDomains(loaded.input.run.modules, findings, loaded.input.run.ruleSetVersion);
     return { scores, c: checkedDigest({ input: { ...loaded.input, calibration, findings, metrics: a.metrics, scores }, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT }) };
   };
   for (const [what, name] of [["a person's name", "Priya Shah"], ["a Salesforce id", "00O000000000001AAA"]] as const) {

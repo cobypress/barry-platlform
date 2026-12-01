@@ -95,8 +95,12 @@ const PLAN_PAGE_BUDGET = 925;
 const REF_CHARS = 5;
 /** Lines of the introduction, wrapped a word at a time by the width of its letters. */
 export const introLines = (intro: string): number => textLines(intro, INTRO_WIDTH, 13.5);
-/** The plan's introduction's height, its 14px margin included, from its text as it prints. */
-export const planIntroHeight = (intro: string): number => 14 + 20.5 * introLines(intro);
+/**
+ * The plan's introduction's height, its 14px margin and the 18px the heading's own margin leaves above it included,
+ * from its text as it prints. The 18 was left out until the work of decision 781 (no switches) showed it, when a plan the estimate filled to within 9px
+ * of the page printed 2px past it.
+ */
+export const planIntroHeight = (intro: string): number => 18 + 14 + 20.5 * introLines(intro);
 /** An action's height on the page, from its words and its references. */
 type ItemHeight = (f: Finding, quick: boolean) => number;
 // A quick win is a line here: its title says what to do, and the full report has the rest. The box's padding is the 20.
@@ -200,20 +204,30 @@ function pipelinePage(r: Render, report: BuiltReport, body: string): string {
   return `<div class="eyebrow">Pipeline</div><h2>Your pipeline today</h2><div class="lead">${paragraphs(r, body)}</div>${stats ? `<div class="stat-row" style="margin-top:6px">${stats}</div>` : ""}${chart}${table}${overlap}`;
 }
 
-/** Which checks couldn't be measured, named, so the tile's count isn't left unexplained. Past three, the count and where to look. */
+/**
+ * The most characters the Verdict page's line naming each check may take: past it, the count and where to look, as
+ * past three checks (found in the work of DECISIONS.md 781: three long titles pushed a drafted Verdict page past its foot).
+ */
+const UNMEASURED_LINE_CHARS = 150;
+
+/** Which checks couldn't be measured, named, so the tile's count isn't left unexplained. Past three, or past the line's room, the count and where to look. */
 function unmeasuredLine(r: Render, report: BuiltReport): string {
   const open = report.teamFindings.filter((f) => f.status === "not_measurable");
   if (open.length === 0) return "";
+  const named = !hasKinds(open)
+    ? `Not measurable: ${open.map((f) => f.title).join("; ")}. The full report's appendix says why for each.`
+    : `${byKind(open).map((g) => `${g.heading}: ${g.findings.map((f) => f.title).join("; ")}.`).join(" ")} The full report's appendix says why for each.`;
+  const fits = open.length <= 3 && named.length <= UNMEASURED_LINE_CHARS;
   // A thin org hears it once, here, rather than area by area (DECISIONS.md 450).
   const text = isThinData(report.teamFindings)
     ? thinDataLine(report.teamFindings, "The full report's appendix")
     : !hasKinds(open)
-      ? open.length <= 3
-        ? `Not measurable: ${open.map((f) => f.title).join("; ")}. The full report's appendix says why for each.`
+      ? fits
+        ? named
         : "The full report's appendix names each check we couldn't measure, and why."
       : // By kind (DECISIONS.md 627): named up to three, counted past that.
-        open.length <= 3
-        ? `${byKind(open).map((g) => `${g.heading}: ${g.findings.map((f) => f.title).join("; ")}.`).join(" ")} The full report's appendix says why for each.`
+        fits
+        ? named
         : `Of the ${open.length} checks we couldn't measure, ${kindCounts(open)}. The full report's appendix names each, and why.`;
   return `<p style="margin-top:8px;color:var(--muted);font-size:0.85em">${r.t(text)}</p>`;
 }
@@ -314,7 +328,12 @@ function executiveHtmlWith(report: BuiltReport, pseudonyms: Pseudonymiser, words
   if (!setupReview) add(pipelinePage(r, report, currentBody(built, "pipeline")));
 
   const ranked = top.map((f, i) => ({ f, rank: i + 1 }));
-  const issuePages = paginate(ranked, (x) => issueHeight(x.f), ISSUE_PAGE_BUDGET);
+  // The first page also carries the introduction, so it has less room: counted as an item of its own (DECISIONS.md
+  // 781's work: a drafted introduction at its word target pushed the cards past the page once a longer issue ranked third).
+  const issuesIntroHeight = 12 + 20 * estimateLines(currentBody(built, "top_issues"), CHARS_PER_LINE);
+  const issuePages = paginate<{ intro: true } | (typeof ranked)[number]>([{ intro: true }, ...ranked], (x) => ("intro" in x ? issuesIntroHeight : issueHeight(x.f)), ISSUE_PAGE_BUDGET)
+    .map((group) => group.filter((x): x is (typeof ranked)[number] => !("intro" in x)))
+    .filter((group) => group.length > 0);
   if (issuePages.length === 0) add(`<div class="eyebrow">Top issues</div><h2>Top issues</h2><p>${r.t(currentBody(built, "top_issues"))}</p>`);
   issuePages.forEach((group, i) => {
     add(`<div class="eyebrow">Top issues</div><h2>${i === 0 ? `Top ${TOP_ISSUE_COUNT} issues` : `Top ${TOP_ISSUE_COUNT} issues, continued`}</h2>${i === 0 ? `<p style="margin-bottom:12px">${r.t(currentBody(built, "top_issues"))}</p>` : ""}${group.map((x) => issueCard(r, x.f, x.rank)).join("")}`);

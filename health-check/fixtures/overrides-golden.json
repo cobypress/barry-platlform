@@ -19160,14 +19160,14 @@
    {
     "id": "f-3681950f1587",
     "ruleId": "cur.stuck-in-stage",
-    "ruleVersion": 2,
+    "ruleVersion": 4,
     "domain": "current_pipeline",
-    "status": "issue",
-    "title": "Deals are sitting in stages for longer than your wins do",
-    "summary": "Open deals that have been in their stage longer than three quarters of your won deals took: 59 of 70 (84.3%). 6 more open deals couldn't be compared, as they're in stages with too few won deals to set a line. Worst by rep: [[user:U0003]], at 100%.",
-    "recommendation": "Go through these in pipeline reviews, and either move each deal on with a dated next step or close it.",
-    "recommendationType": "change",
-    "severity": "high",
+    "status": "passed",
+    "title": "Open deals that have waited longest in their stage",
+    "summary": "Open deals that have been in their stage longer than about three quarters of won deals stayed there: 59 of 70 (84.3%). 6 more open deals couldn't be compared, as they're in stages with too few won deals to set a line. Some open deals are usually past this point, because the deals still open at any moment tend to be the slower ones. Whether this share is a problem depends on what is normal for these stages, which we can't tell from it.",
+    "recommendation": "",
+    "recommendationType": "none",
+    "severity": "info",
     "confidence": "high",
     "evidence": [
      {
@@ -19187,19 +19187,13 @@
      }
     ],
     "value": {
-     "kind": "revenue",
-     "amount": 2428000,
-     "unit": "GBP",
-     "period": "open pipeline today",
-     "assumptions": [
-      "59 deals affected",
-      "The total of Amount on affected deals: exposure, not expected loss"
-     ]
+     "kind": "not_sized",
+     "reason": "No finding to size."
     },
     "effort": {
-     "size": "S"
+     "size": "XS"
     },
-    "owner": "Head of sales",
+    "owner": "None",
     "dependencies": [],
     "guards": [],
     "segmentsChecked": [
@@ -19221,45 +19215,16 @@
      }
     ],
     "segmentExemptReason": null,
-    "subjects": [
-     {
-      "type": "rep",
-      "label": "[[user:U0003]]"
-     },
-     {
-      "type": "stage",
-      "label": "Prospecting"
-     },
-     {
-      "type": "record type",
-      "label": "Renewal"
-     },
-     {
-      "type": "team",
-      "label": "Sales EU"
-     },
-     {
-      "type": "stage",
-      "label": "Negotiation"
-     }
-    ],
+    "subjects": [],
     "facts": {
      "hits": 59,
      "n": 70,
      "rate": 84.3,
-     "worstSegmentRate": 100
+     "wonLineRate": 84.3,
+     "wonLineWorstSegmentRate": 100
     },
     "notMeasurableReason": null,
-    "manualStepIds": [],
-    "effortHours": {
-     "low": 2,
-     "high": 4,
-     "basis": "Building the report and the check that keeps it current; the owners' time updating their own records isn't counted."
-    },
-    "timeBand": "small",
-    "fixComplexity": "simple",
-    "difficulty": "quick_fix",
-    "fixPrompt": "You are helping a Salesforce administrator act on one finding from a Black Cloud Barometer health check of their org. You can read the org's metadata. Work only from what you can see, and say where you can't confirm something.\n\nWhat we found: Deals are sitting in stages for longer than your wins do. Open deals that have been in their stage longer than three quarters of your won deals took: 59 of 70 (84.3%). 6 more open deals couldn't be compared, as they're in stages with too few won deals to set a line. The worst rep is at 100%.\n\nWhat our report recommends, for the people who own this to decide and carry out. It is not your task: your task is only the steps below.\nThe report says: Go through these in pipeline reviews, and either move each deal on with a dated next step or close it.\n\nWork on the deals listed in this finding.\n\nSteps:\n1. Build a report of open deals in their stage longer than three quarters of won deals took, by stage and owner.\n2. Add it to the pipeline review, where each owner decides on their own deals.\n\nDo not:\n- Change a record (an owner, a field's value, a user) or delete anything.\n- Switch anything off before checking what depends on it: flows, Apex, validation rules, layouts, reports, sharing and integrations.\n- Change production first: use a sandbox, test, then deploy, and only make changes that can be undone.\n- Take away access, or stop an integration, before its replacement is in place and tested.\n- Change anything outside the deals this finding is about.\n- Put a name, email or record detail in your reply.\n\nTo check it worked:\n- The report shrinks at each review."
+    "manualStepIds": []
    },
    {
     "id": "f-95bb8063e304",
@@ -20639,7 +20604,7 @@
    {
     "id": "f-c2f23b35c18a",
     "ruleId": "lead.response-time",
-    "ruleVersion": 1,
+    "ruleVersion": 2,
     "domain": "lead_funnel",
     "status": "issue",
     "title": "Some leads wait days for a first response",
@@ -20717,7 +20682,7 @@
    {
     "id": "f-400eb5ce6f9e",
     "ruleId": "lead.no-first-response",
-    "ruleVersion": 2,
+    "ruleVersion": 3,
     "domain": "lead_funnel",
     "status": "issue",
     "title": "Leads are going unanswered",
@@ -21026,6 +20991,54 @@
     "fixComplexity": "simple",
     "difficulty": "needs_planning",
     "fixPrompt": "You are helping a Salesforce administrator act on one finding from a Black Cloud Barometer health check of their org. You can read the org's metadata. Work only from what you can see, and say where you can't confirm something.\n\nWhat we found: Some campaign spend isn't coming back. Trade Show cost £900,000 and returned £585,000 in won deals from its leads.\n\nWhat our report recommends, for the people who own this to decide and carry out. It is not your task: your task is only the steps below.\nThe report says: Check the attribution first, because deals with contacts on a campaign aren't counted here. Then decide whether to keep this spend.\n\nWork on the campaign types listed in this finding.\n\nThis is for people to decide, not a change to the org. Do not change the org: prepare the analysis, the list and the options so the people who own it can decide.\n\nSteps:\n1. For the campaign type named, show spend against won value.\n2. Check the attribution: contacts on a campaign whose deals aren't counted.\n3. Prepare the options for the spend.\n\nDo not:\n- Change any setting, metadata or record: this task is analysis only.\n- Change a record (an owner, a field's value, a user) or delete anything.\n- Switch anything off before checking what depends on it: flows, Apex, validation rules, layouts, reports, sharing and integrations.\n- Change production first: use a sandbox, test, then deploy, and only make changes that can be undone.\n- Take away access, or stop an integration, before its replacement is in place and tested.\n- Change anything outside the campaign types this finding is about.\n- Put a name, email or record detail in your reply.\n\nTo check it worked:\n- The analysis is ready for marketing."
+   },
+   {
+    "id": "f-eb2ac79ae833",
+    "ruleId": "lead.source-win-rate",
+    "ruleVersion": 1,
+    "domain": "lead_funnel",
+    "status": "not_measurable",
+    "title": "Lead sources whose deals are won more or less often than they convert",
+    "summary": "No lead source had 20 or more leads and closed deals, with 5 won and 5 lost, to compare with the deals from other sources.",
+    "recommendation": "",
+    "recommendationType": "none",
+    "severity": "info",
+    "confidence": "high",
+    "evidence": [
+     {
+      "kind": "soql",
+      "api": "rest",
+      "query": "SELECT Id, OwnerId, LeadSource, CreatedDate, IsConverted, ConvertedDate, ConvertedOpportunityId, ConvertedContactId FROM Lead WHERE CreatedDate >= 2024-10-31T00:00:00Z AND CreatedDate <= 2026-10-31T12:00:00Z",
+      "count": 180,
+      "dateRange": {
+       "from": "2024-10-31",
+       "to": "2025-12-20"
+      },
+      "exclusions": [
+       "169 leads created after 20 December 2025, too recent to have had the 315 days that 90% of the leads that became closed deals took",
+       "8 leads converted into a deal we couldn't follow: not read, at a stage with no meaning, or closed before the lead was made",
+       "3 leads converted into the same deal as an earlier lead, which is counted from that lead"
+      ],
+      "capturedAt": "2026-10-31T12:00:00.000Z"
+     }
+    ],
+    "value": {
+     "kind": "not_sized",
+     "reason": "No finding to size."
+    },
+    "effort": {
+     "size": "XS"
+    },
+    "owner": "None",
+    "dependencies": [],
+    "guards": [],
+    "segmentsChecked": [],
+    "segmentExemptReason": null,
+    "subjects": [],
+    "facts": {},
+    "notMeasurableReason": "No lead source had 20 or more leads and closed deals, with 5 won and 5 lost, to compare with the deals from other sources.",
+    "notMeasurableKind": "unreadable",
+    "manualStepIds": []
    },
    {
     "id": "f-1c492eee16b7",
@@ -31564,6 +31577,194 @@
     "segmentExemptReason": null,
     "series": [],
     "stats": {}
+   },
+   {
+    "status": "measured",
+    "id": "lead.days_to_won",
+    "domain": "lead_funnel",
+    "label": "Lead to won deal",
+    "definition": "Median calendar days from a lead's creation to the close of the won deal it was converted into, for leads made early enough to have closed.",
+    "unit": "days",
+    "evidence": [
+     {
+      "kind": "soql",
+      "api": "rest",
+      "query": "SELECT Id, OwnerId, LeadSource, CreatedDate, IsConverted, ConvertedDate, ConvertedOpportunityId, ConvertedContactId FROM Lead WHERE CreatedDate >= 2024-10-31T00:00:00Z AND CreatedDate <= 2026-10-31T12:00:00Z",
+      "count": 180,
+      "dateRange": {
+       "from": "2024-10-31",
+       "to": "2025-12-20"
+      },
+      "exclusions": [
+       "169 leads created after 20 December 2025, too recent to have had the 315 days that 90% of the leads that became closed deals took",
+       "8 leads converted into a deal we couldn't follow: not read, at a stage with no meaning, or closed before the lead was made",
+       "3 leads converted into the same deal as an earlier lead, which is counted from that lead"
+      ],
+      "capturedAt": "2026-10-31T12:00:00.000Z"
+     }
+    ],
+    "exclusions": [
+     "169 leads created after 20 December 2025, too recent to have had the 315 days that 90% of the leads that became closed deals took",
+     "8 leads converted into a deal we couldn't follow: not read, at a stage with no meaning, or closed before the lead was made",
+     "3 leads converted into the same deal as an earlier lead, which is counted from that lead"
+    ],
+    "assumptions": [
+     "Days, months and quarters are in the org's time zone, Europe/London",
+     "Leads made between 31 October 2024 and 20 December 2025 are counted. The period ends 315 days before the run: the time 90% of the leads that became closed deals took to get there",
+     "Days are whole calendar days, from the day a lead was made to the day its deal closed, because Salesforce records the day a lead converted but not the time",
+     "A deal converted from several leads is counted once, from the first of them"
+    ],
+    "value": 167,
+    "n": 27,
+    "dateRange": {
+     "from": "2024-10-31",
+     "to": "2025-12-20"
+    },
+    "segments": [
+     {
+      "dimension": "source",
+      "key": "Event",
+      "n": 5,
+      "value": null,
+      "notMeasurableReason": "Sample below the calibrated minimum (5 of 20)"
+     },
+     {
+      "dimension": "source",
+      "key": "Referral",
+      "n": 2,
+      "value": null,
+      "notMeasurableReason": "Sample below the calibrated minimum (2 of 20)"
+     },
+     {
+      "dimension": "source",
+      "key": "Web",
+      "n": 20,
+      "value": 157.5,
+      "notMeasurableReason": null
+     }
+    ],
+    "segmentExemptReason": null,
+    "series": [],
+    "stats": {
+     "mean": 178
+    }
+   },
+   {
+    "status": "measured",
+    "id": "lead.won_lead_rate",
+    "domain": "lead_funnel",
+    "label": "Leads that became won deals",
+    "definition": "Leads converted into a deal that was won, as a share of the leads made early enough to judge. A lead not converted counts as not won.",
+    "unit": "percent",
+    "evidence": [
+     {
+      "kind": "soql",
+      "api": "rest",
+      "query": "SELECT Id, OwnerId, LeadSource, CreatedDate, IsConverted, ConvertedDate, ConvertedOpportunityId, ConvertedContactId FROM Lead WHERE CreatedDate >= 2024-10-31T00:00:00Z AND CreatedDate <= 2026-10-31T12:00:00Z",
+      "count": 180,
+      "dateRange": {
+       "from": "2024-10-31",
+       "to": "2025-12-20"
+      },
+      "exclusions": [
+       "169 leads created after 20 December 2025, too recent to have had the 315 days that 90% of the leads that became closed deals took",
+       "8 leads converted into a deal we couldn't follow: not read, at a stage with no meaning, or closed before the lead was made",
+       "3 leads converted into the same deal as an earlier lead, which is counted from that lead"
+      ],
+      "capturedAt": "2026-10-31T12:00:00.000Z"
+     }
+    ],
+    "exclusions": [
+     "169 leads created after 20 December 2025, too recent to have had the 315 days that 90% of the leads that became closed deals took",
+     "8 leads converted into a deal we couldn't follow: not read, at a stage with no meaning, or closed before the lead was made",
+     "3 leads converted into the same deal as an earlier lead, which is counted from that lead"
+    ],
+    "assumptions": [
+     "Days, months and quarters are in the org's time zone, Europe/London",
+     "Leads made between 31 October 2024 and 20 December 2025 are counted. The period ends 315 days before the run: the time 90% of the leads that became closed deals took to get there",
+     "Days are whole calendar days, from the day a lead was made to the day its deal closed, because Salesforce records the day a lead converted but not the time",
+     "A deal converted from several leads is counted once, from the first of them",
+     "Quarters are calendar quarters, by the day each lead was made. The last quarter ends with the period, and its leads have had the least time to close, so it can read a little low"
+    ],
+    "value": 15,
+    "n": 180,
+    "dateRange": {
+     "from": "2024-10-31",
+     "to": "2025-12-20"
+    },
+    "segments": [
+     {
+      "dimension": "source",
+      "key": "Event",
+      "n": 32,
+      "value": 15.6,
+      "notMeasurableReason": null
+     },
+     {
+      "dimension": "source",
+      "key": "No source",
+      "n": 3,
+      "value": null,
+      "notMeasurableReason": "Sample below the calibrated minimum (3 of 20)"
+     },
+     {
+      "dimension": "source",
+      "key": "Partner",
+      "n": 31,
+      "value": 0,
+      "notMeasurableReason": null
+     },
+     {
+      "dimension": "source",
+      "key": "Referral",
+      "n": 35,
+      "value": 5.7,
+      "notMeasurableReason": null
+     },
+     {
+      "dimension": "source",
+      "key": "Web",
+      "n": 79,
+      "value": 25.3,
+      "notMeasurableReason": null
+     }
+    ],
+    "segmentExemptReason": null,
+    "series": [
+     {
+      "date": "2025-01-01",
+      "value": null,
+      "n": 12,
+      "notMeasurableReason": "Sample below the calibrated minimum (12 of 20)"
+     },
+     {
+      "date": "2025-04-01",
+      "value": 11.5,
+      "n": 52,
+      "notMeasurableReason": null
+     },
+     {
+      "date": "2025-07-01",
+      "value": 20,
+      "n": 60,
+      "notMeasurableReason": null
+     },
+     {
+      "date": "2025-10-01",
+      "value": 12.5,
+      "n": 56,
+      "notMeasurableReason": null
+     }
+    ],
+    "stats": {
+     "converted": 42,
+     "conversionRate": 23.3,
+     "closedDeals": 28,
+     "wonDeals": 27,
+     "winRate": 96.4,
+     "openDeals": 0,
+     "lagDays": 315
+    }
    }
   ],
   "verdicts": [
@@ -33196,7 +33397,7 @@
     "id": "f-3681950f1587",
     "field": "facts.hits",
     "newValue": 60,
-    "refused": "repeated"
+    "refused": null
    },
    {
     "type": "finding",
@@ -33210,20 +33411,20 @@
     "id": "f-3681950f1587",
     "field": "facts.rate",
     "newValue": 85.3,
-    "refused": null
+    "refused": "shared"
    },
    {
     "type": "finding",
     "id": "f-3681950f1587",
-    "field": "facts.worstSegmentRate",
+    "field": "facts.wonLineRate",
+    "newValue": 85.3,
+    "refused": "shared"
+   },
+   {
+    "type": "finding",
+    "id": "f-3681950f1587",
+    "field": "facts.wonLineWorstSegmentRate",
     "newValue": 101,
-    "refused": null
-   },
-   {
-    "type": "finding",
-    "id": "f-3681950f1587",
-    "field": "value.amount",
-    "newValue": 2428001,
     "refused": null
    },
    {
@@ -34498,6 +34699,20 @@
     "id": "lead.won_per_lead",
     "field": "value",
     "newValue": 7115,
+    "refused": null
+   },
+   {
+    "type": "metric",
+    "id": "lead.days_to_won",
+    "field": "value",
+    "newValue": 168,
+    "refused": "rounded"
+   },
+   {
+    "type": "metric",
+    "id": "lead.won_lead_rate",
+    "field": "value",
+    "newValue": 16,
     "refused": null
    }
   ]

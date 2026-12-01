@@ -2,6 +2,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { scoreDomains } from "../../domains/scoring.ts";
 import { checkedDigest, digestTextsAt, marksOf, type CheckedDigest } from "../checked.ts";
 import { ALL_MODULES } from "../../domains/index.ts";
 import { runHealthCheck } from "../../engine/run.ts";
@@ -16,19 +17,22 @@ import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 import { automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { NAMED_PEOPLE_SENTENCE } from "../../schemas/digest.ts";
 
-// A consultant-led run with Service Cloud and the case status paths on
-// (HC_CASE_PATHS, DECISIONS.md 776), the only run the lane reaches, end to end
-// through the real reads, analysis and digest check: its digest checked as with
-// the switch off (nothing more unmarked, unmatched or withheld), a status served
-// as the org's words, and the stored insight and metric nowhere a customer reads.
+// A run with Service Cloud and the case status paths (DECISIONS.md 776, part of
+// the engine since 781), end to end through the real reads, analysis and digest
+// check: nothing unmarked, unmatched or withheld, a status served as the org's
+// words, and the stored insight and metric nowhere a customer reads.
 
 const MADE_AT = "2026-11-27T09:00:00.000Z";
-const consultant = async (transport: Transport, casePaths = true) => {
-  const run = await runHealthCheck({ provider: syntheticProvider, calibration: loadCalibration(), answers: loadAnswers(), modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport, connectedUser: CONNECTED_USER, log: () => {}, ...(casePaths ? { casePaths } : {}) });
+const consultant = async (transport: Transport) => {
+  const run = await runHealthCheck({ provider: syntheticProvider, calibration: loadCalibration(), answers: loadAnswers(), modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport, connectedUser: CONNECTED_USER, log: () => {} });
   const { input, pseudonyms } = loadRun(run.dir);
-  return { dir: run.dir, input, checked: checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT }) };
+  // The same run's digest without the paths' checks, insights and table: what the paths add is all that may differ.
+  const PATHS = new Set(["svc.reopened-time", "svc.closed-straight", "svc.sent-back-cases", "svc.stuck-in-status"]);
+  const without = { ...input, findings: input.findings.filter((f) => !PATHS.has(f.ruleId)), metrics: input.metrics.filter((m) => m.id !== "service.status_paths"), scores: scoreDomains(input.run.modules, input.findings.filter((f) => !PATHS.has(f.ruleId)), input.run.ruleSetVersion) };
+  return { dir: run.dir, input, checked: checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT }), withoutPaths: checkedDigest({ input: without, pseudonyms, inventory: null, madeAt: MADE_AT }) };
 };
 const counts = (c: CheckedDigest) => ({ held: c.held, unmarked: c.unmarked, unmatched: c.unmatched, masks: c.masks });
+const CLEAN = { held: null, unmarked: 0, unmatched: 0, masks: 0 };
 const SERVED = ["svc.reopened-time", "svc.closed-straight"];
 /** Stored in the run folder and never served (INSIGHT_RULES): the send-back insight, and the stuck check since its seasonal probe. */
 const STORED = ["svc.sent-back-cases", "svc.stuck-in-status"];
@@ -47,7 +51,7 @@ const STATUSES: CaseStatus[] = [
   { ApiName: "Duplicate", MasterLabel: "500000000000001AAA", IsClosed: true },
 ];
 
-describe("a consultant-led run with Service Cloud and the case status paths on", () => {
+describe("a consultant-led run with Service Cloud", () => {
   const VARIANTS: Array<[string, () => Transport]> = [
     ["the synthetic org", () => new ReplayTransport(loadRecording())],
     ["a constructed org with stuck and reopened cases", () => new Simulator({ records: caseOrg(caseRecords(richCases())) })],
@@ -55,9 +59,9 @@ describe("a consultant-led run with Service Cloud and the case status paths on",
     ["the same org with no Status history", () => new Simulator({ records: caseOrg(caseRecords(richCases().map((x) => ({ ...x, noHistory: true })))) })],
   ];
   for (const [name, transport] of VARIANTS) {
-    test(`${name}: its digest checks as with the switch off, and the new checks are in it`, async () => {
-      const [on, off] = [await consultant(transport()), await consultant(transport(), false)];
-      assert.deepEqual(counts(on.checked), counts(off.checked), name);
+    test(`${name}: its digest checks as without the paths, and the paths' checks are in it`, async () => {
+      const on = await consultant(transport());
+      assert.deepEqual(counts(on.checked), counts(on.withoutPaths), name);
       const ids = on.checked.digest!.findings.map((f) => f.ruleId);
       for (const id of SERVED) assert.ok(ids.includes(id), `${name}: ${id}`);
     });
@@ -94,36 +98,36 @@ describe("a consultant-led run with Service Cloud and the case status paths on",
     for (const id of SERVED) assert.ok(rules.rulesRun.includes(id) && rules.rulesKnown.includes(id), id);
   });
 
-  test("a status named like an email or an id, on an automatic run with Service Cloud: released as with the switch off, and never said to involve named people", async () => {
+  test("a status named like an email or an id, on an automatic run with Service Cloud: released, and never said to involve named people", async () => {
     const calibration = await automaticSyntheticCalibration();
     for (const label of ["jane.doe@example.com", "500000000000001AAA"]) {
       const statuses = STATUSES.map((st) => (st.ApiName === "Waiting" ? { ...st, MasterLabel: label } : st));
       const records = caseOrg(caseRecords(stuckCases({ backlog: true, waiting: true }), statuses));
-      const automatic = async (casePaths: boolean) => {
-        const run = await runHealthCheck({ provider: syntheticProvider, calibration, reviewMode: "automatic", modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator({ records }), connectedUser: CONNECTED_USER, log: () => {}, ...(casePaths ? { casePaths } : {}) });
+      const automatic = async () => {
+        const run = await runHealthCheck({ provider: syntheticProvider, calibration, reviewMode: "automatic", modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator({ records }), connectedUser: CONNECTED_USER, log: () => {} });
         const { input, pseudonyms } = loadRun(run.dir);
         return checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT });
       };
-      const [on, off] = [await automatic(true), await automatic(false)];
-      assert.deepEqual(counts(on), counts(off), label);
+      const on = await automatic();
+      assert.deepEqual(counts(on), CLEAN, label);
       assert.ok(!on.digest!.findings.some((f) => f.ruleId === "svc.stuck-in-status"), label);
       assert.ok(!JSON.stringify(on.digest!.findings.filter((f) => SERVED.includes(f.ruleId))).includes(NAMED_PEOPLE_SENTENCE), label);
       assert.ok(!JSON.stringify(on.digest).includes(label), `${label} is never written`);
     }
   });
 
-  test("an origin shaped like an email or an id over the segment line, on an automatic run with Service Cloud: raised, released as with the switch off, the name never written", async () => {
+  test("an origin shaped like an email or an id over the segment line, on an automatic run with Service Cloud: raised, released, the name never written", async () => {
     const calibration = await automaticSyntheticCalibration();
     for (const name of ["help.desk@example.com", "500000000000009AAA"]) {
       const odd = Array.from({ length: 26 }, (_, i): CaseSpec => ({ made: 50 + i, origin: name, priority: ["High", "Medium", "Low"][i % 3]!, steps: i < 14 ? [["Duplicate", 0.2]] : [["Working", 0.5], ["Closed", 2]] }));
       const records = caseOrg(caseRecords([...worked(), ...odd], STATUSES));
-      const automatic = async (casePaths: boolean) => {
-        const run = await runHealthCheck({ provider: syntheticProvider, calibration, reviewMode: "automatic", modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator({ records }), connectedUser: CONNECTED_USER, log: () => {}, ...(casePaths ? { casePaths } : {}) });
+      const automatic = async () => {
+        const run = await runHealthCheck({ provider: syntheticProvider, calibration, reviewMode: "automatic", modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator({ records }), connectedUser: CONNECTED_USER, log: () => {} });
         const { input, pseudonyms } = loadRun(run.dir);
         return checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT });
       };
-      const [on, off] = [await automatic(true), await automatic(false)];
-      assert.deepEqual(counts(on), counts(off), name);
+      const on = await automatic();
+      assert.deepEqual(counts(on), CLEAN, name);
       const straight = on.digest!.findings.find((f) => f.ruleId === "svc.closed-straight")!;
       assert.equal(straight.status, "issue", name);
       assert.match(straight.summary ?? "", /one origin we can't name here is at 53\.8% \(14 of 26\)/, name);
@@ -131,9 +135,4 @@ describe("a consultant-led run with Service Cloud and the case status paths on",
     }
   });
 
-  test("with the switch off, the run knows none of it", async () => {
-    const { dir } = await consultant(new Simulator({ records: caseOrg(caseRecords(richCases())) }), false);
-    const files = ["rules.json", "findings.json", "metrics.json"].map((f) => readFileSync(join(dir, f), "utf8")).join("");
-    for (const id of [...SERVED, ...STORED, "service.status_paths"]) assert.ok(!files.includes(id), id);
-  });
 });

@@ -17,7 +17,7 @@ export const CalibratedStage = z.object({
   // they said so in the portal; "name", our rule read it from the stage's name, said as an assumption. Absent: a
   // person's or Salesforce's word. Never checked here, so a stored row always parses: the engine reads it only on a
   // lost or no decision stage of a calibration read from the org's settings. "model": a model read it from the stage's
-  // name where our rule couldn't, behind HC_STAGE_NAMES_MODEL, said as an assumption (DECISIONS.md 766).
+  // name where our rule couldn't, where Claude is set up, said as an assumption (DECISIONS.md 766).
   from: z.enum(["customer", "name", "model"]).optional(),
   // A model's reading only: a short hash of the stage's API name and label when it was read, so the reading is reused
   // run after run and asked again only when the label changes (DECISIONS.md 766). Never the label itself.

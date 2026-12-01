@@ -662,7 +662,7 @@ export const FIX_TABLE: Readonly<Record<string, FixRule>> = {
     hours: fixed(2, 4, PROCESS),
     prompt: decide("campaign types", ["For the campaign type named, show spend against won value.", "Check the attribution: contacts on a campaign whose deals aren't counted.", "Prepare the options for the spend."], ["The analysis is ready for marketing."]),
   },
-  // Behind HC_LEAD_JOURNEY (DECISIONS.md 770).
+  // The lead journey (DECISIONS.md 770).
   "lead.source-win-rate": {
     complexity: "simple",
     touches: { leavesOut: true },
@@ -756,7 +756,7 @@ export const FIX_TABLE: Readonly<Record<string, FixRule>> = {
     prompt: change("cases", ["Show open cases with no contact or account, by channel.", "Check whether Email-to-Case and Web-to-Case find the contact from the sender's email, and where they don't, set out why.", "In a sandbox, build what's missing, for example a flow on new cases that looks up the contact by the sender's email, and test it with test cases."], ["New test cases in the sandbox are linked to a customer."]),
   },
 
-  // Behind HC_CASE_PATHS (DECISIONS.md 776).
+  // The case status paths (DECISIONS.md 776).
   "svc.stuck-in-status": {
     complexity: "simple",
     touches: { leavesOut: true },
@@ -902,9 +902,9 @@ export const FIX_TABLE: Readonly<Record<string, FixRule>> = {
 
 /**
  * A rule's fix declaration at a later version where it differs from FIX_TABLE's (DECISIONS.md 777), so a finding is
- * fixed by its own version's words. cur.stuck-in-stage 3 (HC_STUCK_EXPECTED): the hours and complexity are version
- * 2's; the report is of the same deals, and its test is one that can be met, since a steady pipeline keeps some
- * deals past the line however well it is run.
+ * fixed by its own version's words. cur.stuck-in-stage 3: the hours and complexity are version 2's; the report is of
+ * the same deals, and its test is one that can be met, since a steady pipeline keeps some deals past the line however
+ * well it is run. Version 3 no longer runs (781), but a stored version 3 finding is still checked against its own words.
  */
 export const FIX_BY_VERSION: Readonly<Record<string, Readonly<Record<number, FixRule>>>> = {
   "cur.stuck-in-stage": {

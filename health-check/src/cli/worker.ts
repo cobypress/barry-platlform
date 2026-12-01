@@ -8,10 +8,9 @@ import { expectRunStores } from "../engine/org-words.ts";
 import { HEALTH_CHECK_QUEUE, HEAVY_QUEUE, lostRecorder, redisConnection, runQueuer, startQueueWorker, type BullModule } from "../worker/bullmq.ts";
 import { defaultLintTempBase, findPmd, PMD_TIME_LIMIT_MS, PMD_VERSION, sweepLintTemp } from "../extract/lint/pmd.ts";
 import { GoogleDrive } from "../worker/drive.ts";
-import { areaReasonsStartLine, readWorkerEnv, WORKER_ENV } from "../worker/env.ts";
+import { readWorkerEnv, retiredStartLine, WORKER_ENV } from "../worker/env.ts";
 import { automaticStartLine } from "../worker/automatic.ts";
-import { stageModelStartLine, stageNamesStartLine } from "../worker/stage-answer.ts";
-import { casePathsStartLine, leadJourneyStartLine, stuckExpectedStartLine, stuckUnscoredStartLine } from "../worker/env.ts";
+import { stageModelStartLine } from "../worker/stage-answer.ts";
 import { atRunStartLine, workerAtRun } from "../worker/at-run.ts";
 import { PostgresWorkerStore, type SqlPool } from "../worker/postgres-store.ts";
 import { retentionSweep, SWEEP_INTERVAL_MS } from "../worker/retention.ts";
@@ -127,14 +126,6 @@ export async function workerCommand(
     apexSummaries: config.apexSummaries,
     automatic: config.automatic,
     portalDocuments: config.portalDocuments,
-    stageNames: config.stageNames,
-    stageNamesModel: config.stageNamesModel,
-    stageNamesModelConsole: config.stageNamesModelConsole,
-    areaReasons: config.areaReasons,
-    leadJourney: config.leadJourney,
-    casePaths: config.casePaths,
-    stuckExpected: config.stuckExpected,
-    stuckUnscored: config.stuckUnscored,
     atRun,
     codeLint: "found" in pmd ? { pmd: pmd.found } : { pmd: null, pmdMissing: pmd.missing },
     queueRun: runQueuer(queue),
@@ -174,22 +165,14 @@ export async function workerCommand(
         ? "The portal's documents are on: a released automatic run's three PDFs are made when asked, sealed into the console's database and put nowhere else."
         : `The portal's documents are switched on, but ${config.portalDocuments.keyProblem ?? "the key can't be used"}, so every request for them is refused.`,
   );
-  // The stage-name rule (DECISIONS.md 756), said at every start so turning it on or off shows in the log.
-  log(stageNamesStartLine(config.stageNames));
-  // And the model's reading of what the rule leaves undecided (DECISIONS.md 766).
-  log(stageModelStartLine(config.stageNames, config.stageNamesModel, narrative !== undefined, config.stageNamesModelConsole));
-  // And the areas' own reasons (DECISIONS.md 769).
-  log(areaReasonsStartLine(config.areaReasons));
-  // The lead journey (DECISIONS.md 770), said at every start so turning it on or off shows in the log.
-  log(leadJourneyStartLine(config.leadJourney));
-  // The case status paths (DECISIONS.md 776), said at every start so turning it on or off shows in the log.
-  log(casePathsStartLine(config.casePaths));
-  // And stuck-in-stage's version 3 (DECISIONS.md 777).
-  log(stuckExpectedStartLine(config.stuckExpected));
-  // And stuck-in-stage shown unscored, with which wins (DECISIONS.md 778).
-  log(stuckUnscoredStartLine(config.stuckUnscored, config.stuckExpected));
+  // Whether a model reads the closed stages the word list leaves undecided (DECISIONS.md 766): configuration, not a
+  // switch: it does only where Claude is set up (781).
+  log(stageModelStartLine(narrative !== undefined));
   // And what each run records of this worker (DECISIONS.md 774).
   log(atRunStartLine(atRun));
+  // A retired feature variable still set on the service (DECISIONS.md 781): named, so it can be taken off.
+  const retired = retiredStartLine(config.retiredSet);
+  if (retired) log(retired);
   // Said at every start, so a deploy that installs it shows in the log.
   if (lintSwept) log(`Deleted ${lintSwept} temporary ${lintSwept === 1 ? "folder" : "folders"} of Apex code that a PMD run cut short had left.`);
   log("found" in pmd ? `PMD ${PMD_VERSION} checks each health check's Apex code, and its findings are stored beside our own scan's.` : `${pmd.missing} Each health check says PMD didn't run.`);

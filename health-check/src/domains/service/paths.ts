@@ -17,9 +17,9 @@ import { MIN_SEGMENT, median, originOf, priorityOf, round1 } from "./shared.ts";
 // Case status paths (KAN-46 slice 1 lane B, DECISIONS.md 776), from what the
 // service module already reads: the case statuses and which are closed, the
 // open cases with their current Status, the cases closed in the year, and the
-// year's Status changes from CaseHistory. No new read. Behind HC_CASE_PATHS
-// (index.ts casePathsModule): off, none of this runs, and it only ever runs on
-// a run that includes the service module.
+// year's Status changes from CaseHistory. No new read. Part of service
+// operations since DECISIONS.md 781, so it runs only on a run that includes the
+// service module.
 //
 // Who is counted is chosen by the day a case was made, never by when it closed
 // (712): cases made from the first full day of the year read (or the day after
@@ -558,7 +558,6 @@ export function survivalAt(curve: Array<{ t: number; s: number }>, left: number)
  * curve beyond the line over the whole area (length bias), E[max(0, X − line)] / E[X]. Stays still running are counted
  * to their age and then censored (Kaplan–Meier), never as ended, so the curve doesn't read short; the area stops where
  * the stays seen stop, which the line's tail rule keeps to a small remainder. Given plain lengths, every one ended.
- * A shared helper for the deal check's version is being built apart (hc/stuck-expected); the two are to be reconciled.
  */
 export function steadyShare(stays: Array<number | Stay>, line: number): number {
   const list = stays.map((x) => (typeof x === "number" ? { days: x, ended: true } : x));
