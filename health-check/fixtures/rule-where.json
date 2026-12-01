@@ -189,10 +189,29 @@
   },
   "cur.stuck-in-stage": {
     "version": 4,
+    "loosenedFrom": {
+      "3": [
+        1,
+        2
+      ]
+    },
+    "loosenedOn": {
+      "3": "2026-11-27"
+    },
+    "tightenedFrom": {
+      "3": [
+        1,
+        2
+      ]
+    },
+    "tightenedOn": {
+      "3": "2026-11-27"
+    },
     "changedFrom": {
       "4": [
         1,
-        2
+        2,
+        3
       ]
     },
     "changedOn": {
