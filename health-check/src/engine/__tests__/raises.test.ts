@@ -41,7 +41,7 @@ describe("every raise is accounted for once (decision 814)", () => {
     assert.equal(problems.length, 1);
     assert.match(problems[0]!, /^zz\.made-up 2: nothing says what raising the rule to version 2 did/);
     assert.match(problems[0]!, /src\/engine\/loosened\.ts/);
-    assert.match(problems[0]!, /LOOSENED if .* TIGHTENED if .* CHANGED if .* SAME_VERDICT if neither/);
+    assert.match(problems[0]!, /LOOSENED if .* TIGHTENED if .* CHANGED if .*both ways.*can.t tell.* SAME_VERDICT only if .* \(on\) .* \(from\).*npm run rule-where/);
     assert.deepEqual(raiseProblems(raised, { sameVerdict: { ...SAME_VERDICT, "zz.made-up": [2] } }), []);
   });
 

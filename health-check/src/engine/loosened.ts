@@ -16,12 +16,19 @@
 // A loosening that can't judge a reading (no raisedBefore) says every such pass is
 // passed only because the rule changed: never a fix we can't show.
 //
-// Whoever raises a rule's version says what the raise did (DECISIONS.md 814): a
-// loosening, a tightening (below, DECISIONS.md 754) or both, a change with no
-// direction (CHANGED, 778), or none of these, on SAME_VERDICT (below). The suite
-// fails until the raise is on exactly one (raiseProblems, in
-// src/engine/__tests__/raises.test.ts), and the rule-where test until the file is
-// made again.
+// Whoever raises a rule's version says what the raise did (DECISIONS.md 814), on
+// exactly one list: LOOSENED when an issue can now pass with nothing changed in
+// the org; TIGHTENED when a pass can now be an issue (754); CHANGED when the raise
+// changes who or what is counted both ways, or when you can't tell from the
+// change (778); SAME_VERDICT only when no pass can become an issue and no issue a
+// pass because of it (wording, labels, evidence, how a value is sized, or a
+// reading that can now only come back not measurable). A declaration holds the
+// version, the day of the change (`on`) and the earlier versions it covers
+// (`from`); SAME_VERDICT takes the version with a one-line reason beside it. The
+// suite fails until the raise is on one (raiseProblems, in
+// src/engine/__tests__/raises.test.ts), and the rule-where test until
+// fixtures/rule-where.json is made again with `npm run rule-where` and copied to
+// the console's docs/health-check/engine-rules/where.json.
 
 export type Loosening = {
   /** The version that loosened the rule. */
@@ -478,8 +485,11 @@ export function raiseProblems(
       if (on.length === 0)
         out.push(
           `${ruleId} ${v}: nothing says what raising the rule to version ${v} did. Read the raise's diff and put it on one list in src/engine/loosened.ts: ` +
-            "LOOSENED if a reading that was an issue can now pass, TIGHTENED if a pass can now be an issue (both, if both), CHANGED if it moves readings either way and the diff can't say which, " +
-            "or SAME_VERDICT if neither (wording, labels, evidence, value sizing, or a reading that can now only come back not measurable)",
+            "LOOSENED if an issue can now pass with nothing changed in the org; TIGHTENED if a pass can now be an issue; " +
+            "CHANGED if it changes who or what is counted both ways, or you can't tell from the change; " +
+            "SAME_VERDICT only if no pass can become an issue and no issue a pass because of it (wording, labels, evidence, how a value is sized, or a reading that can now only come back not measurable). " +
+            "A declaration holds the version, the day of the change (on) and the earlier versions it covers (from); SAME_VERDICT takes the version with a one-line reason beside it. " +
+            "Then make fixtures/rule-where.json again with `npm run rule-where` and copy it over the console's copy, engine-rules/where.json in its health-check docs",
         );
     }
   }
