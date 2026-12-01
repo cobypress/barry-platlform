@@ -166,13 +166,10 @@ async function main(argv: string[]): Promise<number> {
       console.log(USAGE);
       return EXIT.failed;
     }
-    const { runFacts } = await import("../facts/run-facts.ts");
+    const { factsLines, runFacts } = await import("../facts/run-facts.ts");
     const provider: ConnectionProvider = values.connection ? new OAuthConnectionProvider(values.connection, { store: connectionStore(), client: optionalClient() }) : new SfCliConnectionProvider(values.org!);
     const { dir, facts } = await runFacts({ provider, outDir: values.out ?? join(homedir(), ".barometer", "facts"), apiVersion: values["api-version"] ?? process.env.HC_SF_API_VERSION });
-    const count = (outcome: string): number => facts.facts.filter((f) => f.outcome === outcome).length;
-    console.log(`${facts.facts.length} facts in ${facts.calls} calls: ${count("confirmed")} as expected, ${count("contradicted")} different, ${count("open")} not seen yet, ${count("not_checked")} not checked.`);
-    for (const f of facts.facts.filter((x) => x.outcome === "contradicted")) console.log(`  ${f.id} (${f.question}): ${f.detail}`);
-    console.log(`Written to ${dir}\nnpm run questions -- ${dir}`);
+    for (const line of factsLines(facts, dir)) console.log(line);
     return EXIT.ok;
   }
 

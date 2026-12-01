@@ -1,4 +1,5 @@
 import { ASSUMPTIONS } from "./assumptions.ts";
+import { FILL_RATE_READINGS } from "./fill-rate-facts.ts";
 import type { FactsFile } from "./summary.ts";
 import type { z } from "zod";
 
@@ -88,7 +89,8 @@ export type Answer = { item: QuestionItem; status: QuestionStatus; lines: string
 /** Each item's status across one or more facts files. */
 export function answerQuestions(items: QuestionItem[], runs: Array<{ name: string; facts: FactsJson }>): Answer[] {
   return items.map((item) => {
-    const assumed = ASSUMPTIONS.filter((a) => a.question === item.id);
+    // `hc facts`' fill-rate readings answer their items too (DECISIONS.md 802).
+    const assumed = [...ASSUMPTIONS, ...FILL_RATE_READINGS].filter((a) => a.question === item.id);
     if (assumed.length === 0) return { item, status: "not_a_fact", lines: [] };
     const seen = runs.flatMap((r) => r.facts.facts.filter((f) => f.question === item.id).map((f) => ({ run: r.name, f })));
     const by = (outcome: string) => seen.filter((s) => s.f.outcome === outcome);

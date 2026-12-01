@@ -45,6 +45,7 @@ export class ApiBudget {
   #used: number | null = null;
   #calls = 0;
   #limitUnread = false;
+  #reported: { used: number | null; seen: number } = { used: null, seen: 0 };
 
   constructor(options: BudgetOptions) {
     if (!(options.stopAtShare > 0 && options.stopAtShare <= 1)) throw new Error("stopAtShare must be above 0 and at most 1");
@@ -62,7 +63,19 @@ export class ApiBudget {
 
   observeHeader(header: string | null): void {
     const match = header?.match(/api-usage=(\d+)\/(\d+)/);
-    if (match) this.observe(Number(match[1]), Number(match[2]));
+    if (match) {
+      this.#reported = { used: Number(match[1]), seen: this.#reported.seen + 1 };
+      this.observe(Number(match[1]), Number(match[2]));
+    }
+  }
+
+  /**
+   * Salesforce's own usage figure from the last response's header, and how many
+   * headers have been read, so `hc facts` can tell one response's figure from
+   * the next (DECISIONS.md 802). Our own count of calls never moves it.
+   */
+  get reportedUsage(): { used: number | null; seen: number } {
+    return { ...this.#reported };
   }
 
   /**

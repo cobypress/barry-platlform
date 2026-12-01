@@ -88,6 +88,23 @@ export type SimulatorOptions = {
   orgSettings?: OrgSettingsVariant;
   /** The code the settings name: the synthetic org's GBP by default. */
   orgSettingsCurrency?: string;
+  /**
+   * How far a composite batch moves the usage header, given its subrequests and
+   * which composite call of the org's it is (1 first). One by default, as for
+   * any call. `hc facts` reads it (DECISIONS.md 802): what Salesforce charges is
+   * the question, so a test chooses.
+   */
+  compositeCharge?: (subrequests: number, call: number) => number;
+  /** The most COUNT() expressions one query may hold, and the code past it. No limit by default. NOT VERIFIED: the real limit is the question (DECISIONS.md 802). */
+  maxCountsPerQuery?: { limit: number; errorCode: string };
+  /** Fields the describe marks not nillable, by object. None by default. */
+  requiredFields?: Record<string, string[]>;
+  /**
+   * EntityParticle's rows with DataType and IsCalculated, for a test to change:
+   * by default one for each field the describe lists, of the type the describe
+   * gives. NOT VERIFIED: the real columns and their values are the question.
+   */
+  fieldList?: (rows: Json[]) => Json[];
 };
 
 /** A shape the Connect API's Organization answer might take (DECISIONS.md 740), or a way it might fail. */
@@ -157,6 +174,13 @@ type Json = Record<string, unknown>;
 
 function jsonResponse(status: number, body: unknown, limitInfo: string): TransportResponse {
   return { status, header: (name) => (name.toLowerCase() === "sforce-limit-info" ? limitInfo : null), text: JSON.stringify(body) };
+}
+
+/** A describe type as EntityParticle's DataType might show it (DECISIONS.md 802). NOT VERIFIED: made to look like Setup's names. */
+function dataTypeOf(f: Json): string {
+  const shown: Record<string, string> = { string: "Text(255)", picklist: "Picklist", id: "Lookup()", reference: "Lookup(User)", email: "Email", currency: "Currency(16, 2)", boolean: "Checkbox", textarea: "Long Text Area(32000)", double: "Number(18, 0)", date: "Date", datetime: "Date/Time" };
+  const type = shown[f.type as string] ?? "Text(255)";
+  return f.calculated === true ? `Formula (${type.replace(/\(.*$/, "")})` : type;
 }
 
 function page(records: unknown[]): Json {
@@ -365,11 +389,20 @@ export class Simulator implements Transport {
   #organizationType: string | null;
   #orgSettings: OrgSettingsVariant;
   #orgSettingsCurrency: string;
+  #compositeCharge: NonNullable<SimulatorOptions["compositeCharge"]>;
+  #compositeCalls = 0;
+  #maxCounts: SimulatorOptions["maxCountsPerQuery"];
+  #required: Record<string, string[]>;
+  #fieldList: SimulatorOptions["fieldList"];
 
   constructor(options: SimulatorOptions = {}) {
     this.#organizationType = options.organizationType === undefined ? "Enterprise Edition" : options.organizationType;
     this.#orgSettings = options.orgSettings ?? "top";
     this.#orgSettingsCurrency = options.orgSettingsCurrency ?? "GBP";
+    this.#compositeCharge = options.compositeCharge ?? (() => 1);
+    this.#maxCounts = options.maxCountsPerQuery;
+    this.#required = options.requiredFields ?? {};
+    this.#fieldList = options.fieldList;
     this.#used = options.used ?? 1000;
     this.#limit = options.dailyLimit ?? 100_000;
     this.#failQuery = options.failQuery;
@@ -427,10 +460,9 @@ export class Simulator implements Transport {
     const describe = path.match(/\/sobjects\/([A-Za-z0-9_]+)\/describe$/);
     if (describe) {
       const name = describe[1]!;
-      const d = this.#missing.has(name) ? undefined : (org.DESCRIBES[name] ?? org.FIELD_DESCRIBES[name] ?? org.FACT_DESCRIBES[name] ?? org.INVENTORY_DESCRIBES[name] ?? (this.#cpq ? org.CPQ_DESCRIBES[name] : undefined));
+      const d = this.#describeOf(name);
       if (!d) return jsonResponse(404, [{ errorCode: "NOT_FOUND", message: "The requested resource does not exist" }], this.#limitInfo);
-      const dropped = new Set(this.#dropFields[name] ?? []);
-      return jsonResponse(200, { name, ...d, fields: d.fields.filter((f) => !dropped.has((f as { name: string }).name)) }, this.#limitInfo);
+      return jsonResponse(200, { name, ...d }, this.#limitInfo);
     }
     const more = path.match(/\/query\/([A-Za-z0-9]{15,18})-(\d+)$/);
     if (more) {
@@ -483,8 +515,29 @@ export class Simulator implements Transport {
     return { totalSize: records.length, done: !rest, records: records.slice(offset, end), ...(rest ? { nextRecordsUrl: `/services/data/v${org.API_VERSION}/query/${id}-${end}` } : {}) };
   }
 
+  /** An object's describe as this org gives it, fields it lacks left out, or undefined where it has none. */
+  #describeOf(name: string): (Json & { fields: Json[] }) | undefined {
+    const d = this.#missing.has(name) ? undefined : (org.DESCRIBES[name] ?? org.FIELD_DESCRIBES[name] ?? org.FACT_DESCRIBES[name] ?? org.INVENTORY_DESCRIBES[name] ?? (this.#cpq ? org.CPQ_DESCRIBES[name] : undefined));
+    if (!d) return undefined;
+    const dropped = new Set(this.#dropFields[name] ?? []);
+    const required = new Set(this.#required[name] ?? []);
+    const fields = (d.fields as Json[]).filter((f) => !dropped.has(f.name as string)).map((f) => (required.has(f.name as string) ? { ...f, nillable: false } : f));
+    return { ...d, fields };
+  }
+
+  /** EntityParticle with its type columns: a row for each field the describe lists (DECISIONS.md 802). NOT VERIFIED against a real org. */
+  #fieldParticles(soql: string): Json[] {
+    const list = soql.match(/EntityDefinition\.QualifiedApiName IN \(([^)]*)\)/)?.[1] ?? "";
+    const rows = [...list.matchAll(/'([^']+)'/g)].flatMap((m) =>
+      (this.#describeOf(m[1]!)?.fields ?? []).map((f) => ({ EntityDefinition: { QualifiedApiName: m[1] }, QualifiedApiName: f.name, DataType: dataTypeOf(f), IsCalculated: f.calculated === true })),
+    );
+    return this.#fieldList ? this.#fieldList(rows) : rows;
+  }
+
   #composite(request: TransportRequest): TransportResponse {
     const { batchRequests } = JSON.parse(request.body!) as { batchRequests: Array<{ url: string }> };
+    // The call itself was counted on arrival; anything more the test says Salesforce charges.
+    this.#used += this.#compositeCharge(batchRequests.length, ++this.#compositeCalls) - 1;
     const results = batchRequests.map((sub) => {
       // Imitates the platform behaviour: Tooling through composite comes back empty.
       if (sub.url.includes("/tooling/")) return { statusCode: 200, result: page([]) };
@@ -546,7 +599,7 @@ export class Simulator implements Transport {
     const where = soql.match(/\bWHERE\b(.*)$/is)?.[1] ?? "";
 
     if (/^SELECT COUNT\(Id\) total,/i.test(soql)) return this.#fieldUsage(soql, object, where);
-    if (/^SELECT COUNT\(Id\) n,/i.test(soql)) return this.#fillCounts(soql, object);
+    if (/^SELECT COUNT\(Id\) n(,| FROM )/i.test(soql)) return this.#fillCounts(soql, object);
     if (/^SELECT OwnerId, COUNT\(Id\) c FROM/i.test(soql)) return this.#ownership(object);
     if (/^SELECT RecordTypeId, COUNT\(Id\) c FROM \w+ (WHERE .* )?GROUP BY RecordTypeId$/i.test(soql)) return this.#recordTypeCounts(soql, object);
     const readOnlyGap = this.#readOnly && (tooling ? ["ApexClass", "ApexTrigger", "ApexOrgWideCoverage", "ApexCodeCoverageAggregate", "CustomObject", "CustomField"] : ["ApexOrgWideCoverage", "ApexCodeCoverageAggregate", "AuthProvider"]).includes(object);
@@ -702,6 +755,8 @@ export class Simulator implements Transport {
         if (/\bReferenceTo\b/.test(soql)) return page(inObjects(org.RELATIONSHIP_FIELDS, soql));
         return page(inObjects(TOOLING.fields, soql).map(({ InlineHelpText, ...f }) => f));
       case "EntityParticle":
+        // The help text read is the inventory's; any other is `hc facts`' field list, with only the columns it asks for.
+        if (!/\bInlineHelpText\b/.test(soql)) return page(this.#fieldParticles(soql).map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !["DataType", "IsCalculated"].includes(k) || new RegExp(`\\b${k}\\b`).test(soql)))));
         return page(inObjects(TOOLING.fields, soql).map(({ Description, ...f }) => f));
       case "RecordType":
         if (tooling) return page(TOOLING.recordTypes);
@@ -1011,6 +1066,8 @@ export class Simulator implements Transport {
   #fillCounts(soql: string, object: string): Json | { error: { errorCode: string; message: string } } {
     // The read-only user has no access to custom objects' records.
     if (this.#readOnly && object.endsWith("__c")) return unsupported(object);
+    const counts = soql.match(/COUNT\(/g)?.length ?? 0;
+    if (this.#maxCounts && counts > this.#maxCounts.limit) return reject(this.#maxCounts.errorCode, `Synthetic Co refuses a query of ${counts} counts.`);
     const total = org.inventoryTotal(object);
     const row: Record<string, number> = { n: total };
     for (const match of soql.matchAll(/COUNT\(([A-Za-z0-9_]+)\) (f\d+)/g)) row[match[2]!] = org.inventoryFilled(object, match[1]!, total);

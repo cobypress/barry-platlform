@@ -12,6 +12,7 @@ export const FactsFile = z.object({
   apiVersion: z.string(),
   connectionKind: z.string(),
   calls: z.number(),
+  fillRateCalls: z.number().optional(),
   facts: z.array(
     z.object({
       id: z.string(),
@@ -20,7 +21,7 @@ export const FactsFile = z.object({
       says: z.string(),
       outcome: z.enum(["confirmed", "contradicted", "open", "not_checked"]),
       detail: z.string(),
-      observed: z.record(z.string(), z.union([z.boolean(), z.string(), z.null()])),
+      observed: z.record(z.string(), z.union([z.boolean(), z.string(), z.number(), z.null()])),
       affects: z.array(z.string()),
     }),
   ),
