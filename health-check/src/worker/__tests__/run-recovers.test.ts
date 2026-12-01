@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadRecording, ReplayTransport } from "../../testing/replay.ts";
 import { createJobHandler } from "../worker.ts";
+import { runsInHand, stopLine } from "../../cli/worker.ts";
 import { baseDeps, INTAKE, RUN_ID, runInput, syntheticConnection } from "./helpers.ts";
 
 // Decision 792, replaying 1 December 2026: a deploy killed the worker with a
@@ -75,4 +76,29 @@ describe("a run whose worker was restarted is picked up again (792)", () => {
       assert.equal(deps.lines.filter((l) => l.startsWith(`Took over run-${RUN_ID}'s lock from process ${pid}, which has stopped`)).length, 1, deps.lines.join("\n"));
     });
   }
+});
+
+describe("the stop line names the runs in hand (792)", () => {
+  test("a run job in hand is named until it ends; other jobs never are; none says so", async () => {
+    let finish!: () => void;
+    const { handler, inHand } = runsInHand(async (data) => {
+      if ((data as { kind: string }).kind === "run") await new Promise<void>((r) => (finish = r));
+      return { outcome: "done", detail: "" };
+    });
+    assert.equal(stopLine(inHand()), "Stopping: finishing the jobs in hand (no run).");
+    const running = handler({ kind: "run", runId: RUN_ID }, { final: false });
+    await handler({ kind: "connect", linkId: "x" }, { final: false });
+    assert.deepEqual(inHand(), [RUN_ID]);
+    assert.equal(stopLine(inHand()), `Stopping: finishing the jobs in hand (run ${RUN_ID}).`);
+    assert.equal(stopLine(["a", "b"]), "Stopping: finishing the jobs in hand (runs a, b).");
+    finish();
+    await running;
+    assert.deepEqual(inHand(), []);
+  });
+
+  test("a run job that throws is no longer in hand", async () => {
+    const { handler, inHand } = runsInHand(async () => Promise.reject(new Error("boom")));
+    await assert.rejects(handler({ kind: "run", runId: RUN_ID }, { final: false }), /boom/);
+    assert.deepEqual(inHand(), []);
+  });
 });

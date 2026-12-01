@@ -14,7 +14,7 @@ import { stageModelStartLine } from "../worker/stage-answer.ts";
 import { atRunStartLine, workerAtRun } from "../worker/at-run.ts";
 import { PostgresWorkerStore, type SqlPool } from "../worker/postgres-store.ts";
 import { retentionSweep, SWEEP_INTERVAL_MS } from "../worker/retention.ts";
-import { createJobHandler } from "../worker/worker.ts";
+import { createJobHandler, type JobHandler } from "../worker/worker.ts";
 import type { WorkerDeps } from "../worker/deps.ts";
 import { JobBusyError, withJobLock } from "../worker/lock.ts";
 import { letGoOfLostRun, SCAN_SWEEP_INTERVAL_MS, sweepScanConnections } from "../worker/scan-release.ts";
@@ -47,6 +47,30 @@ export async function loadWorkerModules(): Promise<WorkerModules> {
     throw new Error("hc worker needs bullmq and pg: npm install bullmq@^5.70 pg@^8.19, the majors blackcloud-next uses");
   }
 }
+
+/**
+ * The run jobs this process has in hand, so the stop line says which run a
+ * restart interrupts (DECISIONS.md 792). Ids only: the queue's data holds no more.
+ */
+export function runsInHand(handler: JobHandler): { handler: JobHandler; inHand: () => string[] } {
+  const held: string[] = [];
+  return {
+    handler: async (data, attempt) => {
+      const job = data as { kind?: unknown; runId?: unknown } | null;
+      const runId = job?.kind === "run" && typeof job.runId === "string" ? job.runId : null;
+      if (runId) held.push(runId);
+      try {
+        return await handler(data, attempt);
+      } finally {
+        if (runId) held.splice(held.indexOf(runId), 1);
+      }
+    },
+    inHand: () => [...new Set(held)],
+  };
+}
+
+export const stopLine = (runIds: string[]): string =>
+  `Stopping: finishing the jobs in hand${runIds.length ? ` (${runIds.length === 1 ? "run" : "runs"} ${runIds.join(", ")})` : " (no run)"}.`;
 
 function untilSignalled(): Promise<void> {
   return new Promise((resolve) => {
@@ -132,7 +156,7 @@ export async function workerCommand(
     narrative,
     log,
   };
-  const handler = createJobHandler(deps);
+  const { handler, inHand } = runsInHand(createJobHandler(deps));
   // A scan's run BullMQ gave up on lets go of its connection, under the run's lock, unless a delivery holds it and will (DECISIONS.md 652).
   const letGoLost = (runId: string): Promise<void> =>
     withJobLock(locksDir, `run-${runId}`, () => letGoOfLostRun(runId, deps)).catch((err: unknown) => {
@@ -258,7 +282,7 @@ export async function workerCommand(
   clearTimeout(signInRetry);
   clearInterval(sweeping);
   clearInterval(scanSweeping);
-  log("Stopping: finishing the jobs in hand.");
+  log(stopLine(inHand()));
   await worker.close();
   await queue.close();
   await pool.end();
