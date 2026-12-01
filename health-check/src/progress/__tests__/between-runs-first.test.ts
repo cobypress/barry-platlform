@@ -40,9 +40,13 @@ describe("a check's first appearance (decision 779)", () => {
     assert.deepEqual(where(p, RULE), ["added"]);
   });
 
-  test("a finding then keeps the comparison it had: a pass then is new, and so is a reading it couldn't make at the same version", () => {
+  // Changed on purpose by decision 809: a reading the earlier run couldn't make at the same version, then an issue, was
+  // new; it is now found for the first time, never new.
+  test("a finding then keeps the comparison it had: a pass then is new; a reading it couldn't make at the same version is measured for the first time (809)", () => {
     assert.deepEqual(where(compareWithBaseline(side("a", [f(RULE, "passed")]), side("b", [f(RULE, "issue")])), RULE), ["added"]);
-    assert.deepEqual(where(compareWithBaseline(side("a", [f(RULE, "not_measurable")]), side("b", [f(RULE, "issue")])), RULE), ["added"]);
+    const p = compareWithBaseline(side("a", [f(RULE, "not_measurable")]), side("b", [f(RULE, "issue")]));
+    assert.deepEqual(where(p, RULE), ["newlyMeasured"]);
+    assert.deepEqual(p.unmeasuredBefore, [RULE]);
   });
 });
 

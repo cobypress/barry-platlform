@@ -122,20 +122,24 @@ describe("an automatic run of the synthetic org with its closed stages set", asy
   test("since last time: a check unmeasured then for want of the answer is found with nothing earlier to compare, never new", () => {
     const side = (r: typeof none, runId: string) => ({ runId, asOf: "2026-11-01T00:00:00.000Z", findings: r.input.findings, scores: [], overall: { status: "not_measurable", reason: "x" }, value: { currency: "GBP", total: { low: 0, expected: 0, high: 0 } }, limitsReadAt: null }) as never;
     const p = compareWithBaseline(side(none, "a"), { ...(side(answered, "b") as object), checkedByCode: true } as never);
-    // A run whose digest no code checks (consultant-led) compares as before 756: the owner's open decision.
-    const asBefore = compareWithBaseline(side(none, "a"), side(answered, "b"));
-    assert.equal(asBefore.newlyMeasured, undefined);
+    // Changed on purpose by decision 809: a run whose digest no code checks (consultant-led) compared as before 756,
+    // the owner's open decision; a check every earlier reading of which was not measurable is now found for the first
+    // time on it too, never new.
+    const unchecked = compareWithBaseline(side(none, "a"), side(answered, "b"));
     const raised = FOUR.filter((id) => byId(answered, id).some((f) => f.status === "issue") && byId(none, id).every((f) => f.status === "not_measurable"));
     assert.ok(raised.length >= 2, raised.join());
-    for (const id of raised) {
-      assert.ok(p.newlyMeasured?.some((c) => c.ruleId === id), id);
-      assert.ok(!p.added.some((c) => c.ruleId === id), id);
-    }
+    for (const q of [p, unchecked])
+      for (const id of raised) {
+        assert.ok(q.newlyMeasured?.some((c) => c.ruleId === id), id);
+        assert.ok(!q.added.some((c) => c.ruleId === id), id);
+        assert.ok(q.unmeasuredBefore?.includes(id), id);
+      }
     // Without the answer on either side: as before.
     assert.equal(compareWithBaseline(side(none, "a"), side(none, "b")).newlyMeasured, undefined);
   });
 
-  test("a consultant-led re-check compares as it did before 756: a check the calibration couldn't split before is new (the owner's open decision)", async () => {
+  // Changed on purpose by decision 809, which settles 756's open decision: this pair's scan result said new = 4.
+  test("a consultant-led re-check (809): a check the calibration couldn't split before is measured for the first time, never new; the issue keyed by a metric stays new (756's second part, unchanged)", async () => {
     const { buildReport } = await import("../../narrative/sections.ts");
     const { buildPulseResult } = await import("../../pulse/result.ts");
     const { loadAnswers, loadCalibration } = await import("../../testing/replay.ts");
@@ -156,9 +160,19 @@ describe("an automatic run of the synthetic org with its closed stages set", asy
     writeFileSync(join(dir, "run.json"), JSON.stringify({ ...json(now), id: "hc-2026-11-09-now", baselineRunId: "hc-2026-10-09-earlier" }));
     const report = buildReport(loadRun(dir).input);
     const p = report.progress!;
-    assert.deepEqual(p.added.map((c) => [c.ruleId, c.findingIds.length]), [["dq.loss-reason-missing", 1], ["pipe.segment-divergence", 3], ["act.deals-without-activity", 1], ["rev.win-backs", 1]]);
-    assert.equal(p.newlyMeasured, undefined);
-    assert.equal((buildPulseResult(report) as { counts: { new: number } }).counts.new, 4);
+    assert.deepEqual(p.added.map((c) => [c.ruleId, c.findingIds.length]), [["pipe.segment-divergence", 3]]);
+    const moved = ["dq.loss-reason-missing", "act.deals-without-activity", "rev.win-backs"];
+    assert.deepEqual(p.newlyMeasured?.map((c) => [c.ruleId, c.findingIds.length]), moved.map((id) => [id, 1]));
+    assert.deepEqual(p.unmeasuredBefore, moved);
+    const result = buildPulseResult(report) as { counts: { new: number; firstChecked?: number; openNow: number; stillOpen: number; changed?: number; stricter?: number }; newIssues: Array<{ title: string }> };
+    assert.equal(result.counts.new, 1);
+    assert.equal(result.counts.firstChecked, 3);
+    const c = result.counts;
+    assert.equal(c.openNow, c.stillOpen + c.new + (c.firstChecked ?? 0) + (c.changed ?? 0) + (c.stricter ?? 0));
+    for (const id of moved) assert.ok(!result.newIssues.some((n) => n.title === p.newlyMeasured!.find((x) => x.ruleId === id)!.title), id);
+    const raw = report.outputs.raw_notes.versions.map((v) => v.body).join("\n");
+    assert.match(raw, /Measured for the first time \(3\), so not counted as new:/);
+    assert.ok(!/Checked for the first time/.test(raw));
   });
 
   test("the first month as the reports and the scan's result show it: segments now measured are first checked, never new, answered or read by names", async () => {

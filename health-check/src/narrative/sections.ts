@@ -1,4 +1,4 @@
-import { changedKinds, compareWithBaseline, limitsReadAt, NOT_CHECKED_HEADING, progressDays, progressFigures, progressTitles, storageSentences, stricterHeading, unscoredMovesOf, worthFigures, checksChangedOf, checksChangedSentence, type Progress } from "../progress/compare.ts";
+import { changedKinds, compareWithBaseline, firstKinds, limitsReadAt, NOT_CHECKED_HEADING, progressDays, progressFigures, progressTitles, storageSentences, stricterHeading, unscoredMovesOf, worthFigures, checksChangedOf, checksChangedSentence, type Progress } from "../progress/compare.ts";
 import { passedOnMerit } from "../domains/scoring.ts";
 import { readFromNameNote } from "../connect/stage-outcomes.ts";
 import { factsText, type FactsSummary } from "../facts/summary.ts";
@@ -377,7 +377,9 @@ function progressText(p: Progress, currency: string): string {
     list("Still open", p.remaining),
     list("New since then", p.added),
     list("Can't tell yet", p.unknown, ", because these couldn't be measured this time"),
-    list("Checked for the first time", p.newlyMeasured ?? [], ", so not counted as new"),
+    // Apart by the earlier run's readings (DECISIONS.md 809): a check it didn't run, or one it ran and couldn't measure.
+    list("Checked for the first time", firstKinds(p)[0], ", so not counted as new"),
+    list("Measured for the first time", firstKinds(p)[1], ", so not counted as new"),
     // Open issues this run didn't check, under the portal's approved heading (DECISIONS.md 780).
     list(NOT_CHECKED_HEADING, p.notRunNow ?? []),
     // Apart by the later reading's kind (DECISIONS.md 806): a scored pass, or a version we show and don't score.

@@ -1,6 +1,6 @@
 import type { BuiltReport } from "../narrative/sections.ts";
 import { domainLabel } from "../narrative/select.ts";
-import { BIGGEST_MOVES, changedPassNow, checksChangedSentence, movedAreas, noLongerScoredIn, NOT_CHECKED_HEADING, progressColumns, progressListed, storageSentences, stricterNote } from "../progress/compare.ts";
+import { BIGGEST_MOVES, changedPassNow, checksChangedSentence, firstTimeNote, movedAreas, noLongerScoredIn, NOT_CHECKED_HEADING, progressColumns, progressListed, storageSentences, stricterNote } from "../progress/compare.ts";
 import { compactMoney } from "./format.ts";
 import type { Render } from "./html.ts";
 
@@ -70,8 +70,9 @@ export function progressPage(r: Render, report: BuiltReport): string {
     .map((a) => `<p class="note">${r.t(`${pairOf(a)}. ${SCORE_MOVED_UNSCORED}`)}</p>`)
     .join("")}`;
   const unknown = p.unknown.length ? `<p class="note">${r.t(`We can't tell yet for ${p.unknown.length} more, because they couldn't be measured this time. The raw notes list them.`)}</p>` : "";
-  // Checks the earlier health check didn't make aren't new problems (DECISIONS.md 673).
-  const firstTime = p.newlyMeasured?.length ? `<p class="note">${r.t(`We checked ${p.newlyMeasured.length} more for the first time, so they aren't counted as new. The raw notes list them.`)}</p>` : "";
+  // Checks the earlier health check didn't make, or made and couldn't measure, aren't new problems (DECISIONS.md 673, 809).
+  const firstNote = firstTimeNote(p);
+  const firstTime = firstNote ? `<p class="note">${r.t(firstNote)}</p>` : "";
   // Passes after we loosened the check aren't fixes (DECISIONS.md 732): said once a comparison, never counted.
   const n = p.ruleChanged?.length ?? 0;
   const changedCheck = n ? `<p class="note">${r.t(changedNote(n, changedPassNow(p)))}</p>` : "";
