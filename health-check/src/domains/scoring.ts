@@ -54,12 +54,7 @@ export const INSIGHT_METRICS: ReadonlySet<string> = new Set(["historic.path_vari
  * never take away a score, or change the reason, an area has without it. Measured, each counts as any other check.
  */
 export const COUNTED_WHEN_MEASURED: ReadonlySet<string> = new Set(["lead.source-win-rate", "svc.reopened-time", "svc.closed-straight"]);
-/**
- * The same for a rule from a version on (DECISIONS.md 777): cur.stuck-in-stage 3, behind HC_STUCK_EXPECTED, says it
- * can't tell where version 2 measured, so switching it on must never take away an area's score. Version 2 counts as before.
- */
-export const COUNTED_WHEN_MEASURED_FROM: Readonly<Record<string, number>> = { "cur.stuck-in-stage": 3 };
-const countedWhenMeasured = (f: Finding): boolean => COUNTED_WHEN_MEASURED.has(f.ruleId) || (Object.hasOwn(COUNTED_WHEN_MEASURED_FROM, f.ruleId) && f.ruleVersion >= COUNTED_WHEN_MEASURED_FROM[f.ruleId]!);
+const countedWhenMeasured = (f: Finding): boolean => COUNTED_WHEN_MEASURED.has(f.ruleId);
 /** The rules of COUNTED_WHEN_MEASURED among these findings with no result at all. */
 const idleAdditions = (findings: Finding[]): Set<string> => {
   const idle = new Set(findings.filter(countedWhenMeasured).map((f) => f.ruleId));
@@ -67,9 +62,9 @@ const idleAdditions = (findings: Finding[]): Set<string> => {
   return idle;
 };
 /**
- * Rule versions shown and never scored (DECISIONS.md 778): cur.stuck-in-stage 4, behind HC_STUCK_UNSCORED, keeps
- * version 2's figure and deal list as an observation. Read by the score as UNSCORED_RULES are, by version, so
- * version 2 scores as before. Kept apart from UNSCORED_RULES, which a re-check reads as the code checker's groups.
+ * Rule versions shown and never scored (DECISIONS.md 778): cur.stuck-in-stage 4, the check since 781, keeps
+ * version 2's figure as an observation. Read by the score as UNSCORED_RULES are, by version, so a stored version 2
+ * finding scores as it did. Kept apart from UNSCORED_RULES, which a re-check reads as the code checker's groups.
  */
 export const UNSCORED_VERSIONS: Readonly<Record<string, readonly number[]>> = { "cur.stuck-in-stage": [4] };
 /** Whether a finding's rule version is one the score leaves out. */
@@ -96,9 +91,6 @@ const NOTHING_IN_USE: Record<string, (notInUse: string[]) => string | null> = {
 };
 
 const issueWeight = (f: Finding): number => SEVERITY_WEIGHTS[f.severity] * CONFIDENCE_FACTORS[f.confidence];
-
-/** How a score is worded: HC_AREA_REASONS on gives an unscored area its own checks' reasons (DECISIONS.md 769). Off or absent, as before. */
-export type ScoreOptions = { areaReasons?: boolean };
 
 const NONE_MEASURED = "We couldn't measure this area.";
 const TOO_LITTLE = "Too little of this area could be measured to score it fairly.";
@@ -173,7 +165,7 @@ function areaReasonOf(parts: AreaReasonPart[]): string {
   return b ? said`${passedOn(a!.text)} ${passedOn(b.text)}` : said`${passedOn(a!.text)}`;
 }
 
-export function scoreDomain(domain: string, findings: Finding[], ruleSetVersion: string = RULE_SET_VERSION, options: ScoreOptions = {}): Score {
+export function scoreDomain(domain: string, findings: Finding[], ruleSetVersion: string = RULE_SET_VERSION): Score {
   const notMeasurable = (reason: string): Score => Score.parse({ status: "not_measurable", domain, ruleSetVersion, reason });
   const idle = idleAdditions(findings);
   const own = findings.filter((f) => f.domain === domain && !notScored(f) && !idle.has(f.ruleId));
@@ -202,8 +194,8 @@ export function scoreDomain(domain: string, findings: Finding[], ruleSetVersion:
     const notInUse = [...rules].filter(([, group]) => group.every((f) => f.status === "not_measurable" && f.notMeasurableKind === "not_in_use")).map(([ruleId]) => ruleId);
     const rest = [...rules].filter(([ruleId]) => !notInUse.includes(ruleId));
     if (notInUse.length === 0 || !rest.every(([, group]) => group.every((f) => f.status === "passed"))) {
-      // HC_AREA_REASONS on: why, from the area's own checks (DECISIONS.md 769). Where they give none, as before.
-      const parts = options.areaReasons === true ? areaReasonParts(domain, findings, reason) : null;
+      // Why, from the area's own checks (DECISIONS.md 769). Where they give none, the reason as it is.
+      const parts = areaReasonParts(domain, findings, reason);
       if (parts) return notMeasurable(areaReasonOf(parts));
       return notMeasurable(reason);
     }
@@ -218,8 +210,8 @@ export function scoreDomain(domain: string, findings: Finding[], ruleSetVersion:
 }
 
 /** One score per domain, in the order given. A domain with no findings still gets a row. */
-export function scoreDomains(domains: string[], findings: Finding[], ruleSetVersion: string = RULE_SET_VERSION, options: ScoreOptions = {}): Score[] {
-  return domains.map((domain) => scoreDomain(domain, findings, ruleSetVersion, options));
+export function scoreDomains(domains: string[], findings: Finding[], ruleSetVersion: string = RULE_SET_VERSION): Score[] {
+  return domains.map((domain) => scoreDomain(domain, findings, ruleSetVersion));
 }
 
 // The Barometer score: one figure for the whole org, from the area scores,

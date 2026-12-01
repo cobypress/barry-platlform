@@ -205,6 +205,8 @@ describe("the synthetic org", () => {
         "historic.stage_velocity_lost": [49, 55.6],
         "current.median_days_in_stage": [89.5, 123.6],
         "current.open_median_age": [101.5, 131.5],
+        // The lead journey's (DECISIONS.md 770), in every analysis since 781.
+        "lead.days_to_won": [167, 178],
       },
     );
   });
@@ -253,8 +255,10 @@ describe("the synthetic org", () => {
     const checked = checkedDigest({ input: run.input, pseudonyms: run.pseudonyms, inventory: null, madeAt: "2026-10-31T12:00:00.000Z" });
     assert.equal(checked.held, null);
     const shown = Object.fromEntries(checked.digest!.metrics.flatMap((m) => (m.status === "measured" && m.average !== undefined ? [[m.id, [m.value, m.average]]] : [])));
+    // The lost deals' cycle is measured on an automatic run since its closed stages are read from their names (781).
     assert.deepEqual(shown, {
       "historic.sales_cycle_won": [70, 79.9],
+      "historic.sales_cycle_lost": [52.5, 58.5],
       "historic.close_days_late": [24, 26.5],
       "historic.stage_velocity_won": [69.5, 79.5],
       "historic.stage_velocity_lost": [49, 55.6],

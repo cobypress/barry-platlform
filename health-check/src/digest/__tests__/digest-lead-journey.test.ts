@@ -22,31 +22,32 @@ import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 
 const MADE_AT = "2026-11-26T09:00:00.000Z";
 const calibration = await automaticSyntheticCalibration();
-const automatic = async (transport: Transport, leadJourney = true, areaReasons = false) => {
-  const run = await runHealthCheck({ provider: syntheticProvider, calibration, modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport, connectedUser: CONNECTED_USER, log: () => {}, reviewMode: "automatic", leadJourney, ...(areaReasons ? { areaReasons } : {}) });
+const automatic = async (transport: Transport) => {
+  const run = await runHealthCheck({ provider: syntheticProvider, calibration, modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport, connectedUser: CONNECTED_USER, log: () => {}, reviewMode: "automatic" });
   const { input, pseudonyms } = loadRun(run.dir);
   return { dir: run.dir, input, checked: checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT }) };
 };
 /**
- * Released, nothing unmarked or unmatched, and no detail withheld that the same org's run withholds with the switch
- * off: the constructed lead orgs' campaign figures withhold 3 at the tip already, with no lead journey at all.
+ * Released, nothing unmarked or unmatched, and no detail withheld but what the lead journey's absence withheld too:
+ * the constructed lead orgs' campaign figures withhold 3, as they did before the journey (e6d29e64, nothing set);
+ * every other org withholds none.
  */
-const released = (c: CheckedDigest, what: string, masksOff = 0): void => {
+const released = (c: CheckedDigest, what: string, masks = 0): void => {
   const unmarked = c.digest ? digestTextsAt(c.digest).filter((t) => !marksOf(c.digest!, t)).map((t) => `${t.path}: ${t.text}`) : [];
-  assert.deepEqual({ held: c.held, unmarked: c.unmarked, unmatched: c.unmatched, masks: c.masks }, { held: null, unmarked: 0, unmatched: 0, masks: masksOff }, `${what}\n${unmarked.join("\n")}`);
+  assert.deepEqual({ held: c.held, unmarked: c.unmarked, unmatched: c.unmatched, masks: c.masks }, { held: null, unmarked: 0, unmatched: 0, masks }, `${what}\n${unmarked.join("\n")}`);
 };
-/** The org's run with the switch on, released as the same org's run with it off is. */
+/** The withheld details each org's run had before the lead journey: 3 on the constructed lead orgs, none elsewhere. */
+const MASKS_BEFORE = (options: SimulatorOptions): number => (options.records ? 3 : 0);
 const releasedAsOff = async (options: SimulatorOptions, what: string): Promise<Awaited<ReturnType<typeof automatic>>> => {
-  const [on, off] = [await automatic(new Simulator(options)), await automatic(new Simulator(options), false)];
-  released(off.checked, `${what}, off`, off.checked.masks);
-  released(on.checked, what, off.checked.masks);
-  return on;
+  const run = await automatic(new Simulator(options));
+  released(run.checked, what, MASKS_BEFORE(options));
+  return run;
 };
 const HOSTILE = "Lost 50% of 10 deals.";
 const fastWins = (): LeadSpec[] =>
   Array.from({ length: 400 }, (_, k): LeadSpec => ({ source: k % 4 < 2 ? "Web" : "Event", made: 100 + ((k * 7) % 600), owner: (k % 3) + 1, convertedAfter: k % 2 === 0 ? 3 : 20, outcome: (k % 2 === 0 ? k % 20 < 14 : k % 20 < 6) ? "won" : "lost", closedAfter: 60 }));
 
-describe("an automatic run with the lead journey on", () => {
+describe("an automatic run, with the lead journey", () => {
   const VARIANTS: Array<[string, SimulatorOptions]> = [
     ["the synthetic org", {}],
     ["read-only", { readOnly: true }],
@@ -58,18 +59,10 @@ describe("an automatic run with the lead journey on", () => {
     ["the same org on Professional Edition", { records: journeyOrg(journeyRecords(richSpecs())), organizationType: "Professional Edition" }],
   ];
   for (const [name, options] of VARIANTS) {
-    test(`${name}: released, nothing unmarked or unmatched, and nothing more withheld than with the switch off`, async () => void (await releasedAsOff(options, name)));
+    test(`${name}: released, nothing unmarked or unmatched, and nothing more withheld than before the journey`, async () => void (await releasedAsOff(options, name)));
   }
 
   test("on the replayed synthetic org too", async () => released((await automatic(new AutomaticReplay())).checked, "replay"));
-
-  test("with the areas' own reasons on too (HC_AREA_REASONS, 769): released on every connection and the constructed orgs", async () => {
-    for (const [name, options] of VARIANTS) {
-      const off = (await automatic(new Simulator(options), false, true)).checked;
-      released((await automatic(new Simulator(options), true, true)).checked, `${name}, with area reasons`, off.masks);
-    }
-    released((await automatic(new AutomaticReplay(), true, true)).checked, "replay, with area reasons");
-  });
 
   test("the source check's finding is served, the source marked as the org's, whole, even a hostile one", async () => {
     const specs = richSpecs().map((s) => (s.source === "Webinar" ? { ...s, source: HOSTILE } : s));
@@ -102,10 +95,4 @@ describe("an automatic run with the lead journey on", () => {
     assert.ok(rules.rulesRun.includes("lead.source-win-rate") && rules.rulesKnown.includes("lead.source-win-rate"));
   });
 
-  test("with the switch off, the run knows none of it", async () => {
-    const { dir, checked } = await automatic(new Simulator({ records: journeyOrg(journeyRecords(fastWins())) }), false);
-    const rules = readFileSync(join(dir, "rules.json"), "utf8") + readFileSync(join(dir, "findings.json"), "utf8") + readFileSync(join(dir, "metrics.json"), "utf8");
-    for (const id of ["lead.source-win-rate", "lead.fast-conversion", "lead.days_to_won", "lead.won_lead_rate"]) assert.ok(!rules.includes(id), id);
-    assert.equal(checked.held, null);
-  });
 });

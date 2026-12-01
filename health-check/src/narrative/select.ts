@@ -308,7 +308,7 @@ export type ScorecardRow = {
   issues: number;
   high: number;
   notMeasurableKind?: NotMeasurableKind;
-  /** HC_AREA_REASONS on (DECISIONS.md 769): whole sentences to print in place of the note, the first that fits; none cut. */
+  /** A run analysed with the areas' own reasons (DECISIONS.md 769): whole sentences to print in place of the note, the first that fits; none cut. */
   wholeNotes?: string[];
 };
 

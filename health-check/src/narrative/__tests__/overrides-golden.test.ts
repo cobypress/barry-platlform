@@ -84,8 +84,9 @@ describe("the golden overrides file shared with the console (decision 532, item 
       overridable(findings, metrics).map(({ type, id, field, asRead }) => ({ type, id, field, newValue: asRead + 1 })),
     );
     const count = (field: (v: string) => boolean, type: string): number => verdicts.filter((v) => v.type === type && field(v.field)).length;
-    assert.deepEqual([findings.length, metrics.length, verdicts.length], [103, 78, 419]);
-    assert.deepEqual([count((f) => f.startsWith("facts."), "finding"), count((f) => f === "value.amount", "finding"), count((f) => f === "value", "metric")], [319, 24, 76]);
+    // 104, 80 and 421 since decision 781: the lead journey's check and its two metrics in every run.
+    assert.deepEqual([findings.length, metrics.length, verdicts.length], [104, 80, 421]);
+    assert.deepEqual([count((f) => f.startsWith("facts."), "finding"), count((f) => f === "value.amount", "finding"), count((f) => f === "value", "metric")], [320, 23, 78]);
   });
 
   test("holds every kind of refusal for a finding and for a measure, by name, and each where a measure's part can be", () => {
@@ -375,7 +376,8 @@ describe("refusalLines (decision 532, item 1)", () => {
   test("the listed lines are the old function's, by the character, for every refusal of the synthetic run and the hand cases, alone and together", () => {
     // Decision 709 added eight averages to the run's measures; one is refused, 58.5 being "60" rounded in the sales cycle's assumption.
     // Decision 726: int.api-usage's DailyApiRequestsMax of 100,000 is refused, its async Apex now printed as 96%, which may be it rounded in thousands.
-    assert.deepEqual([runFigures.length, runRefusals.length, handRefusals.length, allHandRefusals.length], [611, 239, 60, 63]);
+    // 623 and 244 since decision 781: the lead journey's check and metrics in every run, stuck-in-stage a pass.
+    assert.deepEqual([runFigures.length, runRefusals.length, handRefusals.length, allHandRefusals.length], [623, 244, 60, 63]);
     for (const r of [...runRefusals, ...handRefusals]) {
       assert.deepEqual(refusalLines([r]), oldLines([r]));
       assert.equal(refusalLines([r])[1], oldLines([r])[1]);
@@ -462,11 +464,12 @@ describe("no verdict depends on the order of a finding's facts or a measure's st
 // Measured again when decision 709 added a stat to eight measures: the stats
 // shuffle differently, so the measures' counts and the reordering moved; what
 // the console can correct (consoleOnly) didn't. Measured again when decision 726
-// refused one more of int.api-usage's figures: 532's reordering moved by 2.
+// refused one more of int.api-usage's figures: 532's reordering moved by 2. Measured again for decision 781 (the
+// lead journey's metrics in every run): the measures' counts and the reordering moved; consoleOnly didn't.
 const NAMED_OTHERWISE: Record<number, { finding: number; measure: number; consoleOnly: number; reordered: number }> = {
-  532: { finding: 6, measure: 2, consoleOnly: 6, reordered: 74 },
-  533: { finding: 5, measure: 2, consoleOnly: 5, reordered: 87 },
-  534: { finding: 3, measure: 4, consoleOnly: 3, reordered: 81 },
+  532: { finding: 6, measure: 1, consoleOnly: 6, reordered: 79 },
+  533: { finding: 5, measure: 0, consoleOnly: 5, reordered: 85 },
+  534: { finding: 3, measure: 5, consoleOnly: 3, reordered: 88 },
 };
 
 describe("measured: what the order of facts and stats does change, on the synthetic run (decision 532, item 4)", () => {
@@ -516,6 +519,6 @@ describe("measured: a figure's verdict is the same with another figure of its fi
     }
     assert.deepEqual(differ, []);
     // Decision 709's averages add 50 pairs within measures that already had two figures, none the console corrects.
-    assert.deepEqual({ items, pairs, consoleItems, consolePairs }, { items: 167, pairs: 2636, consoleItems: 91, consolePairs: 1176 });
+    assert.deepEqual({ items, pairs, consoleItems, consolePairs }, { items: 169, pairs: 2714, consoleItems: 91, consolePairs: 1176 });
   });
 });

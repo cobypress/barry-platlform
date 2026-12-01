@@ -4,8 +4,8 @@ import { Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import type { BuiltReport } from "../narrative/sections.ts";
 import type { ScorecardRow } from "../narrative/select.ts";
 
-// An unscored area's reason in the documents of a run analysed with
-// HC_AREA_REASONS on (DECISIONS.md 769). The scorecard chart has room for one
+// An unscored area's reason in the documents of a run whose run.json says it was
+// analysed so (DECISIONS.md 769; every run since 781). The scorecard chart has room for one
 // short line, and cut mid-way a sentence can end inside a number, so it prints
 // a whole sentence or nothing: the area's first sentence, else the reason it gave
 // before, else that it wasn't scored. The full reason is printed whole on the

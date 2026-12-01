@@ -74,7 +74,7 @@ export type PassResult = {
   segmentExemptReason?: string;
   facts?: Record<string, number>;
   manualStepIds?: string[];
-  /** Only cur.stuck-in-stage version 4, behind HC_STUCK_UNSCORED (DECISIONS.md 780): its deals for the "For review" sheet. */
+  /** Only cur.stuck-in-stage version 4 (DECISIONS.md 780): its deals for the "For review" sheet. */
   review?: ReviewList;
 };
 

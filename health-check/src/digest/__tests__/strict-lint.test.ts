@@ -53,40 +53,29 @@ async function runs(): Promise<Record<string, StrictShadow>> {
     readOnly: { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator({ readOnly: true }) },
     professional: { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator({ organizationType: PE }) },
     gatedPulse: { calibration: auto, answers: [], product: "pulse", transport: new Simulator() },
-    // An unscored area says why from its own checks (HC_AREA_REASONS, DECISIONS.md 769): its reason's figures are held too.
-    areaReasons: { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator({ readOnly: true }), areaReasons: true },
-    areaReasonsConsultant: { areaReasons: true },
-    // The lead journey on (HC_LEAD_JOURNEY, DECISIONS.md 770): the synthetic org and constructed lead orgs, so its sentences are counted.
-    "leadJourney/synthetic": { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator(), leadJourney: true },
-    "leadJourney/rich": { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator({ records: journeyOrg(journeyRecords(richSpecs())) }), leadJourney: true },
-    "leadJourney/rich-consultant": { transport: new Simulator({ records: journeyOrg(journeyRecords(richSpecs())) }), leadJourney: true },
-    "leadJourney/untracked": { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator({ records: journeyOrg(journeyRecords(richSpecs(), () => [])) }), leadJourney: true },
+    // The lead journey (DECISIONS.md 770): the synthetic org and constructed lead orgs, so its sentences are counted.
+    "leadJourney/rich": { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator({ records: journeyOrg(journeyRecords(richSpecs())) }) },
+    "leadJourney/rich-consultant": { transport: new Simulator({ records: journeyOrg(journeyRecords(richSpecs())) }) },
+    "leadJourney/untracked": { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator({ records: journeyOrg(journeyRecords(richSpecs(), () => [])) }) },
     "leadJourney/late-history": {
       calibration: auto,
       answers: [],
       reviewMode: "automatic",
       transport: new Simulator({ records: journeyOrg(journeyRecords(richSpecs(), (leads) => leads.filter((l) => l.CreatedDate >= "2026-01-01").map((l, i) => ({ Id: `017${String(950_000 + i).padStart(12, "0")}AAA`, LeadId: l.Id, CreatedDate: l.CreatedDate })))) }),
-      leadJourney: true,
     },
-    // Stuck-in-stage version 3 on (HC_STUCK_EXPECTED, DECISIONS.md 777): its sentences are counted, both review modes.
-    "stuckExpected/consultant": { stuckExpected: true },
-    "stuckExpected/automatic": { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator(), stuckExpected: true },
-    // Stuck-in-stage shown unscored (HC_STUCK_UNSCORED, DECISIONS.md 778): its sentences are counted, both review modes.
-    "stuckUnscored/consultant": { stuckUnscored: true },
-    "stuckUnscored/automatic": { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator(), stuckUnscored: true },
-    "leadJourney/quick": { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator({ records: journeyOrg(journeyRecords(richSpecs().map((x) => (x.outcome ? { ...x, convertedAfter: 1, closedAfter: 5 } : x)))) }), leadJourney: true },
-    // The case status paths on (HC_CASE_PATHS, DECISIONS.md 776): consultant-led runs with Service Cloud, the only runs it reaches.
-    "casePaths/synthetic": { modules: ALL_MODULES, casePaths: true },
-    "casePaths/rich": { modules: ALL_MODULES, transport: new Simulator({ records: caseOrg(caseRecords(richCases())) }), casePaths: true },
-    "casePaths/straight": { modules: ALL_MODULES, transport: new Simulator({ records: caseOrg(caseRecords(straightCases())) }), casePaths: true },
-    "casePaths/stuck": { modules: ALL_MODULES, transport: new Simulator({ records: caseOrg(caseRecords(stuckCases({ backlog: true, waiting: true }))) }), casePaths: true },
-    "casePaths/steady": { modules: ALL_MODULES, transport: new Simulator({ records: caseOrg(caseRecords(stuckCases())) }), casePaths: true },
-    "casePaths/untracked": { modules: ALL_MODULES, transport: new Simulator({ records: caseOrg(caseRecords(richCases().map((x) => ({ ...x, noHistory: true })))) }), casePaths: true },
+    "leadJourney/quick": { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator({ records: journeyOrg(journeyRecords(richSpecs().map((x) => (x.outcome ? { ...x, convertedAfter: 1, closedAfter: 5 } : x)))) }) },
+    // The case status paths (DECISIONS.md 776): consultant-led runs with Service Cloud, the only runs it reaches.
+    "casePaths/synthetic": { modules: ALL_MODULES },
+    "casePaths/rich": { modules: ALL_MODULES, transport: new Simulator({ records: caseOrg(caseRecords(richCases())) }) },
+    "casePaths/straight": { modules: ALL_MODULES, transport: new Simulator({ records: caseOrg(caseRecords(straightCases())) }) },
+    "casePaths/stuck": { modules: ALL_MODULES, transport: new Simulator({ records: caseOrg(caseRecords(stuckCases({ backlog: true, waiting: true }))) }) },
+    "casePaths/steady": { modules: ALL_MODULES, transport: new Simulator({ records: caseOrg(caseRecords(stuckCases())) }) },
+    "casePaths/untracked": { modules: ALL_MODULES, transport: new Simulator({ records: caseOrg(caseRecords(richCases().map((x) => ({ ...x, noHistory: true })))) }) },
   };
   // The case status paths' runs count its own rules only, on the same terms (DECISIONS.md 776).
   const CASES = new Set(["svc.reopened-time", "svc.closed-straight"]);
-  // The lead journey's runs count the journey's own rules only: on constructed lead orgs the base rules reach sentences the
-  // synthetic org doesn't, with or without the switch, and those aren't this switch's to hold (DECISIONS.md 770).
+  // The constructed lead orgs' runs count the journey's own rules only: there the other rules reach sentences the
+  // synthetic org doesn't, which aren't the journey's to hold (DECISIONS.md 770).
   const JOURNEY = new Set(["lead.days_to_won", "lead.won_lead_rate", "lead.source-win-rate"]);
   for (const [name, options] of Object.entries(synthetic)) {
     const shadow = await shadowOf((await runFromRecording(options)).dir);

@@ -515,8 +515,7 @@ async function runLocked(runId: string, deps: WorkerDeps, attempt: Attempt, seen
       throw new Error(err.message);
     }
   }
-  // Its closed stages likewise (DECISIONS.md 756): the customer's newest answer, and with HC_STAGE_NAMES on the name
-  // rule, put into a calibration the machine built, on a start that reads the org afresh. Reads no Salesforce.
+  // Its closed stages likewise (DECISIONS.md 756): the customer's newest answer, and the name rule, put into a calibration the machine built, on a start that reads the org afresh. Reads no Salesforce.
   if (!resume && input.run.reviewMode === "automatic") {
     try {
       input = { ...input, calibration: await setStagesBeforeRun({ runId, input, deps, log, final: attempt.final === true }) };
@@ -550,13 +549,6 @@ async function runLocked(runId: string, deps: WorkerDeps, attempt: Attempt, seen
       // The folder's run.json says how the run is reviewed, so its documents read the true mode (DECISIONS.md 692).
       reviewMode: input.run.reviewMode,
       ...(gatedPulse ? { gated: true } : {}),
-      ...(deps.stageNames === true ? { stageNames: true } : {}),
-      ...(deps.stageNames === true && deps.stageNamesModel === true && deps.stageNamesModelConsole === true ? { stageNamesModel: true } : {}),
-      ...(deps.areaReasons === true ? { areaReasons: true } : {}),
-      ...(deps.leadJourney === true ? { leadJourney: true } : {}),
-      ...(deps.casePaths === true ? { casePaths: true } : {}),
-      ...(deps.stuckExpected === true ? { stuckExpected: true } : {}),
-      ...(deps.stuckUnscored === true ? { stuckUnscored: true } : {}),
       baselineRunId: input.run.baselineRunId,
       keepApexSource: apexSummaries,
       // A health check runs PMD and ESLint beside our scan, and only stores what they find; a scan and a pulse don't (DECISIONS.md 670).

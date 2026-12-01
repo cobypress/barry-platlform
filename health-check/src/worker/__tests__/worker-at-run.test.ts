@@ -44,14 +44,6 @@ describe("what is stored: the boolean switches, by name, and nothing else (DECIS
         ["automatic", "HC_AUTOMATIC"],
         ["documentsOnDemand", "HC_DOCUMENTS_ON_DEMAND"],
         ["handbookSummaries", "HC_HANDBOOK_SUMMARIES"],
-        ["stageNames", "HC_STAGE_NAMES"],
-        ["stageNamesModel", "HC_STAGE_NAMES_MODEL"],
-        ["stageNamesModelConsole", "HC_STAGE_NAMES_MODEL_CONSOLE"],
-        ["areaReasons", "HC_AREA_REASONS"],
-        ["leadJourney", "HC_LEAD_JOURNEY"],
-        ["casePaths", "HC_CASE_PATHS"],
-        ["stuckExpected", "HC_STUCK_EXPECTED"],
-        ["stuckUnscored", "HC_STUCK_UNSCORED"],
       ],
     );
     const stored = atRunRow(atRunOf({}), "2026-11-26T10:00:00.000Z");
@@ -81,9 +73,9 @@ describe("what is stored: the boolean switches, by name, and nothing else (DECIS
     assert.ok(WorkerAtRun.safeParse(row).success);
     assert.equal(WorkerAtRun.safeParse({ ...row, env: {} }).success, false);
     assert.equal(WorkerAtRun.safeParse({ ...row, switches: { ...row.switches, automaticOrgs: { on: true, state: "on" } } }).success, false);
-    assert.equal(WorkerAtRun.safeParse({ ...row, switches: { ...row.switches, stageNames: { on: false, state: "On" } } }).success, false);
-    assert.equal(WorkerAtRun.safeParse({ ...row, switches: { ...row.switches, stageNames: { on: false, state: "set_not_on", value: "On" } } }).success, false);
-    assert.equal(WorkerAtRun.safeParse({ ...row, switches: { ...row.switches, stageNames: { on: true, state: "unset" } } }).success, false);
+    assert.equal(WorkerAtRun.safeParse({ ...row, switches: { ...row.switches, automatic: { on: false, state: "On" } } }).success, false);
+    assert.equal(WorkerAtRun.safeParse({ ...row, switches: { ...row.switches, automatic: { on: false, state: "set_not_on", value: "On" } } }).success, false);
+    assert.equal(WorkerAtRun.safeParse({ ...row, switches: { ...row.switches, automatic: { on: true, state: "unset" } } }).success, false);
     assert.equal(WorkerAtRun.safeParse({ ...row, build: "main" }).success, false);
   });
 });
@@ -91,21 +83,21 @@ describe("what is stored: the boolean switches, by name, and nothing else (DECIS
 describe("the three states", () => {
   test("unset, on, and set but not on, for every switch", () => {
     for (const s of WORKER_SWITCHES) {
-      const word = s.variable === "HC_STAGE_NAMES_MODEL_CONSOLE" ? "ready" : "on";
+      const word = "on";
       assert.deepEqual(atRunOf({}).switches[s.key], { on: false, state: "unset" }, s.key);
       assert.deepEqual(atRunOf({ [s.variable]: "" }).switches[s.key], { on: false, state: "unset" }, `${s.key} empty`);
       assert.deepEqual(atRunOf({ [s.variable]: word }).switches[s.key], { on: true, state: "on" }, s.key);
-      for (const near of ["On", "ON", "true", "1", " on", "on ", "yes", word === "ready" ? "on" : "ready"]) {
+      for (const near of ["On", "ON", "true", "1", " on", "on ", "yes", "ready"]) {
         assert.deepEqual(atRunOf({ [s.variable]: near }).switches[s.key], { on: false, state: "set_not_on" }, `${s.key}=${JSON.stringify(near)}`);
       }
     }
   });
 
   test("the start line names the variables set but not on, never their values", () => {
-    const line = atRunStartLine(atRunOf({ HC_STAGE_NAMES: "on", HC_AREA_REASONS: "On", RENDER_GIT_COMMIT: "97ec3a8f00000000000000000000000000000000" }));
+    const line = atRunStartLine(atRunOf({ HC_AUTOMATIC: "on", HC_DOCUMENTS_ON_DEMAND: "On", RENDER_GIT_COMMIT: "97ec3a8f00000000000000000000000000000000" }));
     assert.match(line, /build \(97ec3a8\)/);
-    assert.match(line, /Set but not on, as they aren't exactly the word that turns them on: HC_AREA_REASONS\./);
-    assert.doesNotMatch(line, /On\b|HC_STAGE_NAMES[^_]/);
+    assert.match(line, /Set but not on, as they aren't exactly the word that turns them on: HC_DOCUMENTS_ON_DEMAND\./);
+    assert.doesNotMatch(line, /On\b|HC_AUTOMATIC/);
     assert.match(atRunStartLine(atRunOf({})), /build \(not given by the host\)/);
     assert.doesNotMatch(atRunStartLine(atRunOf({})), /Set but not on/);
   });
@@ -257,7 +249,7 @@ const fakeBull: BullModule = {
 };
 
 describe("the column may not be there yet: the run goes on either way (DECISIONS.md 774)", () => {
-  const ROW = atRunRow(atRunOf({ HC_STAGE_NAMES: "on", HC_AREA_REASONS: "On", RENDER_GIT_COMMIT: "97ec3a8" }), "2026-11-26T10:00:00.000Z");
+  const ROW = atRunRow(atRunOf({ HC_AUTOMATIC: "on", HC_DOCUMENTS_ON_DEMAND: "On", RENDER_GIT_COMMIT: "97ec3a8" }), "2026-11-26T10:00:00.000Z");
 
   test("the Postgres store: one UPDATE of the one column, the row as JSON", async () => {
     const pool = new Pool();
@@ -300,7 +292,7 @@ describe("the column may not be there yet: the run goes on either way (DECISIONS
   });
 
   async function runWith(setup: (deps: ReturnType<typeof baseDeps>) => void, atRun = true) {
-    const deps = baseDeps({ dataTransport: new ReplayTransport(loadRecording()), ...(atRun ? { atRun: atRunOf({ HC_STAGE_NAMES: "on", HC_AREA_REASONS: "On", RENDER_GIT_COMMIT: "97ec3a8" }) } : {}) });
+    const deps = baseDeps({ dataTransport: new ReplayTransport(loadRecording()), ...(atRun ? { atRun: atRunOf({ HC_AUTOMATIC: "on", HC_DOCUMENTS_ON_DEMAND: "On", RENDER_GIT_COMMIT: "97ec3a8" }) } : {}) });
     deps.store.addRun(runInput({ run: consoleRun() }));
     await deps.tokens.save(syntheticConnection());
     setup(deps);
@@ -318,10 +310,9 @@ describe("the column may not be there yet: the run goes on either way (DECISIONS
     assert.equal(outcome.outcome, "done");
     const row = deps.store.workerAtRun.get(RUN_ID)!;
     assert.equal(row.build, "97ec3a8");
-    assert.deepEqual(row.switches.stageNames, { on: true, state: "on" });
-    assert.deepEqual(row.switches.areaReasons, { on: false, state: "set_not_on" });
-    assert.deepEqual(row.switches.leadJourney, { on: false, state: "unset" });
-    assert.deepEqual(row.switches.casePaths, { on: false, state: "unset" });
+    assert.deepEqual(row.switches.automatic, { on: true, state: "on" });
+    assert.deepEqual(row.switches.documentsOnDemand, { on: false, state: "set_not_on" });
+    assert.deepEqual(row.switches.handbookSummaries, { on: false, state: "unset" });
     const without = await runWith(() => {}, false);
     assert.equal(without.deps.store.workerAtRun.size, 0);
     assert.deepEqual(without.outcome, outcome);

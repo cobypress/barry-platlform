@@ -53,6 +53,10 @@ named(DEFINITION, { gapPoints: DRIVER_GAP });
 // "not that one caused the other": a word, no figure (DECISIONS.md 773).
 aside(DEFINITION, "one");
 const FACTOR_NOTE = `The factors: ${FACTORS.map((f) => f.label.toLowerCase()).join("; ")}. Win rate is won deals as a share of won and lost deals, as in the headline win rate, so no decision deals are left out`;
+// The long cycle's share it writes, named, and "twice" in the pushed factor, a word with no figure (DECISIONS.md 768, 773):
+// reached on an automatic run since its closed stages are read from their names (781).
+named(FACTOR_NOTE, { longPct: [75, "percent"] });
+aside(FACTOR_NOTE, "twice");
 
 const isWon = (d: Deal): boolean => d.category === "won";
 const winRate = (deals: Deal[]): number => pct(deals.filter(isWon).length, deals.length);
@@ -117,7 +121,7 @@ export function driverMetrics(ctx: Ctx): Metric[] {
     said`${eng(FACTOR_NOTE)}`,
     "Logged activity means the deal has a last activity date: at least one task or event was logged against it",
     ...(p.expected.length ? [expectedNote(p)] : []),
-    ...(line === null ? [] : [named(said`A long cycle is longer than ${line} days from creation to close, the time 75% of won deals closed within`, { line: [line, "day"] })]),
+    ...(line === null ? [] : [named(said`A long cycle is longer than ${line} days from creation to close, the time 75% of won deals closed within`, { line: [line, "day"], longPct: [75, "percent"] })]),
   ];
   const exclusions = [...data.exclusions, ...(noDecision ? [named(said`${noDecision} no decision deals, which the win rate leaves out`, { noDecision })] : [])];
   const b = { ...base(ctx, data, { ...definition, assumptions }), exclusions };

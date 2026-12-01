@@ -289,7 +289,8 @@ describe("an estimate never counts a line too few", () => {
       await page.close();
     }
     const actions = html.split('<section class="phase').slice(1).reduce((sum, block) => sum + (block.split("</section>")[0]!.match(/<li>/g) ?? []).length, 0);
-    assert.equal(actions, 12);
+    // 16 since decision 781: stuck-in-stage is no longer an action, and the plan's pages take shorter ones in its place.
+    assert.equal(actions, 16);
     // A word that doesn't fit starts the next line, however few characters the line has.
     assert.equal(introLines("mmmm ".repeat(10).trim()), 1);
     assert.equal(introLines("mmmm ".repeat(11).trim()), 2);
@@ -333,12 +334,12 @@ describe("an estimate never counts a line too few", () => {
     // introduction leaves room for.
     const longer = await planWith("The full report has", "The calibration has");
     assert.match(longer.shown, /What we agreed with you has/);
-    assert.deepEqual([introLines(longer.stored), introLines(longer.shown), ...longer.lines, longer.actions], [2, 3, 2, 3, 11]);
+    assert.deepEqual([introLines(longer.stored), introLines(longer.shown), ...longer.lines, longer.actions], [2, 3, 2, 3, 16]);
     // An apostrophe is written &#39; on the page, five characters that print as one:
     // counted as written it would take a third line, and an action, it doesn't.
     const apostrophe = await planWith("Urgent fixes come first", "Urgent fixes don't wait");
     assert.match(t(apostrophe.stored), /don&#39;t/);
-    assert.deepEqual([introLines(t(apostrophe.stored)), introLines(apostrophe.shown), ...apostrophe.lines, apostrophe.actions], [3, 2, 2, 2, 12]);
+    assert.deepEqual([introLines(t(apostrophe.stored)), introLines(apostrophe.shown), ...apostrophe.lines, apostrophe.actions], [3, 2, 2, 2, 16]);
   });
 });
 
@@ -495,7 +496,9 @@ describe("with both a survey and interviews, what people say takes the page afte
     // Hashes of the Verdict page before decision 442, on the Sales Cloud sample. With
     // interviews alone, each theme became its own spaced paragraph, the heading above
     // them giving the gap back (DECISIONS.md 437). Recomputed for decision 497,
-    // whose check moved only the page's counts: 103 checks run, 94 issues found.
+    // whose check moved only the page's counts: 103 checks run, 94 issues found. Recomputed for decision 781, which
+    // moved the counts again (104 checks, one more not measurable, stuck-in-stage no longer an issue) and the line
+    // naming what couldn't be measured, now too long to name all three.
     const { input, names } = await sampleOf(SAMPLES[0]![1]);
     const survey = syntheticSurvey(12);
     const cases = { neither: { interviews: undefined }, survey: { interviews: undefined, survey }, interviews: {} };
@@ -509,7 +512,7 @@ describe("with both a survey and interviews, what people say takes the page afte
     // Each case prints what it's named for, so the hashes hold the voice beside the verdict.
     assert.match(verdicts.survey!, /<h3 class="sub">What your team says/);
     assert.match(verdicts.interviews!, /<h3 class="sub">What your people told us<\/h3>/);
-    assert.deepEqual(Object.fromEntries(Object.entries(verdicts).map(([key, page]) => [key, sha(page)])), { neither: "5c8cf25506b823e7", survey: "ea6d09aafb07d7ec", interviews: "92f7c287af8be8bf" });
+    assert.deepEqual(Object.fromEntries(Object.entries(verdicts).map(([key, page]) => [key, sha(page)])), { neither: "db8c63741201c8a7", survey: "83cc1199a24d5401", interviews: "43265a2565783be3" });
   });
 });
 
@@ -874,8 +877,8 @@ describe("the full report's money fits its slides, two at most", () => {
         }
       }
     assert.deepEqual(problems, []);
-    // Two slides at each length without a survey, and at 8 and 16 with one.
-    assert.equal(room.length, 5, room.join("; "));
+    // Two slides at each length without a survey, and at 8, 16 and (since decision 781's shorter deck) 40 with one.
+    assert.equal(room.length, 6, room.join("; "));
     // The adversary's case: eight long lines more overflowed the continued slide when its notes printed larger than counted.
     assert.ok(shapes.slice(0, 2).every((x) => x === "8: 2 slides, 0 added up"), shapes.join("; "));
     // Past what two hold, the rest added up; on one slide where the deck is at its ceiling (the test below).
@@ -979,7 +982,9 @@ describe("the full report's money fits its slides, two at most", () => {
     // the money adds the rest up on one (DECISIONS.md 439). Since decision 714 the after-90-days
     // list says "Quick fix" where it said "Effort: very small", a line shorter on Sales and Service
     // Cloud's 40 added lines, so its second money slide now fits under the ceiling and is kept.
-    for (const [[name, options], step, slides, moneySlides] of [[SAMPLES[0]!, 8, 120, 1], [SAMPLES[1]!, 9, 130, 2]] as const) {
+    // Since decision 781: Sales Cloud's second money slide fits too, and Sales and Service Cloud, with the case status
+    // paths' checks, builds a step less dense with its money added up on one slide.
+    for (const [[name, options], step, slides, moneySlides] of [[SAMPLES[0]!, 8, 120, 2], [SAMPLES[1]!, 8, 130, 1]] as const) {
       const { input, names } = await sampleOf(options);
       const report = buildReport({ ...withMoneyLines(input, 40, 16, (i) => 900 + 470 * i), survey: syntheticSurvey(12) });
       const counts = slideCounts(report, names);
@@ -1027,9 +1032,9 @@ describe("the money names at least as many lines as before decision 448, and sta
       ["page", 1, 0, 0, "small", [7, 7, 7, 7]], ["page", 1, 1, 4, "small", [8, 8, 7, 8]], ["page", 1, 1, 16, "small", [7, 8, 7, 8]], ["page", 1, 2, 4, "small", [7, 7, 7, 7]], ["page", 1, 2, 16, "small", [7, 7, 7, 7]], ["page", 1, 9, 4, "small", [7, 7, 7, 7]], ["page", 1, 9, 16, "small", [7, 7, 7, 7]] /* [6, 7, 7, 7] */,
       ["slides", 1, 0, 4, "large", [7, 7, 7, 7]], ["slides", 1, 1, 4, "large", [8, 8, 8, 8]], ["slides", 1, 2, 4, "large", [9, 9, 9, 9]], ["slides", 1, 9, 4, "large", [16, 16, 16, 16]],
       ["page", 2, 0, 0, "small", [8, 8, 7, 8]], ["page", 2, 1, 4, "small", [7, 7, 7, 7]], ["page", 2, 1, 16, "small", [7, 7, 7, 7]], ["page", 2, 2, 4, "small", [7, 7, 7, 7]], ["page", 2, 2, 16, "small", [7, 7, 7, 7]], ["page", 2, 9, 4, "small", [7, 7, 7, 7]], ["page", 2, 9, 16, "small", [7, 7, 7, 7]], ["page", 2, 1, 16, "large", [7, 7, 7, 7]], ["page", 2, 9, 16, "large", [7, 7, 7, 7]] /* [6, 7, 6, 7] */, ["page", 2, 32, 16, "large", [6, 6, 6, 6]] /* [5, 6, 6, 6] */, ["page", 2, 10, 16, "large", [7, 7, 7, 7]] /* 184b55b: [6, 7, 6, 7] */,
-      ["slides", 2, 0, 4, "large", [8, 8, 8, 8]], ["slides", 2, 1, 4, "large", [9, 9, 9, 9]] /* [7, 7, 9, 9] */, ["slides", 2, 2, 4, "large", [10, 10, 10, 10]], ["slides", 2, 9, 4, "large", [17, 17, 17, 17]], ["slides", 2, 1, 4, "small", [9, 9, 9, 9]] /* 184b55b: [7, 7, 9, 9] */,
+      ["slides", 2, 0, 4, "large", [8, 8, 8, 8]], ["slides", 2, 1, 4, "large", [9, 9, 9, 9]] /* [7, 7, 9, 9] */, ["slides", 2, 2, 4, "large", [10, 10, 8, 8]] /* before 781: [10, 10, 10, 10]; with a survey the deck is at its ceiling */, ["slides", 2, 9, 4, "large", [17, 17, 17, 17]], ["slides", 2, 1, 4, "small", [9, 9, 9, 9]] /* 184b55b: [7, 7, 9, 9] */,
       ["page", 3, 0, 0, "small", [8, 8, 7, 8]], ["page", 3, 1, 4, "small", [7, 7, 7, 7]], ["page", 3, 1, 16, "small", [7, 7, 7, 7]], ["page", 3, 2, 4, "small", [7, 7, 7, 7]], ["page", 3, 2, 16, "small", [7, 7, 7, 7]], ["page", 3, 9, 4, "small", [7, 7, 7, 7]], ["page", 3, 9, 16, "small", [7, 7, 7, 7]], ["page", 3, 10, 16, "large", [7, 7, 7, 7]] /* 184b55b: [6, 7, 6, 7] */,
-      ["slides", 3, 0, 4, "large", [8, 8, 8, 8]], ["slides", 3, 1, 4, "large", [9, 9, 9, 9]], ["slides", 3, 2, 4, "large", [10, 10, 10, 10]], ["slides", 3, 9, 4, "large", [17, 17, 17, 17]], ["slides", 3, 10, 16, "large", [6, 6, 14, 14]] /* 184b55b: [5, 5, 14, 14] */,
+      ["slides", 3, 0, 4, "large", [8, 8, 8, 8]], ["slides", 3, 1, 4, "large", [9, 9, 9, 9]], ["slides", 3, 2, 4, "large", [10, 10, 10, 10]], ["slides", 3, 9, 4, "large", [17, 17, 7, 7]] /* before 781: [17, 17, 17, 17]; with a survey the deck is at its ceiling, so the money adds the rest up */, ["slides", 3, 10, 16, "large", [6, 6, 14, 14]] /* 184b55b: [5, 5, 14, 14] */,
       ["page", 4, 0, 0, "small", [3, 3, 3, 3]], ["page", 4, 1, 4, "small", [4, 4, 4, 4]], ["page", 4, 1, 16, "small", [4, 4, 4, 4]], ["page", 4, 2, 4, "small", [5, 5, 5, 5]], ["page", 4, 2, 16, "small", [5, 5, 5, 5]], ["page", 4, 9, 4, "small", [7, 7, 7, 7]], ["page", 4, 9, 16, "small", [6, 7, 6, 7]],
       ["slides", 4, 0, 4, "large", [3, 3, 3, 3]], ["slides", 4, 1, 4, "large", [4, 4, 4, 4]], ["slides", 4, 2, 4, "large", [5, 5, 5, 5]], ["slides", 4, 9, 4, "large", [12, 12, 12, 12]] /* 184b55b: [10, 10, 12, 12] */, ["slides", 4, 9, 4, "small", [12, 12, 12, 12]] /* 184b55b: [9, 9, 12, 12] */, ["slides", 4, 9, 16, "large", [4, 4, 12, 12]] /* 184b55b: [3, 3, 12, 12] */, ["slides", 4, 10, 16, "large", [4, 4, 13, 13]] /* 184b55b: [3, 3, 13, 13] */, ["slides", 4, 40, 4, "small", [24, 24, 24, 24]] /* 184b55b: [23, 23, 23, 23] */,
     ];
@@ -1326,12 +1331,13 @@ describe("a money line's tag is counted as wide as the tag it prints (DECISIONS.
 
   test("the executive summary lists the references it prints, as it did before, and the estimate asks for none", async () => {
     // Each sample's list of references at 184b55b, before decision 496, by case (no
-    // survey and no spend, spend, a survey, both), then with the most lines.
+    // survey and no spend, spend, a survey, both), then with the most lines. Taken again
+    // for decision 781, whose findings the pages now print (the set-up review's didn't move).
     const BEFORE: Record<string, string[]> = {
-      [SAMPLES[0]![0]]: ["ac1f2e0e140d0f60", "be5271b33b1a60c5", "03ee7a8ece47dd1e", "e5f76cc9af28ae01", "7c7da39515a1a818"],
-      [SAMPLES[1]![0]]: ["a950d3ec1d0f80db", "d5f689afe7c93bf8", "a9954f5f7109746b", "3a37528926c04eb7", "57cfd637ad9f32b4"],
-      [SAMPLES[2]![0]]: ["a31649e03ba7ac10", "b9cccdf3ffca073b", "5702a5e7326395ef", "61427e6831d027d7", "c90dcc7a20770fd9"],
-      [SAMPLES[3]![0]]: ["46d2848c0e5e6a42", "18483d7be2fc6867", "5b1e17bacdb82ca5", "515f47f29c4f3173", "55d488f87923ef5f"],
+      [SAMPLES[0]![0]]: ["43d779d68b4e591b", "4153e3e4917c2fef", "6331e2f364e25e7b", "11953c86cad1b2ea", "a63008558bfc8ede"],
+      [SAMPLES[1]![0]]: ["e9118c53bcc16f07", "791286a7993eec96", "2a33cbd461074608", "f97bd7239f2b0c50", "1bd2b0310d7be0ea"],
+      [SAMPLES[2]![0]]: ["fb3ee9ebe0a0da0d", "e69549a92ab30664", "a4f3aa0e10e2d500", "c180144b755b1545", "b5d1097515cb114e"],
+      [SAMPLES[3]![0]]: ["e7aae57ff7a60554", "5228e1bddfba6fba", "fe9a1eb1ae31a406", "43a1256790f95d06", "29bd64d198728350"],
       [SAMPLES[4]![0]]: ["545cc2b24362cf85", "f3d0cda1d25d7ae2", "7f359a5916623695", "83dd89c499ed56a7", "81647e8ca5017679"],
     };
     const lists: Record<string, string[]> = {};

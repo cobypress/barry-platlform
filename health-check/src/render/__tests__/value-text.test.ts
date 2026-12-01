@@ -17,6 +17,7 @@ const r = renderContext(pseudonyms, "GBP", false);
 test("every figure for open pipeline today says it's at risk", () => {
   // A new check that values affected deals with data quality's exposure() must join EXPOSURE_RULES, or this fails.
   const open = output!.findings.filter((f) => f.value.kind !== "not_sized" && f.value.period === "open pipeline today");
-  assert.ok(open.length >= 5, open.map((f) => f.ruleId).join(", "));
+  // Four since stuck-in-stage became a pass with no figure (DECISIONS.md 778, 781).
+  assert.ok(open.length >= 4, open.map((f) => f.ruleId).join(", "));
   for (const f of open) assert.match(valueText(r, f).amount, /^At risk: £[\d,]+ open pipeline today$/, f.ruleId);
 });

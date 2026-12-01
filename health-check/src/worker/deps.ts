@@ -49,42 +49,6 @@ export type WorkerDeps = {
   /** HC_DOCUMENTS_ON_DEMAND and HC_DOCUMENTS_KEY, read once at start in env.ts (DECISIONS.md 698). Absent: off, and every portal make is refused. */
   portalDocuments?: PortalDocumentsSwitch;
   /**
-   * HC_STAGE_NAMES=on, exactly, read once at start in env.ts (DECISIONS.md 756): an automatic calibration reads a
-   * closed, not-won stage the customer hasn't answered for as lost or no decision from its name, by a fixed rule,
-   * said as an assumption. Off when absent: no name is read, and one read before is dropped at the run's next fresh start.
-   */
-  stageNames?: boolean;
-  /**
-   * HC_STAGE_NAMES_MODEL=on, exactly, read once at start in env.ts (DECISIONS.md 766): with stageNames also on, a model
-   * reads the closed, not-won stages the name rule leaves undecided, from their label and API name only, said as an
-   * assumption. Off when absent: no model is asked, and a reading made before is dropped at the run's next fresh start.
-   */
-  stageNamesModel?: boolean;
-  /**
-   * HC_STAGE_NAMES_MODEL_CONSOLE=ready, exactly (DECISIONS.md 766): the console's copy of the calibration carries a
-   * model's readings. Until it does, its strict schema throws on one, so stageNamesModel is ignored without it.
-   */
-  stageNamesModelConsole?: boolean;
-  /**
-   * HC_AREA_REASONS=on, exactly, read once at start in env.ts (DECISIONS.md 769): an area the score leaves out says
-   * why from its own checks' reasons. Off when absent: the area says what it said before.
-   */
-  areaReasons?: boolean;
-  /**
-   * HC_LEAD_JOURNEY=on, exactly, read once at start in env.ts (DECISIONS.md 770): every analysis the worker makes adds
-   * the lead journey to the lead funnel and reads whether the leads' Status history was kept. Off when absent.
-   */
-  leadJourney?: boolean;
-  /** HC_STUCK_EXPECTED=on, exactly, read once at start in env.ts (DECISIONS.md 777): cur.stuck-in-stage at version 3. Off when absent. */
-  stuckExpected?: boolean;
-  /** HC_STUCK_UNSCORED=on, exactly (DECISIONS.md 778): cur.stuck-in-stage at version 4, unless stuckExpected. Off when absent. */
-  stuckUnscored?: boolean;
-  /**
-   * HC_CASE_PATHS=on, exactly, read once at start in env.ts (DECISIONS.md 776): every analysis the worker makes of a
-   * run with Service Cloud adds the case status paths to service operations. Off when absent.
-   */
-  casePaths?: boolean;
-  /**
    * The worker's switches and build, read once at start (DECISIONS.md 774), recorded on each run it takes. Absent:
    * nothing recorded, as in tests that don't ask for it.
    */

@@ -9,7 +9,7 @@ import { runFromRecording } from "../../testing/harness.ts";
 import { ORG_ID } from "../../testing/synthetic-org.ts";
 import { MemoryWorkerStore } from "../memory-store.ts";
 import { ANSWER_CALIBRATION_STAGES_SQL, CUSTOMER_STAGE_ANSWER_SQL, PostgresWorkerStore, SAVED_ORG_STAGES_SQL, type SqlClient, type SqlPool, type SqlResult } from "../postgres-store.ts";
-import { setStagesBeforeRun, stageNamesStartLine } from "../stage-answer.ts";
+import { setStagesBeforeRun } from "../stage-answer.ts";
 import type { Run } from "../../schemas/index.ts";
 import { createJobHandler } from "../worker.ts";
 import { baseDeps, consoleRun, RUN_ID, runInput, syntheticConnection } from "./helpers.ts";
@@ -27,12 +27,18 @@ const first = await runFromRecording();
 const STAGES: OrgStage[] = stagesOf(first.dir);
 const closedOf = (c: Calibration | null | undefined) => (c?.stages ?? []).filter(machineSet);
 
-type Start = { calibration?: Calibration; answer?: unknown; stageNames?: boolean; reviewMode?: Run["reviewMode"]; saved?: OrgStage[] | null; prepare?: (store: MemoryWorkerStore) => void };
+type Start = { calibration?: Calibration; answer?: unknown; reviewMode?: Run["reviewMode"]; saved?: OrgStage[] | null; prepare?: (store: MemoryWorkerStore) => void };
+
+/** An automatic calibration as one saved before any name was read: its closed stages undecided. */
+async function savedBefore(): Promise<Calibration> {
+  const c = await automaticSyntheticCalibration();
+  return { ...c, stages: c.stages.filter((x) => x.from !== "name") };
+}
 
 async function setUp(s: Start = {}) {
   const transport = new AutomaticReplay();
-  const deps = baseDeps({ dataTransport: transport, automatic: ON, stageNames: s.stageNames === true });
-  deps.store.addRun(runInput({ run: consoleRun({ reviewMode: s.reviewMode ?? "automatic" }), calibration: structuredClone(s.calibration ?? (await automaticSyntheticCalibration())), intake: null, answers: [] }));
+  const deps = baseDeps({ dataTransport: transport, automatic: ON });
+  deps.store.addRun(runInput({ run: consoleRun({ reviewMode: s.reviewMode ?? "automatic" }), calibration: structuredClone(s.calibration ?? (await savedBefore())), intake: null, answers: [] }));
   await deps.tokens.save(syntheticConnection());
   if (s.saved !== null) await deps.store.saveOrgStages(RUN_ID, s.saved ?? STAGES, AT);
   if (s.answer !== undefined) deps.store.customerStageAnswers.set(ORG15, s.answer);
@@ -44,7 +50,7 @@ const salesforceCalls = (t: AutomaticReplay) => t.requests.length;
 
 describe("at a fresh start of an already calibrated automatic run", () => {
   test("the customer's answer is saved into the calibration's stages, marked as theirs, nothing else changes, and the run is released", async () => {
-    const before = await automaticSyntheticCalibration();
+    const before = await savedBefore();
     const { deps, handle } = await setUp({ answer: JSON.stringify(ALL) });
     const outcome = await handle({ kind: "run", runId: RUN_ID }, { final: false });
     assert.equal(outcome.outcome, "done", outcome.detail);
@@ -63,8 +69,8 @@ describe("at a fresh start of an already calibrated automatic run", () => {
     for (const line of deps.lines) for (const s of ["Closed Lost", "Closed No Decision"]) assert.ok(!line.includes(s), line);
   });
 
-  test("with the name rule on: read from their names, marked so, and the run released with the assumption said", async () => {
-    const { deps, handle } = await setUp({ stageNames: true });
+  test("with no answer: read from their names, marked so, and the run released with the assumption said", async () => {
+    const { deps, handle } = await setUp();
     const outcome = await handle({ kind: "run", runId: RUN_ID }, { final: false });
     assert.equal(outcome.outcome, "done", outcome.detail);
     assert.deepEqual(closedOf(deps.store.runs.get(RUN_ID)!.calibration).map((s) => s.from), ["name", "name", "name"]);
@@ -72,30 +78,23 @@ describe("at a fresh start of an already calibrated automatic run", () => {
     assert.ok(JSON.stringify(deps.store.digests.get(RUN_ID)!.digest).includes("We've assumed what some stages mean from their names, and you can tell us if any is wrong"));
   });
 
-  test("no answer and the switch off: nothing is read beyond the answer, nothing written, and the run's calibration is exactly as saved", async () => {
+  test("no answer, and the names already read when it was built: nothing written, and the run's calibration is exactly as saved", async () => {
     const before = await automaticSyntheticCalibration();
-    let stagesRead = 0;
-    const { deps, handle } = await setUp({
-      prepare: (store) => {
-        const read = store.savedOrgStages.bind(store);
-        store.savedOrgStages = async (id) => (stagesRead++, read(id));
-      },
-    });
+    const { deps, handle } = await setUp({ calibration: before });
     await handle({ kind: "run", runId: RUN_ID }, { final: false });
     assert.deepEqual(deps.store.runs.get(RUN_ID)!.calibration, before);
     assert.equal(stageWrites(deps.store), 0);
-    assert.equal(stagesRead, 0);
   });
 
   test("no Salesforce call: setting the stages sends nothing to the org", async () => {
-    const { deps, transport } = await setUp({ answer: ALL, stageNames: true });
+    const { deps, transport } = await setUp({ answer: ALL });
     const input = (await deps.store.loadRunJob(RUN_ID))!;
     await setStagesBeforeRun({ runId: RUN_ID, input, deps, log: () => {} });
     assert.equal(salesforceCalls(transport), 0);
   });
 
   test("a person's calibration, a consultant-led run, another org's calibration: never touched", async () => {
-    const base = await automaticSyntheticCalibration();
+    const base = await savedBefore();
     const cases: Array<[string, Start]> = [
       ["a person's (confirmed)", { calibration: Calibration.parse({ ...base, source: "confirmed", confirmedBy: "consultant@example.com" }) }],
       ["org_settings but confirmed by a person", { calibration: Calibration.parse({ ...base, confirmedBy: "consultant@example.com" }) }],
@@ -103,7 +102,7 @@ describe("at a fresh start of an already calibrated automatic run", () => {
       ["another org's calibration", { calibration: Calibration.parse({ ...base, orgId: "00D000000000009AAA" }) }],
     ];
     for (const [why, s] of cases) {
-      const { deps } = await setUp({ ...s, answer: ALL, stageNames: true });
+      const { deps } = await setUp({ ...s, answer: ALL });
       const input = (await deps.store.loadRunJob(RUN_ID))!;
       const out = await setStagesBeforeRun({ runId: RUN_ID, input, deps, log: () => {} });
       assert.deepEqual(out, input.calibration, why);
@@ -124,7 +123,7 @@ describe("at a fresh start of an already calibrated automatic run", () => {
   });
 
   test("a later answer replaces an earlier one, and replaces what names read", async () => {
-    const { deps } = await setUp({ answer: { "Closed Lost": "no_decision" }, stageNames: true });
+    const { deps } = await setUp({ answer: { "Closed Lost": "no_decision" } });
     const run = async () => setStagesBeforeRun({ runId: RUN_ID, input: (await deps.store.loadRunJob(RUN_ID))!, deps, log: () => {} });
     await run();
     assert.deepEqual(closedOf(deps.store.runs.get(RUN_ID)!.calibration).map((s) => [s.name, s.category, s.from]), [
@@ -161,38 +160,21 @@ describe("at a fresh start of an already calibrated automatic run", () => {
     assert.deepEqual(await setStagesBeforeRun({ runId: RUN_ID, input, deps, log: () => {}, final: true }), input.calibration);
   });
 
-  test("an answer that can't be read, or no saved stages: the calibration as it was, never a held or failed run", async () => {
+  test("an answer that can't be read, or no saved stages: no customer's answer taken, never a held or failed run", async () => {
     for (const s of [{ answer: "not json" }, { answer: ALL, saved: null }, { answer: ALL, prepare: (store: MemoryWorkerStore) => void (store.failStageAnswer = true) }] as Start[]) {
       const { deps, handle } = await setUp(s);
       const outcome = await handle({ kind: "run", runId: RUN_ID }, { final: false });
       assert.equal(outcome.outcome, "done", outcome.detail);
-      assert.deepEqual(closedOf(deps.store.runs.get(RUN_ID)!.calibration), []);
+      // Only the names, where there are saved stages to read them from; none from the customer.
+      assert.ok(closedOf(deps.store.runs.get(RUN_ID)!.calibration).every((x) => x.from === "name"));
+      if (s.saved === null) assert.deepEqual(closedOf(deps.store.runs.get(RUN_ID)!.calibration), []);
       assert.equal(deps.store.runs.get(RUN_ID)!.run.status, "released");
     }
   });
 
-  test("the switch off and no saved stages: readings from names are still taken out, and nothing is added", async () => {
-    const { deps } = await setUp({ stageNames: true });
-    await setStagesBeforeRun({ runId: RUN_ID, input: (await deps.store.loadRunJob(RUN_ID))!, deps, log: () => {} });
-    assert.equal(closedOf(deps.store.runs.get(RUN_ID)!.calibration).length, 3);
-    deps.stageNames = false;
-    deps.store.orgStages.delete(RUN_ID);
-    deps.store.customerStageAnswers.set(ORG15, ALL);
-    await setStagesBeforeRun({ runId: RUN_ID, input: (await deps.store.loadRunJob(RUN_ID))!, deps, log: () => {} });
-    assert.deepEqual(deps.store.runs.get(RUN_ID)!.calibration, await automaticSyntheticCalibration());
-  });
-
-  test("the switch turned off after names were read: they are dropped at the next fresh start, back to undecided", async () => {
-    const { deps } = await setUp({ stageNames: true });
-    await setStagesBeforeRun({ runId: RUN_ID, input: (await deps.store.loadRunJob(RUN_ID))!, deps, log: () => {} });
-    assert.equal(closedOf(deps.store.runs.get(RUN_ID)!.calibration).length, 3);
-    deps.stageNames = false;
-    await setStagesBeforeRun({ runId: RUN_ID, input: (await deps.store.loadRunJob(RUN_ID))!, deps, log: () => {} });
-    assert.deepEqual(deps.store.runs.get(RUN_ID)!.calibration, await automaticSyntheticCalibration());
-  });
 });
 
-describe("the stores and the switch", () => {
+describe("the stores", () => {
   class Pool implements SqlPool {
     readonly seen: Array<{ text: string; values: unknown[] }> = [];
     readonly answer: (text: string) => SqlResult;
@@ -245,10 +227,5 @@ describe("the stores and the switch", () => {
     assert.equal(lines.length, 2);
     assert.match(lines[0]!, /no customer's answer about its closed stages is read/);
     assert.match(lines[1]!, /no customer's currency is read/);
-  });
-
-  test("the switch is said at start, on or off", () => {
-    assert.match(stageNamesStartLine(true), /^Closed stages read by name are on/);
-    assert.match(stageNamesStartLine(false), /^Closed stages read by name are off: HC_STAGE_NAMES isn't on/);
   });
 });

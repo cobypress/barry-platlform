@@ -7,13 +7,12 @@ import { orgExtractor } from "../../extract/configuration.ts";
 import { loadCalibration } from "../../testing/replay.ts";
 import { INSIGHT_RULES, scoreDomains } from "../scoring.ts";
 import { DURATION_MEDIANS } from "../average.ts";
-import { leadFunnelModule, leadJourneyModule, withLeadJourney } from "../lead-funnel/index.ts";
-import { SALES_CLOUD_MODULES } from "../index.ts";
+import { leadFunnelModule } from "../lead-funnel/index.ts";
 import type { AnalysisOutput } from "../../engine/evaluate.ts";
 import type { Finding, Metric } from "../../schemas/index.ts";
 
 // The lead journey (DECISIONS.md 770), on constructed lead sets put through the
-// real analysis with the switch on, and the synthetic org with it off.
+// real analysis, and the synthetic org. Part of the lead funnel since DECISIONS.md 781.
 
 let extracts: Map<string, unknown>;
 before(async () => {
@@ -21,7 +20,7 @@ before(async () => {
 });
 
 const on = (specs: LeadSpec[], status?: Parameters<typeof journeyRecords>[1], options: Parameters<typeof analyseExtracts>[1] = {}): AnalysisOutput =>
-  analyseExtracts(withJourney(extracts, journeyRecords(specs, status)), { ...options, leadJourney: true });
+  analyseExtracts(withJourney(extracts, journeyRecords(specs, status)), options);
 const finding = (a: AnalysisOutput, ruleId: string): Finding[] => [...a.findings, ...a.insights].filter((f) => f.ruleId === ruleId);
 const one = (a: AnalysisOutput, ruleId: string): Finding => {
   const f = finding(a, ruleId);
@@ -38,31 +37,20 @@ const medianOf = (values: number[]): number => {
   return s.length % 2 ? s[(s.length - 1) / 2]! : (s[s.length / 2 - 1]! + s[s.length / 2]!) / 2;
 };
 
-describe("the switch", () => {
-  test("off, the modules are the engine's own; on, only the lead funnel is swapped, its rules and metrics after the rest", () => {
-    assert.deepEqual(withLeadJourney(SALES_CLOUD_MODULES).filter((m, i) => m !== SALES_CLOUD_MODULES[i]), [leadJourneyModule]);
-    assert.deepEqual(leadJourneyModule.rules.map((r) => r.id), [...leadFunnelModule.rules.map((r) => r.id), "lead.source-win-rate", "lead.fast-conversion"]);
+describe("the module", () => {
+  test("the lead funnel's rules, the journey's check and insight after the rest, and the first-response checks at their journey versions", () => {
+    assert.deepEqual(leadFunnelModule.rules.map((r) => r.id).slice(-2), ["lead.source-win-rate", "lead.fast-conversion"]);
+    assert.deepEqual(leadFunnelModule.rules.filter((r) => r.id === "lead.response-time" || r.id === "lead.no-first-response").map((r) => r.version), [2, 3]);
     assert.ok(INSIGHT_RULES.has("lead.fast-conversion") && !INSIGHT_RULES.has("lead.source-win-rate"));
     assert.ok(DURATION_MEDIANS.has("lead.days_to_won"));
   });
 
-  test("off, the synthetic org's analysis has none of it, and is the analysis of the same data with no switch given", () => {
-    const off = analyseExtracts(extracts);
-    const given = analyseExtracts(extracts, { leadJourney: false });
-    assert.deepEqual(given, off);
-    const ids = JSON.stringify([off.findings.map((f) => f.ruleId), off.insights.map((f) => f.ruleId), off.metrics.map((m) => m.id), off.rulesRun]);
-    for (const id of ["lead.source-win-rate", "lead.fast-conversion", "lead.days_to_won", "lead.won_lead_rate"]) assert.ok(!ids.includes(id), id);
-  });
-
-  test("on, the synthetic org's other findings and metrics are those with it off, but for the two first-response checks' versions", () => {
-    const off = analyseExtracts(extracts);
-    const a = analyseExtracts(extracts, { leadJourney: true });
-    const strip = (f: Finding) => (f.ruleId === "lead.response-time" || f.ruleId === "lead.no-first-response" ? { ...f, ruleVersion: 0 } : f);
-    assert.deepEqual(a.findings.filter((f) => f.ruleId !== "lead.source-win-rate").map(strip), off.findings.map(strip));
-    assert.deepEqual(a.metrics.filter((m) => !["lead.days_to_won", "lead.won_lead_rate"].includes(m.id)), off.metrics);
-    assert.deepEqual(a.rulesRun, [...off.rulesRun, "lead.source-win-rate"].sort());
-    // The new check isn't measurable there, so the area's score doesn't move.
-    assert.deepEqual(scoreDomains(["lead_funnel"], a.findings), scoreDomains(["lead_funnel"], off.findings));
+  test("on the synthetic org, the new check isn't measurable, so the area's score is as it is without it", () => {
+    const a = analyseExtracts(extracts);
+    assert.ok(a.rulesRun.includes("lead.source-win-rate"));
+    assert.ok(a.findings.filter((f) => f.ruleId === "lead.source-win-rate").every((f) => f.status === "not_measurable"));
+    const without = a.findings.filter((f) => f.ruleId !== "lead.source-win-rate");
+    assert.deepEqual({ ...scoreDomains(["lead_funnel"], a.findings)[0]!, findingIds: [] }, { ...scoreDomains(["lead_funnel"], without)[0]!, findingIds: [] });
   });
 });
 
@@ -164,7 +152,7 @@ describe("leads that became won deals (L2's measure)", () => {
       const records = journeyRecords([...richSpecs(), { source: "Web", made: 730, at: "03:00" }, ...Array.from({ length: 10 }, (_, i): LeadSpec => ({ source: "Web", made: 2 + i }))]);
       const changed = withJourney(extracts, records);
       (changed.get(orgExtractor.id) as { data: Array<{ TimeZoneSidKey: string }> }).data[0]!.TimeZoneSidKey = zone;
-      const m = measured(metric(analyseExtracts(changed, { leadJourney: true }), "lead.won_lead_rate"));
+      const m = measured(metric(analyseExtracts(changed), "lead.won_lead_rate"));
       const excluded = m.exclusions.reduce((t, e) => t + Number(/^(\d+) leads? /.exec(e)?.[1] ?? 0), 0);
       assert.equal(m.n + excluded, records.leads.length, `${zone}: ${m.exclusions.join(" | ")}`);
       if (zone === "America/Los_Angeles") assert.ok(m.exclusions.includes("1 lead created before 31 October 2024 in your org's time zone, at the very start of what we read"), m.exclusions.join(" | "));
@@ -442,15 +430,15 @@ describe("fast conversion and winning, stored and never served (L3)", () => {
 describe("the area's score", () => {
   test("the new check, not measurable, never takes away a score the area has without it: 3 of 6 checks measured stays scored", () => {
     const NM = new Set(["lead.source-return", "lead.campaign-return", "lead.converted-no-opportunity"]);
-    const scored = (leadJourney: boolean) => {
-      const a = analyseExtracts(extracts, { leadJourney });
-      const fs = a.findings.map((f) => (NM.has(f.ruleId) ? { ...f, status: "not_measurable" as const, notMeasurableReason: "x", notMeasurableKind: "unreadable" as const } : f));
+    const scored = (withNew: boolean) => {
+      const a = analyseExtracts(extracts);
+      const fs = a.findings.filter((f) => withNew || f.ruleId !== "lead.source-win-rate").map((f) => (NM.has(f.ruleId) ? { ...f, status: "not_measurable" as const, notMeasurableReason: "x", notMeasurableKind: "unreadable" as const } : f));
       assert.equal(fs.filter((f) => f.ruleId === "lead.source-win-rate").every((f) => f.status === "not_measurable"), true);
-      return scoreDomains(["lead_funnel"], fs)[0]!;
+      return { ...scoreDomains(["lead_funnel"], fs)[0]!, findingIds: [] };
     };
-    const [off, on] = [scored(false), scored(true)];
-    assert.equal(off.status, "measured");
-    assert.deepEqual(on, off);
+    const [without, withIt] = [scored(false), scored(true)];
+    assert.equal(without.status, "measured");
+    assert.deepEqual(withIt, without);
   });
 
   test("measured, it counts as any other check", () => {
@@ -463,14 +451,12 @@ describe("the area's score", () => {
 });
 
 describe("an empty lead source", () => {
-  test("is no source, the same as none, on the lead and on its deal, with the switch off and on (it stopped the run before)", () => {
+  test("is no source, the same as none, on the lead and on its deal (it stopped the run before)", () => {
     const specs = richSpecs().map((s) => (s.source === "Webinar" ? { ...s, source: "" } : s));
-    for (const leadJourney of [false, true]) {
-      const a = analyseExtracts(withJourney(extracts, journeyRecords(specs)), { leadJourney });
-      const nulls = analyseExtracts(withJourney(extracts, journeyRecords(specs.map((s) => (s.source === "" ? { ...s, source: null } : s)))), { leadJourney });
-      assert.deepEqual(a.findings, nulls.findings);
-      assert.deepEqual(a.metrics, nulls.metrics);
-    }
+    const a = analyseExtracts(withJourney(extracts, journeyRecords(specs)));
+    const nulls = analyseExtracts(withJourney(extracts, journeyRecords(specs.map((s) => (s.source === "" ? { ...s, source: null } : s)))));
+    assert.deepEqual(a.findings, nulls.findings);
+    assert.deepEqual(a.metrics, nulls.metrics);
   });
 });
 
@@ -484,11 +470,6 @@ describe("Lead Status history not kept (audit risk 10)", () => {
     assert.match((metric(a, "lead.median_response_hours") as { reason: string }).reason, UNTRACKED);
   });
 
-  test("with the switch off, the same org reads as before: measured from activity", () => {
-    const off = analyseExtracts(withJourney(extracts, journeyRecords(richSpecs(), () => [])));
-    for (const id of RESPONSE) assert.ok(!UNTRACKED.test(off.findings.find((f) => f.ruleId === id)!.notMeasurableReason ?? ""), id);
-  });
-
   test("no change and no conversion either: nothing says the history isn't kept, so nothing changes", () => {
     const specs = richSpecs().map((s) => ({ source: s.source, made: s.made, owner: s.owner }));
     const a = on(specs, () => []);
@@ -499,8 +480,7 @@ describe("Lead Status history not kept (audit risk 10)", () => {
     const specs = richSpecs().map((s, i) => (s.convertedAfter !== undefined && i % 40 !== 0 ? { source: s.source, made: s.made, owner: s.owner } : s));
     assert.ok(specs.filter((s) => s.convertedAfter !== undefined).length < 20);
     const a = on(specs, () => []);
-    const off = analyseExtracts(withJourney(extracts, journeyRecords(specs, () => [])));
-    for (const id of RESPONSE) assert.deepEqual({ ...one(a, id), ruleVersion: 0 }, { ...off.findings.find((f) => f.ruleId === id)!, ruleVersion: 0 }, id);
+    for (const id of RESPONSE) assert.ok(!UNTRACKED.test(one(a, id).notMeasurableReason ?? ""), id);
   });
 
   const keptFrom = (day: string) => (leads: ReturnType<typeof journeyRecords>["leads"]) =>
@@ -517,19 +497,16 @@ describe("Lead Status history not kept (audit risk 10)", () => {
     const f = one(a, "lead.no-first-response");
     assert.equal(f.evidence[0]!.count, judged(true));
     assert.ok(judged(true) < judged(false));
-    const off = analyseExtracts(withJourney(extracts, records)).findings.find((x) => x.ruleId === "lead.no-first-response")!;
-    assert.equal(off.evidence[0]!.count, judged(false));
     assert.ok(f.evidence[0]!.exclusions.includes(`Leads created before ${Number(start.slice(8))} January 2026, the day of the earliest lead status change we found`), f.evidence[0]!.exclusions.join(" | "));
     // Every lead after the start has its change, so none is unanswered; before, the leads made earlier looked unanswered.
     assert.equal(f.facts.hits, 0);
-    assert.ok(off.facts.hits! > 0);
   });
 
   test("a first change only a day after a conversion is within ConvertedDate's unverified zone: nothing is inferred", () => {
     const records = journeyRecords(richSpecs());
     const first = [...records.leads].filter((l) => l.IsConverted).sort((x, y) => x.CreatedDate.localeCompare(y.CreatedDate))[0]!;
     first.ConvertedDate = new Date(Date.parse(first.CreatedDate.slice(0, 10)) - DAY).toISOString().slice(0, 10);
-    const f = analyseExtracts(withJourney(extracts, records), { leadJourney: true }).findings.find((x) => x.ruleId === "lead.no-first-response")!;
+    const f = analyseExtracts(withJourney(extracts, records)).findings.find((x) => x.ruleId === "lead.no-first-response")!;
     assert.ok(!f.evidence[0]!.exclusions.some((e) => e.includes("the earliest lead status change we found")));
   });
 

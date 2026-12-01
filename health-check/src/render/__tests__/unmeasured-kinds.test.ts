@@ -73,13 +73,15 @@ describe("a run with all four kinds", () => {
   const report = buildReport(input);
   const n = open(report);
   const tally = (kind: NotMeasurableKind) => n.filter((f) => f.notMeasurableKind === kind).length;
-  const counted = `${tally("not_in_use")} don't apply to your org, 1 needs something from you, 1 has too little data to judge fairly and 1 we couldn't read`;
+  // Four we couldn't read since decision 781: the dashboards' check, and the lead journey's and the case status paths'
+  // checks, which the synthetic org's leads and cases don't let us measure.
+  const counted = `${tally("not_in_use")} don't apply to your org, 1 needs something from you, 1 has too little data to judge fairly and 4 we couldn't read`;
   const exec = executiveHtml(report, pseudonyms);
   const full = fullReportHtml(report, pseudonyms);
 
   test("has each kind, and isn't a thin report", () => {
     assert.ok(tally("not_in_use") > 1);
-    assert.deepEqual([tally("needs_input"), tally("too_little_data"), tally("unreadable")], [1, 1, 1]);
+    assert.deepEqual([tally("needs_input"), tally("too_little_data"), tally("unreadable")], [1, 1, 4]);
     assert.ok(!isThinData(report.teamFindings));
   });
 

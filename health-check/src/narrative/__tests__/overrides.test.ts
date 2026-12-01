@@ -532,7 +532,7 @@ describe("every overridable figure of the synthetic run, each alone (decision 51
         }
         counts[outcome] = (counts[outcome] ?? 0) + 1;
       }
-      assert.equal(figures.length, 343, "319 facts and 24 sized amounts");
+      assert.equal(figures.length, 343, "320 facts and 23 sized amounts");
       // Decision 514 masks dates: bp.users-without-role's n of 11 is no longer also read in "2026-11-02" (repeated to rewritten);
       // sec.personal-integration-accounts' peopleShare of 8.3 isn't near "08" in "2026-08-02", nor
       // dq.open-opps-no-activity's sized amount near "2024" in "2024-10-31" (rounded to changed with no text).
@@ -546,7 +546,9 @@ describe("every overridable figure of the synthetic run, each alone (decision 51
       // int.api-usage's DailyApiRequestsUsed of 1,000 is near "one" in thousands, so changed with no text to rounded.
       // Decision 726 put int.api-usage's async Apex at 96%, which may be its DailyApiRequestsMax of 100,000 rounded in
       // thousands, so that one goes from changed with no text to rounded.
-      assert.deepEqual(counts, { "rewritten in one place": 169, "changed with no text": 70, "refused, repeated": 43, "refused, shared": 51, "refused, rounded": 8, "refused, unsure": 2 });
+      // Decision 781 moved three of these (stuck-in-stage a pass with no figure, the lead journey's check and metrics in
+      // every run): 169 to 168 rewritten in one place, 43 to 42 repeated, 51 to 53 shared. The figures' total didn't move.
+      assert.deepEqual(counts, { "rewritten in one place": 168, "changed with no text": 70, "refused, repeated": 42, "refused, shared": 53, "refused, rounded": 8, "refused, unsure": 2 });
     });
   }
 });

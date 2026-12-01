@@ -34,7 +34,12 @@ const LABELS: ReadonlySet<string> = new Set(Object.values(DOMAIN_LABELS));
 export function isScoreCaveat(text: string): boolean {
   if (!text.startsWith(LEAVES_OUT) || !text.endsWith(".")) return false;
   const list = text.slice(LEAVES_OUT.length, -1);
-  const cut = list.lastIndexOf(" and ");
-  const labels = cut === -1 ? [list] : [...list.slice(0, cut).split(", "), list.slice(cut + 5)];
-  return labels.every((l) => LABELS.has(l)) && listed(labels) === list;
+  if (LABELS.has(list)) return true;
+  // Labels can hold " and " themselves ("Adoption and usage", "Security and access"), so every " and " is tried as the
+  // one listed() put before the last label (DECISIONS.md 781: four areas left out reached it).
+  for (let cut = list.indexOf(" and "); cut !== -1; cut = list.indexOf(" and ", cut + 1)) {
+    const labels = [...list.slice(0, cut).split(", "), list.slice(cut + 5)];
+    if (labels.every((l) => LABELS.has(l)) && listed(labels) === list) return true;
+  }
+  return false;
 }

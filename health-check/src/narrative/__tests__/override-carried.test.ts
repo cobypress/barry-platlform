@@ -462,8 +462,9 @@ describe("every overridable figure of the synthetic run, put back (decision 514,
       assert.deepEqual(report.metrics, asBuilt.metrics, `round ${round}`);
       assert.deepEqual(report.value, asBuilt.value, `round ${round}`);
     }
-    assert.equal(figures.length, 343, "319 facts and 24 sized amounts");
-    assert.equal(pairs, 1414 + 343, "each figure against every other number its finding prints, and plus 7");
+    assert.equal(figures.length, 343, "320 facts and 23 sized amounts");
+    // 1,409 since decision 781: stuck-in-stage a pass that prints none of its old issue's numbers.
+    assert.equal(pairs, 1409 + 343, "each figure against every other number its finding prints, and plus 7");
   });
 });
 
@@ -475,10 +476,12 @@ describe("every overridable figure of the synthetic run, put back (decision 514,
 // sec.modify-all-data, bp.ownership-skew, act.rep-activity-spread, int.api-usage)
 // or int.api-usage's 1,000 requests, which the 5% test reads as "one" in thousands.
 // Decision 726 took 6 more out: int.api-usage's DailyApiRequestsMax of 100,000, which its 96% may print rounded in thousands.
-const CARRIED_PAIRS = 592;
+// 586 since decision 781: stuck-in-stage a pass that prints none of its old issue's numbers.
+const CARRIED_PAIRS = 586;
 // Three of the 49 were among those pairs, now refused: int.api-usage's "220,000 of 1" and "220,000 of 1,000" (240,000 since decision 726),
 // and sec.modify-all-data's "3 of 1". Decision 726's refusal of int.api-usage's DailyApiRequestsMax took one more out.
-const IMPOSSIBLE_PAIRS = 45;
+// 47 since decision 781: the lead journey's metrics in every run.
+const IMPOSSIBLE_PAIRS = 47;
 
 const byId = (id: string): Finding => output!.findings.find((f) => f.id === id)!;
 

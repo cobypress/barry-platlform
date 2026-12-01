@@ -39,8 +39,8 @@ const HOUR = 3_600_000;
 type Ctx = Omit<RuleContext, "metrics">;
 type Ready = Extract<LeadData, { status: "ok" }>;
 
-function leadsOr(ctx: Ctx, journey = false): Ready | NotMeasurableResult {
-  const data = loadLeads(ctx, journey);
+function leadsOr(ctx: Ctx): Ready | NotMeasurableResult {
+  const data = loadLeads(ctx);
   return data.status === "ok" ? data : { outcome: "not_measurable", reason: data.reason, evidence: data.evidence };
 }
 
@@ -102,12 +102,11 @@ function judgeable(ctx: Ctx, data: Ready): Lead[] {
 }
 
 /**
- * The first-response checks with the lead journey's switch on (DECISIONS.md 770):
- * no Status change found at all, with enough leads converted to expect some,
+ * The first-response checks (DECISIONS.md 770): no Status change found at all, with enough leads converted to expect some,
  * makes them not measurable, since a lead answered only by a change of status
  * would look unanswered; changes found only from a day inside the window leave
  * out the leads made before it. Said as what we found, never as Salesforce's
- * setting, which this doesn't read. Off, nothing is said.
+ * setting, which this doesn't read.
  */
 function untrackedReason(data: Ready): Said | null {
   return data.statusHistory.kind === "untracked"
@@ -116,7 +115,7 @@ function untrackedReason(data: Ready): Said | null {
 }
 const historyExclusions = (data: Ready): string[] => (data.statusHistory.kind === "from" ? [said`Leads created before ${daySaid(data.statusHistory.day)}, the day of the earliest lead status change we found`] : []);
 /** A thin sample's reason, saying why when the changes found start late: a count alone wouldn't say the history cut it. */
-// Named only where the switch's history start says it: off, the reason is the base's, with nothing new in named-values.json.
+// Named only where the history's start says it: otherwise the reason says only the count.
 const thinReason = (data: Ready, n: number, minSample: number, what: "response" | "leads"): Said => (data.statusHistory.kind === "from" ? named(thinSaid(data, n, minSample, what), { n, minSample }) : thinSaid(data, n, minSample, what));
 const thinSaid = (data: Ready, n: number, minSample: number, what: "response" | "leads"): Said =>
   data.statusHistory.kind === "from"
@@ -127,13 +126,13 @@ const thinSaid = (data: Ready, n: number, minSample: number, what: "response" | 
       ? named(said`${n} leads with a response is below the calibrated minimum of ${minSample}.`, { n, minSample })
       : named(said`${n} leads is below the calibrated minimum of ${minSample}.`, { n, minSample });
 
-const responseTimeRule = (journey: boolean): Rule => ({
+const responseTime: Rule = {
   id: "lead.response-time",
-  version: journey ? 2 : 1,
+  version: 2,
   domain: DOMAIN,
   title: "How fast leads get a first response",
   evaluate(ctx): RuleResult | RuleResult[] {
-    const data = leadsOr(ctx, journey);
+    const data = leadsOr(ctx);
     if ("outcome" in data) return data;
     if (!data.activityReadable) return { outcome: "not_measurable", reason: said`Activities couldn't be read in full, so we can't see first responses.`, evidence: data.evidence };
     const untracked = untrackedReason(data);
@@ -174,16 +173,15 @@ const responseTimeRule = (journey: boolean): Rule => ({
       facts: { medianHours: overall, leads: touched.length, ...(worst ? { worstHours: worst.hours } : {}) },
     };
   },
-});
-const responseTime = responseTimeRule(false);
+};
 
-const noResponseRule = (journey: boolean): Rule => ({
+const noResponse: Rule = {
   id: "lead.no-first-response",
-  version: journey ? 3 : 2,
+  version: 3,
   domain: DOMAIN,
   title: "Leads with no response at all",
   evaluate(ctx): RuleResult | RuleResult[] {
-    const data = leadsOr(ctx, journey);
+    const data = leadsOr(ctx);
     if ("outcome" in data) return data;
     if (!data.activityReadable) return { outcome: "not_measurable", reason: said`Activities couldn't be read in full, so we can't see first responses.`, evidence: data.evidence };
     const untracked = untrackedReason(data);
@@ -212,8 +210,7 @@ const noResponseRule = (journey: boolean): Rule => ({
       facts,
     };
   },
-});
-const noResponse = noResponseRule(false);
+};
 
 const convertedWithoutOpportunity: Rule = {
   id: "lead.converted-no-opportunity",
@@ -365,14 +362,14 @@ function groupByType<C extends { Type: string | null }>(campaigns: C[]): Array<[
   return [...groups].sort(([a], [b]) => a.localeCompare(b));
 }
 
-const funnelMetricsOf = (journey: boolean) => (ctx: Ctx): Metric[] => {
+const funnelMetrics = (ctx: Ctx): Metric[] => {
   const shared = { domain: DOMAIN, exclusions: [] as string[], assumptions: [zoneNote(ctx)] };
   const definitions = {
     conversion: { ...shared, id: "lead.conversion_rate", label: "Lead conversion", unit: "percent" as const, definition: named(`Leads converted, as a share of leads at least ${CONVERSION_AGE_DAYS} days old.`, { conversionAgeDays: CONVERSION_AGE_DAYS }) },
     response: { ...shared, id: "lead.median_response_hours", label: "First response time", unit: "count" as const, definition: "Median hours from a lead's creation to its first task, event or status change. The unit is hours." },
     wonPerLead: { ...shared, id: "lead.won_per_lead", label: "Won per lead", unit: "currency" as const, definition: "Amount of won deals converted from leads, divided by leads." },
   };
-  const data = loadLeads(ctx, journey);
+  const data = loadLeads(ctx);
   if (data.status !== "ok") return Object.values(definitions).map((d) => ({ ...d, status: "not_measurable", reason: data.reason, evidence: data.evidence }));
   // No metric is published without the deals behind the funnel. Conversion alone
   // could be counted, but a funnel that stops at conversion invites the wrong read.
@@ -396,7 +393,7 @@ const funnelMetricsOf = (journey: boolean) => (ctx: Ctx): Metric[] => {
   else metrics.push({ ...definitions.conversion, evidence, status: "measured", value: rate(leads), n: leads.length, segments: cuts(leads, rate), ...rest });
 
   const touched = judgeable(ctx, data).filter((l) => l.firstTouch);
-  const untracked = journey ? untrackedReason(data) : null;
+  const untracked = untrackedReason(data);
   if (!data.activityReadable) metrics.push({ ...definitions.response, evidence, status: "not_measurable", reason: "Activities couldn't be read in full." });
   else if (untracked) metrics.push({ ...definitions.response, evidence, status: "not_measurable", reason: untracked });
   else if (touched.length < minSample) metrics.push({ ...definitions.response, evidence, status: "not_measurable", reason: thinReason(data, touched.length, minSample, "response") });
@@ -415,28 +412,16 @@ const funnelMetricsOf = (journey: boolean) => (ctx: Ctx): Metric[] => {
   }
   return metrics;
 };
-const funnelMetrics = funnelMetricsOf(false);
 
+/**
+ * The lead funnel (DECISIONS.md 770, part of the engine since 781): the first-response checks read whether the
+ * Status history was kept, and the journey's two metrics, its check and its stored insight follow the rest.
+ */
 export const leadFunnelModule: DomainModule = {
   id: DOMAIN,
   cloud: "sales",
   label: "Lead funnel",
   extractors: [schemaExtractor, usersExtractor, stagesExtractor, opportunitiesExtractor, activityExtractor, fieldDescribeExtractor, leadsExtractor],
-  metrics: [funnelMetrics],
-  rules: [conversionBySource, responseTime, noResponse, convertedWithoutOpportunity, sourceReturn, campaignReturn],
+  metrics: [funnelMetrics, journeyMetrics],
+  rules: [conversionBySource, responseTime, noResponse, convertedWithoutOpportunity, sourceReturn, campaignReturn, sourceWinRate, fastConversion],
 };
-
-/**
- * The lead funnel with the lead journey on (HC_LEAD_JOURNEY, DECISIONS.md 770):
- * the same reads, the first-response checks reading whether the Status history
- * was kept, and the journey's two metrics, its check and its stored insight
- * after the rest, so every finding and metric before them keeps its place.
- */
-export const leadJourneyModule: DomainModule = {
-  ...leadFunnelModule,
-  metrics: [funnelMetricsOf(true), journeyMetrics],
-  rules: [conversionBySource, responseTimeRule(true), noResponseRule(true), convertedWithoutOpportunity, sourceReturn, campaignReturn, sourceWinRate, fastConversion],
-};
-
-/** The modules a run analyses with the switch on: the lead funnel swapped for its journey's, and nothing else touched. */
-export const withLeadJourney = (modules: DomainModule[]): DomainModule[] => modules.map((m) => (m === leadFunnelModule ? leadJourneyModule : m));

@@ -34,7 +34,7 @@ const PEOPLE = USERS.map((u) => u.name).filter((n) => !isSalesforceUserName(n));
 describe("what a run keeps for the action lists", () => {
   test("every record an issue counted, by name, beside the findings and outside checkpoints", () => {
     assert.equal(lists.instanceUrl, "https://synthetic.example.com");
-    for (const id of ["dq.open-opps-past-close", "dq.open-opps-missing-amount", "dq.open-opps-no-activity", "dq.opps-inactive-owner", "dq.loss-reason-missing", "cur.stuck-in-stage", "cur.stale-deals", "cur.close-date-pushes", "cur.missing-next-steps"]) {
+    for (const id of ["dq.open-opps-past-close", "dq.open-opps-missing-amount", "dq.open-opps-no-activity", "dq.opps-inactive-owner", "dq.loss-reason-missing", "cur.stale-deals", "cur.close-date-pushes", "cur.missing-next-steps"]) {
       assert.equal(listFor(id).rows.length, finding(id).facts.hits, id);
       assert.ok(listFor(id).rows.every((r) => r.name?.startsWith("Synthetic deal ") && r.ownerId?.startsWith("005")), id);
     }

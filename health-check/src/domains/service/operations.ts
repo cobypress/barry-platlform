@@ -588,27 +588,18 @@ function metrics(ctx: Omit<RuleContext, "metrics">): Metric[] {
   return out;
 }
 
+/**
+ * Service operations, with the case status paths (DECISIONS.md 776, part of the engine since 781): the paths' stored
+ * metric, two served checks and two stored insights after the rest, from the same reads. Reaches only a run that
+ * includes the service module.
+ */
 export const serviceOperationsModule: DomainModule = {
   id: DOMAIN,
   cloud: "service",
   label: "Service operations",
   extractors: [orgExtractor, serviceSetupExtractor, serviceCasesExtractor, serviceActivityExtractor],
-  metrics: [metrics],
-  rules: [backlogGrowth, backlogAge, priorityResolution, milestoneBreaches, firstReply, reopened, unassigned, originMissing, classification, customerLinked],
-};
-
-/**
- * Service operations with the case status paths on (HC_CASE_PATHS, DECISIONS.md 776): the same reads, and the paths'
- * stored metric, two served checks and two stored insights after the rest, so every finding and metric before them
- * keeps its place. Reaches only a run that includes the service module.
- */
-export const casePathsModule: DomainModule = {
-  ...serviceOperationsModule,
   metrics: [metrics, statusPathMetrics],
-  rules: [...serviceOperationsModule.rules, stuckInStatus, reopenedTime, closedStraight, sentBackCases],
+  rules: [backlogGrowth, backlogAge, priorityResolution, milestoneBreaches, firstReply, reopened, unassigned, originMissing, classification, customerLinked, stuckInStatus, reopenedTime, closedStraight, sentBackCases],
 };
-
-/** The modules a run analyses with the switch on: service operations swapped for its paths', and nothing else touched. */
-export const withCasePaths = (modules: DomainModule[]): DomainModule[] => modules.map((m) => (m === serviceOperationsModule ? casePathsModule : m));
 
 export const SERVICE_OPERATIONS_METRIC_IDS = ["service.open_cases", "service.resolution_days", "service.cases_created", "service.cases_by_origin", "service.routing_declined"];

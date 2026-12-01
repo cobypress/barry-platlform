@@ -14,7 +14,10 @@ import { AREA_WEIGHTS } from "../scoring.ts";
 import { recordAreasLine } from "../../narrative/select.ts";
 import { SERVICE_SEAT } from "../service/setup.ts";
 
-const SERVICE_RULES = SERVICE_CLOUD_MODULES.flatMap((m) => m.rules.map((r) => r.id));
+// The case status paths' checks and insights have their own tests (case-paths.test.ts): they read the year's status
+// changes, which the synthetic org's quiet and Origin-less cases don't hold to these tests' terms.
+const PATH_RULES = new Set(["svc.stuck-in-status", "svc.reopened-time", "svc.closed-straight", "svc.sent-back-cases"]);
+const SERVICE_RULES = SERVICE_CLOUD_MODULES.flatMap((m) => m.rules.map((r) => r.id)).filter((id) => !PATH_RULES.has(id));
 const { output, dir } = await runFromRecording({ answers: loadAnswers(), modules: ALL_MODULES });
 const findings = output!.findings;
 const of = (list: Finding[], ruleId: string): Finding[] => list.filter((f) => f.ruleId === ruleId);

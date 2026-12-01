@@ -153,7 +153,7 @@ function winRate(ctx: Ctx, data: Ready): Metric[] {
   if (unsplit) metrics.push(notMeasurable(definitions.value, unsplit));
   else if (data.multiCurrency) metrics.push(notMeasurable(definitions.value, "The org is multi-currency, and amounts can't be added until historic rates are supplied."));
   else if (decided.length < minSample) metrics.push(notMeasurable(definitions.value, thin(decided.length)));
-  else if (pct(missingAmount, decided.length) > MAX_MISSING_AMOUNT_PCT) metrics.push(notMeasurable(definitions.value, said`${pct(missingAmount, decided.length)}% of closed deals have no amount, so a value-weighted rate would mislead.`));
+  else if (pct(missingAmount, decided.length) > MAX_MISSING_AMOUNT_PCT) metrics.push(notMeasurable(definitions.value, named(said`${pct(missingAmount, decided.length)}% of closed deals have no amount, so a value-weighted rate would mislead.`, { missingAmountPct: [pct(missingAmount, decided.length), "percent"] })));
   else {
     const valueRate = (group: Deal[]): number | null => {
       if (pct(group.filter((d) => d.Amount === null).length, group.length) > MAX_MISSING_AMOUNT_PCT) return null;

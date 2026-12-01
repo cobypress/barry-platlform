@@ -346,7 +346,7 @@ async function calibrateAndQueue(runId: string, stages: OrgStage[] | null, curre
   }
   const answered = await answeredCurrency(currency, orgId, deps, log);
   const stageAnswer = await answeredStages(runId, orgId, deps, log);
-  const built = automaticCalibration(stages, { orgId, at: at(), currency, answered, stageAnswer, stageNames: deps.stageNames === true });
+  const built = automaticCalibration(stages, { orgId, at: at(), currency, answered, stageAnswer });
   if (!built.ok) {
     const held = await deps.store.holdRun(runId, built.heldReason, at(), built.counts).catch(() => false);
     log(`Automatic run ${runId} wasn't calibrated or queued: ${built.heldReason} (${HOLD_CAUSE_WORDS[built.cause]}; ${built.counts.stages} stages read, ${built.counts.won} won)${held ? "" : ", and the hold couldn't be recorded"}.`);
@@ -562,7 +562,7 @@ export async function recalibrateForRunAgain(runId: string, name: string, runOrg
   const read = await readOrgAgain(runId, name, deps, at, log);
   const answered = await answeredCurrency(read.currency, read.orgId, deps, log);
   const stageAnswer = await answeredStages(runId, read.orgId, deps, log);
-  const built = automaticCalibration(read.stages, { orgId: read.orgId, at: at(), currency: read.currency, answered, stageAnswer, stageNames: deps.stageNames === true });
+  const built = automaticCalibration(read.stages, { orgId: read.orgId, at: at(), currency: read.currency, answered, stageAnswer });
   if (!built.ok) {
     const held = await deps.store.holdRun(runId, built.heldReason, at(), built.counts).catch(() => false);
     log(`Automatic run ${runId} was run again with no calibration, and none could be built: ${built.heldReason} (${HOLD_CAUSE_WORDS[built.cause]}; ${built.counts.stages} stages read, ${built.counts.won} won)${held ? "" : ", and the hold couldn't be recorded"}.`);

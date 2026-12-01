@@ -75,12 +75,11 @@ const deck = (r: BuiltReport, loaded: ReturnType<typeof loadRun>): string => pro
 const consultant = (await runFromRecording({ answers: loadAnswers() })).dir;
 
 describe("the declarations (decision 754)", () => {
-  test("one is declared, cur.stuck-in-stage 3 behind HC_STUCK_EXPECTED (decision 777): rule-where.json carries only it, and with the switch off no digest finding carries passedUnder", () => {
-    // The lead journey's versions are declared as changed, never as tightened (DECISIONS.md 778): the stricter note
-    // is reachable only through cur.stuck-in-stage 3, behind HC_STUCK_EXPECTED, which is not for switch-on.
-    assert.deepEqual(Object.keys(TIGHTENED), ["cur.stuck-in-stage"]);
+  test("none is declared: the table is empty, rule-where.json carries no tightening, and no digest finding carries passedUnder", () => {
+    // cur.stuck-in-stage 3, the only one declared (DECISIONS.md 777), was removed unshipped (781).
+    assert.deepEqual(TIGHTENED, {});
     assert.deepEqual(tightenedProblems(TIGHTENED, versions), []);
-    assert.deepEqual(Object.entries(ruleWhere()).filter(([, e]) => "tightenedFrom" in e || "tightenedOn" in e).map(([id]) => id), ["cur.stuck-in-stage"]);
+    assert.ok(Object.values(ruleWhere()).every((e) => !("tightenedFrom" in e) && !("tightenedOn" in e)));
     const { built, loaded } = report(consultant);
     const digest = buildDigest({ report: built, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: built.input.run.asOf });
     assert.ok(digest.findings.every((f) => !("passedUnder" in f)));

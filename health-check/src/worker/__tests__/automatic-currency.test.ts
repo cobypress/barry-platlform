@@ -291,15 +291,17 @@ describe("the currency line, said once where it belongs (DECISIONS.md 700, fix r
     const report = buildReport(single.input);
     const digest = checkedDigest({ input: single.input, pseudonyms: single.pseudonyms, inventory: null, madeAt: MADE }).digest!;
     const flagged = single.input.findings.filter((f) => f.amountsUnnamed);
-    assert.equal(flagged.length, 14);
+    // 17 since the closed stages are read from their names (DECISIONS.md 781): three more checks are measured and sized.
+    assert.equal(flagged.length, 17);
     assert.equal(count(JSON.stringify(single.input.findings)), 0);
     assert.equal(count(JSON.stringify(digest.findings)), 0);
     assert.equal(digest.findings.filter((f) => f.amountsUnnamed).length, report.teamFindings.filter((f) => f.amountsUnnamed).length);
     assert.equal(count(digest.value.currencyNote ?? ""), 1);
     const moneyMetrics = digest.metrics.filter((m) => m.status === "measured" && m.unit === "currency");
-    assert.equal(moneyMetrics.length, 10);
-    assert.equal(count(JSON.stringify(digest.metrics)), 10);
-    assert.equal(count(JSON.stringify(digest)), 11);
+    // Eleven since the closed stages are read from their names (DECISIONS.md 781): one more money metric is measured.
+    assert.equal(moneyMetrics.length, 11);
+    assert.equal(count(JSON.stringify(digest.metrics)), 11);
+    assert.equal(count(JSON.stringify(digest)), 12);
     // Pages: the line once on each page with an amount, as the test above checks page by page; in all:
     const pages = [fullReportHtml, executiveHtml, onePagerHtml].map((make) => make(report, single.pseudonyms).split(NOTE_HTML).length - 1);
     assert.deepEqual(pages, PAGE_LINES);
@@ -361,5 +363,6 @@ describe("the currency line, said once where it belongs (DECISIONS.md 700, fix r
 });
 
 /** The line in all, in the full report, the executive summary and the one-pager: one per page that prints an amount. */
-const PAGE_LINES: number[] = [21, 6, 1];
+// The full report has 26 since the closed stages are read from their names (DECISIONS.md 781): more pages carry an amount.
+const PAGE_LINES: number[] = [26, 6, 1];
 

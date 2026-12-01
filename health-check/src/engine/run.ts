@@ -8,9 +8,6 @@ import { fileLines, readCheckpoint, trimToLastLine, writeCheckpoint } from "./ch
 import { shareRepeatedValues } from "./share-values.ts";
 import { modulesFor } from "../domains/scope.ts";
 import { ALL_MODULES } from "../domains/index.ts";
-import { withLeadJourney } from "../domains/lead-funnel/index.ts";
-import { withStuckExpected, withStuckUnscored } from "../domains/current-pipeline/index.ts";
-import { withCasePaths } from "../domains/service/index.ts";
 import { RULES_FILE, rulesOf } from "./rules-run.ts";
 import { scoreDomains } from "../domains/scoring.ts";
 import type { DomainModule } from "../domains/types.ts";
@@ -85,26 +82,6 @@ export type RunOptions = {
    * automatic run's is, so its findings keep what their periods' marks need (756). Nothing else reads it.
    */
   gated?: boolean;
-  /** HC_STAGE_NAMES on (DECISIONS.md 756): a stage the calibration holds as read from its name is used. Off or absent, it is set aside and the flags decide. */
-  stageNames?: boolean;
-  /** HC_STAGE_NAMES_MODEL on, with stageNames (DECISIONS.md 766): a stage a model read from its name is used. Otherwise it is set aside. */
-  stageNamesModel?: boolean;
-  /** HC_AREA_REASONS on (DECISIONS.md 769): an unscored area says why from its own checks' reasons. Off or absent, as before. */
-  areaReasons?: boolean;
-  /**
-   * HC_LEAD_JOURNEY on (DECISIONS.md 770): the lead funnel analyses the lead journey too, and reads whether the
-   * leads' Status history was kept. Off or absent, the analysis is exactly as before.
-   */
-  leadJourney?: boolean;
-  /**
-   * HC_CASE_PATHS on (DECISIONS.md 776): service operations analyses the case status paths too. It reaches only a run
-   * whose modules include service operations. Off or absent, the analysis is exactly as before.
-   */
-  casePaths?: boolean;
-  /** HC_STUCK_EXPECTED on (DECISIONS.md 777): cur.stuck-in-stage at version 3. Off or absent, version 2 exactly as before. */
-  stuckExpected?: boolean;
-  /** HC_STUCK_UNSCORED on (DECISIONS.md 778): cur.stuck-in-stage at version 4, shown and not scored. HC_STUCK_EXPECTED on wins. */
-  stuckUnscored?: boolean;
   /** The run this one re-checks: its first health check, whose findings the report compares against. */
   baselineRunId?: string | null;
   /**
@@ -492,18 +469,18 @@ async function runHealthCheckWithin(options: RunOptions): Promise<RunResult> {
   // The company information in Setup is the name the customer goes by, unless one was given.
   run.customerRef ??= org.data?.[0]?.Name?.trim() || null;
   run.status = "analysing";
-  // Said at every analysis, so a resume after the switch changed says what this analysis did (DECISIONS.md 769).
-  if (options.areaReasons === true) run.areaReasons = true;
-  else delete run.areaReasons;
+  // Every analysis gives an unscored area its own checks' reasons (DECISIONS.md 769, unconditional since 781). Said in
+  // run.json, so a run analysed before then, which lacks it, still renders as it did.
+  run.areaReasons = true;
   await saveRun();
-  const output = analyseRun(dir, run, calibration, modules, extracts, options.answers ?? [], options.knownModules ?? ALL_MODULES, options.gated === true, options.stageNames === true, options.stageNamesModel === true, options.areaReasons === true, options.leadJourney === true, options.casePaths === true, options.stuckExpected === true, options.stuckUnscored === true);
+  const output = analyseRun(dir, run, calibration, modules, extracts, options.answers ?? [], options.knownModules ?? ALL_MODULES, options.gated === true);
   // Each issue's records by name, for the action lists. Beside the pseudonym map, not in checkpoints/.
   writeJson(join(dir, ACTION_LISTS_FILE), buildActionLists(output.records, extracts, client.instanceUrl, output.reviews));
   run.status = output.manualSteps.some((s) => s.status === "pending") ? "awaiting_manual" : "in_review";
   run.finishedAt = new Date().toISOString();
   await saveRun();
   // Re-render so the notes show the final status and call count.
-  renderOutputs(dir, run, calibration, output, options.areaReasons === true);
+  renderOutputs(dir, run, calibration, output);
   return { run, dir, output };
 }
 
@@ -536,14 +513,7 @@ export function keepSkipped(run: Run, skipped: SkippedRead[], log: (message: str
   }
 }
 
-function analyseRun(dir: string, run: Run, calibration: Calibration, modules: DomainModule[], extracts: Map<string, unknown>, answers: ManualAnswer[], known: DomainModule[], gated = false, stageNames = false, stageNamesModel = false, areaReasons = false, leadJourney = false, casePaths = false, stuckExpected = false, stuckUnscored = false): AnalysisOutput {
-  // HC_LEAD_JOURNEY, HC_CASE_PATHS and HC_STUCK_EXPECTED each swap one module for their own (DECISIONS.md 770, 776, 777); off, the modules are the ones given.
-  const switched = (list: DomainModule[]): DomainModule[] => {
-    const journeyed = leadJourney ? withLeadJourney(list) : list;
-    const pathed = casePaths ? withCasePaths(journeyed) : journeyed;
-    // Version 3 wins over version 4 when both switches are on (DECISIONS.md 778).
-    return stuckExpected ? withStuckExpected(pathed) : stuckUnscored ? withStuckUnscored(pathed) : pathed;
-  };
+function analyseRun(dir: string, run: Run, calibration: Calibration, modules: DomainModule[], extracts: Map<string, unknown>, answers: ManualAnswer[], known: DomainModule[], gated = false): AnalysisOutput {
   const pseudonyms = loadPseudonyms(dir);
   const users = extracts.get(usersExtractor.id) as { status: string; data?: UserRow[] } | undefined;
   const directory = new Map((users?.data ?? []).map((u) => [u.Id, { name: u.Name, aliases: [u.Username, u.Email] }]));
@@ -572,8 +542,7 @@ function analyseRun(dir: string, run: Run, calibration: Calibration, modules: Do
   registerSharedNames(pseudonyms);
 
   const output = analyse({
-    // The lead journey's switch swaps the lead funnel for its journey's (DECISIONS.md 770); off, the modules are the ones given.
-    modules: switched(modules),
+    modules,
     extracts,
     calibration,
     now: new Date(run.asOf),
@@ -586,13 +555,11 @@ function analyseRun(dir: string, run: Run, calibration: Calibration, modules: Do
     unanswered: run.reviewMode === "automatic" ? "skip" : "ask",
     // Only where code checks the digest: every other run's findings are as before (DECISIONS.md 756).
     markPeriods: checkedByCode(run) || gated,
-    stageNames,
-    ...(stageNamesModel ? { stageNamesModel } : {}),
   });
   writeJson(join(dir, "pseudonym-map.json"), pseudonyms.entries());
   // Which rules this analysis ran, and which the engine knows, for the digest (DECISIONS.md 718).
   // Written with every analysis, so it always goes with the findings it ran beside.
-  writeJson(join(dir, RULES_FILE), rulesOf(output.rulesRun, switched(known)));
+  writeJson(join(dir, RULES_FILE), rulesOf(output.rulesRun, known));
   // The customer's own configuration, for their handbook: kept as long as the
   // findings, and read by nothing else here (DECISIONS.md 451 to 457).
   writeJson(
@@ -607,11 +574,11 @@ function analyseRun(dir: string, run: Run, calibration: Calibration, modules: Do
   const meaningsPath = join(dir, STAGE_MEANINGS_FILE);
   if (Object.keys(meanings).length > 0) writeJson(meaningsPath, meanings);
   else rmSync(meaningsPath, { force: true });
-  renderOutputs(dir, run, calibration, output, areaReasons);
+  renderOutputs(dir, run, calibration, output);
   return output;
 }
 
-function renderOutputs(dir: string, run: Run, calibration: Calibration, output: AnalysisOutput, areaReasons = false): void {
+function renderOutputs(dir: string, run: Run, calibration: Calibration, output: AnalysisOutput): void {
   // The path insights too, last (DECISIONS.md 703): the run keeps every finding; the documents choose theirs.
   writeJson(join(dir, "findings.json"), allFindings(output));
   writeJson(join(dir, "metrics.json"), allMetrics(output));
@@ -620,7 +587,7 @@ function renderOutputs(dir: string, run: Run, calibration: Calibration, output: 
   writeJson(join(dir, NAMED_VALUES_FILE), output.named ?? {});
   // And where their number words claim nothing (DECISIONS.md 773): run folder only.
   writeJson(join(dir, NOT_FIGURES_FILE), output.notFigures ?? {});
-  const scores = scoreDomains(run.modules, output.findings, run.ruleSetVersion, areaReasons ? { areaReasons } : {});
+  const scores = scoreDomains(run.modules, output.findings, run.ruleSetVersion);
   writeJson(join(dir, "scores.json"), scores);
   const factsPath = join(dir, FACTS_FILE);
   const facts = existsSync(factsPath) ? summariseFacts(readJson<Facts>(factsPath)) : null;

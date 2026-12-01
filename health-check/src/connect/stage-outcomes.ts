@@ -72,12 +72,12 @@ export const namedByOthers = (stages: readonly CalibratedStage[]): CalibratedSta
 /**
  * The closed, not-won stages the machine sets, in the org's order, each one the
  * org has that `named` (a person's or Salesforce's) doesn't hold: the
- * customer's answer first, then, only with `byName`, the name rule for a stage
- * the answer leaves out. `ignored` counts the answer's entries that set
+ * customer's answer first, then the name rule for a stage the answer leaves out
+ * (unconditional since DECISIONS.md 781). `ignored` counts the answer's entries that set
  * nothing: not an answer, or a stage the org doesn't have, isn't closed, is won,
  * or that a person or Salesforce already named.
  */
-export function machineStages(org: readonly OrgStage[], named: ReadonlySet<string>, answer: StageAnswer | null, byName: boolean): { stages: CalibratedStage[]; ignored: number; answered: number } {
+export function machineStages(org: readonly OrgStage[], named: ReadonlySet<string>, answer: StageAnswer | null): { stages: CalibratedStage[]; ignored: number; answered: number } {
   const stages: CalibratedStage[] = [];
   let answered = 0;
   for (const s of org) {
@@ -88,7 +88,7 @@ export function machineStages(org: readonly OrgStage[], named: ReadonlySet<strin
       answered++;
       continue;
     }
-    const read = byName ? outcomeFromName(s.label, s.apiName) : null;
+    const read = outcomeFromName(s.label, s.apiName);
     if (read) stages.push({ name: s.apiName, category: read, from: "name" });
   }
   return { stages, answered, ignored: answer ? answer.ignored + answer.outcomes.size - answered : 0 };
@@ -97,14 +97,14 @@ export function machineStages(org: readonly OrgStage[], named: ReadonlySet<strin
 /**
  * A saved calibration's stages with the machine's part set again: every stage a
  * person or Salesforce named kept as it is and where it is, then the customer's
- * newest answer and (with `byName`) the name rule, in the org's order. A later
- * answer replaces an earlier one whole and replaces a name's reading; a stage
- * no longer answered goes back to its name's reading or to undecided; with the
- * rule off, no name's reading is kept. `changed` false: exactly as they were.
+ * newest answer and the name rule, in the org's order. A later answer replaces
+ * an earlier one whole and replaces a name's reading; a stage no longer
+ * answered goes back to its name's reading or to undecided. `changed` false:
+ * exactly as they were.
  */
-export function withMachineStages(calibration: Calibration, org: readonly OrgStage[], answer: StageAnswer | null, byName: boolean): { stages: CalibratedStage[]; answered: number; byName: number; ignored: number; changed: boolean } {
+export function withMachineStages(calibration: Calibration, org: readonly OrgStage[], answer: StageAnswer | null): { stages: CalibratedStage[]; answered: number; byName: number; ignored: number; changed: boolean } {
   const kept = namedByOthers(calibration.stages);
-  const set = machineStages(org, new Set(kept.map((s) => s.name)), answer, byName);
+  const set = machineStages(org, new Set(kept.map((s) => s.name)), answer);
   const stages = [...kept, ...set.stages];
   return { stages, answered: set.answered, byName: set.stages.length - set.answered, ignored: set.ignored, changed: JSON.stringify(stages) !== JSON.stringify(calibration.stages) };
 }

@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ALL_MODULES } from "../../domains/index.ts";
-import { scoreDomains } from "../../domains/scoring.ts";
+import { areaReasonFrom, scoreDomains } from "../../domains/scoring.ts";
 import { buildReport, type BuiltReport } from "../../narrative/sections.ts";
 import { areasOf, scorecard } from "../../narrative/select.ts";
 import { refusalSentence } from "../../salesforce/refusal-words.ts";
@@ -27,19 +27,22 @@ const recorded = await runFromRecording({ answers: loadAnswers(), modules: ALL_M
 const extracts = loadExtracts(recorded.dir);
 const LONG = refusalSentence("Account", "no_permission");
 
-/** The recorded run, copied, analysed from these extracts, with the switch on or off. */
+/** The recorded run, copied, analysed from these extracts, as now (on) or as a run stored before 769 (off). */
 function folder(changed: Map<string, unknown>, on: boolean, minSample?: number): string {
   const dir = join(mkdtempSync(join(tmpdir(), "hc-area-")), "hc-2026-10-31-0000000a");
   cpSync(recorded.dir, dir, { recursive: true });
   const calibration = { ...loadCalibration(), ...(minSample ? { minSample } : {}) };
   const a = analyseExtracts(changed, { calibration, modules: ALL_MODULES });
   const run = JSON.parse(readFileSync(join(dir, "run.json"), "utf8"));
+  // Off: as a run analysed before 769 stored it, with no flag and each unscored area's reason as it was then.
   if (on) run.areaReasons = true;
+  else delete run.areaReasons;
   writeFileSync(join(dir, "run.json"), JSON.stringify(run));
   writeFileSync(join(dir, "calibration.json"), JSON.stringify(calibration));
   writeFileSync(join(dir, "findings.json"), JSON.stringify(a.findings));
   writeFileSync(join(dir, "metrics.json"), JSON.stringify(a.metrics));
-  writeFileSync(join(dir, "scores.json"), JSON.stringify(scoreDomains(run.modules, a.findings, run.ruleSetVersion, on ? { areaReasons: true } : {})));
+  const scores = scoreDomains(run.modules, a.findings, run.ruleSetVersion);
+  writeFileSync(join(dir, "scores.json"), JSON.stringify(on ? scores : scores.map((x) => (x.status === "not_measurable" ? { ...x, reason: areaReasonFrom(x.domain, a.findings, x.reason)?.today ?? x.reason } : x))));
   return dir;
 }
 const unreadableAll = new Map([...extracts].map(([id, v]) => {

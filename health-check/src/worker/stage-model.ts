@@ -13,8 +13,7 @@ import type { WorkerDeps } from "./deps.ts";
 import { allowedStageWord } from "./stage-vocabulary.ts";
 
 // A model's reading of the closed, not-won stages the name rule leaves
-// undecided (DECISIONS.md 766), behind HC_STAGE_NAMES_MODEL, with
-// HC_STAGE_NAMES on and HC_STAGE_NAMES_MODEL_CONSOLE "ready". The owner
+// undecided (DECISIONS.md 766), wherever Claude is set up (781). The owner
 // approved it on 26 November 2026 as the one exception to "Claude may not
 // introduce a figure": a stage's meaning moves win rates, so a reading is
 // always said to the customer as an assumption they can correct, never
@@ -251,20 +250,18 @@ async function askOne(client: NarrativeClient, stage: OrgStage, timeoutMs: numbe
 }
 
 /**
- * All three, exactly: HC_STAGE_NAMES on, HC_STAGE_NAMES_MODEL on, and
- * HC_STAGE_NAMES_MODEL_CONSOLE "ready", the console carrying model readings
- * (DECISIONS.md 766). The model reads only where the name rule runs.
+ * Whether a model can read the closed stages the word list leaves undecided (DECISIONS.md 766): only where Claude is
+ * set up. Configuration, not a switch (781): with no client, the word list alone decides, and the rest stay undecided.
  */
-export const stageModelOn = (deps: Pick<WorkerDeps, "stageNames" | "stageNamesModel" | "stageNamesModelConsole">): boolean =>
-  deps.stageNames === true && deps.stageNamesModel === true && deps.stageNamesModelConsole === true;
+export const stageModelOn = (deps: Pick<WorkerDeps, "narrative">): boolean => deps.narrative !== undefined;
 
 /**
  * A calibration just built from the org's settings, with the model's readings
  * of the closed stages it leaves undecided added after its own stages, and its
- * "unsure" answers beside them. With a switch off, no stages read, or anything
+ * "unsure" answers beside them. With no Claude, no stages read, or anything
  * amiss: the calibration as given, and no model asked. Never throws.
  */
-export async function withModelReadings(runId: string, calibration: Calibration, org: readonly OrgStage[] | null, deps: Pick<WorkerDeps, "stageNames" | "stageNamesModel" | "stageNamesModelConsole" | "narrative">, log: (line: string) => void): Promise<Calibration> {
+export async function withModelReadings(runId: string, calibration: Calibration, org: readonly OrgStage[] | null, deps: Pick<WorkerDeps, "narrative">, log: (line: string) => void): Promise<Calibration> {
   if (!stageModelOn(deps) || !org || calibration.source !== "org_settings") return calibration;
   const read = await modelStages({ runId, org, decided: new Set(calibration.stages.map((s) => s.name)), previous: [], client: deps.narrative, log });
   if (read.stages.length === 0 && read.unsure.length === 0) return calibration;

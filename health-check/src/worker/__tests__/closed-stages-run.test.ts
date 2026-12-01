@@ -22,7 +22,7 @@ const ASSUMED = "We've assumed what some stages mean from their names, and you c
 describe("an automatic run of the synthetic org with its closed stages set", async () => {
   const first = await runFromRecording();
   const stages = stagesOf(first.dir);
-  const calibrate = (o: { stageAnswer?: StageAnswer; stageNames?: boolean } = {}): Calibration => {
+  const calibrate = (o: { stageAnswer?: StageAnswer } = {}): Calibration => {
     const b = automaticCalibration(stages, { orgId: first.run.orgId, at: "2026-10-31T09:00:00.000Z", currency: "GBP", ...o });
     assert.ok(b.ok);
     return b.calibration;
@@ -30,14 +30,14 @@ describe("an automatic run of the synthetic org with its closed stages set", asy
   const answer = (value: unknown) => parseStageAnswer(value) as StageAnswer;
   /** The same calibration with every stage stated plainly, as a person's would be: no mark of where it came from. */
   const stated = (c: Calibration): Calibration => ({ ...c, stages: c.stages.map(({ from: _f, ...s }) => s) });
-  const run = async (calibration: Calibration, stageNames = false) => loadRun((await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay(), stageNames })).dir);
-  const none = await run(calibrate());
+  /** A calibration whose closed stages no name could be read for: as for an org whose stage names say nothing of an outcome. */
+  const unnamed = (c: Calibration): Calibration => ({ ...c, stages: c.stages.filter((x) => x.from !== "name") });
+  const run = async (calibration: Calibration) => loadRun((await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
+  const none = await run(unnamed(calibrate()));
   const answered = await run(calibrate({ stageAnswer: answer(ALL) }));
   const plain = await run(stated(calibrate({ stageAnswer: answer(ALL) })));
-  const partial = await run(calibrate({ stageAnswer: answer({ "Closed Lost": "lost" }) }));
-  const named = await run(calibrate({ stageNames: true }), true);
-  // A calibration that still holds readings from names, analysed with the switch off: set aside, as if never read.
-  const namedOff = await run(calibrate({ stageNames: true }));
+  const partial = await run(unnamed(calibrate({ stageAnswer: answer({ "Closed Lost": "lost" }) })));
+  const named = await run(calibrate());
   const byId = (r: typeof none, id: string) => r.input.findings.filter((f) => f.ruleId === id);
 
   test("without an answer, the four checks are not measurable with the engine's sentence, as before", () => {
@@ -74,11 +74,6 @@ describe("an automatic run of the synthetic org with its closed stages set", asy
     for (const id of FOUR) assert.ok(byId(named, id).every((f) => f.status !== "not_measurable" && JSON.stringify(f).includes(ASSUMED)), id);
   });
 
-  test("the switch off at analysis: readings from names are set aside, whatever the calibration holds, and the run is the one with none", () => {
-    assert.deepEqual(namedOff.input.findings, none.input.findings);
-    assert.deepEqual(namedOff.input.metrics, none.input.metrics);
-    assert.deepEqual(namedOff.input.scores, none.input.scores);
-  });
 
   test("the assumption only on figures that split lost from no decision, or are sized by the win rate that does", () => {
     const has = (x: unknown) => JSON.stringify(x).includes(ASSUMED);
@@ -97,7 +92,7 @@ describe("an automatic run of the synthetic org with its closed stages set", asy
   });
 
   test("a finding sized from comparable deals carries the assumption only where a thin group falls back to the overall win rate", async () => {
-    const at = async (minSample: number) => run({ ...calibrate({ stageNames: true }), minSample }, true);
+    const at = async (minSample: number) => run({ ...calibrate(), minSample });
     const FALLBACK = "weighted at your overall win rate";
     const has = (x: unknown) => JSON.stringify(x).includes(ASSUMED);
     for (const r of [named, await at(40)]) {
@@ -172,9 +167,9 @@ describe("an automatic run of the synthetic org with its closed stages set", asy
     const { cpSync, readFileSync, writeFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const { tempDir } = await import("../../testing/harness.ts");
-    const noneDir = (await runFromRecording({ calibration: calibrate(), reviewMode: "automatic", transport: new AutomaticReplay() })).dir;
-    for (const [calibration, stageNames] of [[calibrate({ stageAnswer: answer(ALL) }), false], [calibrate({ stageNames: true }), true]] as const) {
-      const nowDir = (await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay(), stageNames })).dir;
+    const noneDir = (await runFromRecording({ calibration: unnamed(calibrate()), reviewMode: "automatic", transport: new AutomaticReplay() })).dir;
+    for (const calibration of [calibrate({ stageAnswer: answer(ALL) }), calibrate()]) {
+      const nowDir = (await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() })).dir;
       const parent = tempDir();
       const earlier = join(parent, "hc-2026-10-09-earlier");
       const dir = join(parent, "hc-2026-11-09-now");

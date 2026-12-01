@@ -3,7 +3,8 @@ import { Timestamp } from "../schemas/common.ts";
 import type { WorkerConfig } from "./env.ts";
 
 // What each run records of the worker that ran it (DECISIONS.md 774): which of
-// its feature switches were on, and which build it was. Only the host's owner
+// its operational switches were on, and which build it was. Feature switches
+// are gone (781): what they turned on is part of the engine. Only the host's owner
 // can read the worker's log, so a switch set on the wrong service, misspelt or
 // set to "On" was invisible from the console. Staff read this on the run's page.
 //
@@ -16,7 +17,7 @@ export const SwitchState = z.enum(["unset", "on", "set_not_on"]);
 export type SwitchState = z.infer<typeof SwitchState>;
 
 /**
- * The worker's boolean feature switches, and nothing else: no org list, key,
+ * The worker's boolean operational switches, and nothing else: no org list, key,
  * address, folder or model name. `on` reads the parsed config's boolean, so a
  * setting that isn't a boolean can't be added here without the type checker
  * refusing it. A test pins this exact list.
@@ -25,14 +26,6 @@ export const WORKER_SWITCHES = [
   { key: "automatic", variable: "HC_AUTOMATIC", on: (c: WorkerConfig): boolean => c.automatic.on },
   { key: "documentsOnDemand", variable: "HC_DOCUMENTS_ON_DEMAND", on: (c: WorkerConfig): boolean => c.portalDocuments.on },
   { key: "handbookSummaries", variable: "HC_HANDBOOK_SUMMARIES", on: (c: WorkerConfig): boolean => c.apexSummaries },
-  { key: "stageNames", variable: "HC_STAGE_NAMES", on: (c: WorkerConfig): boolean => c.stageNames },
-  { key: "stageNamesModel", variable: "HC_STAGE_NAMES_MODEL", on: (c: WorkerConfig): boolean => c.stageNamesModel },
-  { key: "stageNamesModelConsole", variable: "HC_STAGE_NAMES_MODEL_CONSOLE", on: (c: WorkerConfig): boolean => c.stageNamesModelConsole },
-  { key: "areaReasons", variable: "HC_AREA_REASONS", on: (c: WorkerConfig): boolean => c.areaReasons },
-  { key: "leadJourney", variable: "HC_LEAD_JOURNEY", on: (c: WorkerConfig): boolean => c.leadJourney },
-  { key: "casePaths", variable: "HC_CASE_PATHS", on: (c: WorkerConfig): boolean => c.casePaths },
-  { key: "stuckExpected", variable: "HC_STUCK_EXPECTED", on: (c: WorkerConfig): boolean => c.stuckExpected },
-  { key: "stuckUnscored", variable: "HC_STUCK_UNSCORED", on: (c: WorkerConfig): boolean => c.stuckUnscored },
 ] as const;
 export type SwitchKey = (typeof WORKER_SWITCHES)[number]["key"];
 
