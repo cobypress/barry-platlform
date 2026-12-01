@@ -216,7 +216,8 @@ export function readWorkerEnv(env: NodeJS.ProcessEnv): { ok: true; config: Worke
       automatic: { on: env.HC_AUTOMATIC === "on", orgs: automaticOrgs.ok ? automaticOrgs.orgs : new Set() },
       // Exactly "on", untrimmed, as the other switches that put something before a customer with no person reading it.
       portalDocuments: { on: env.HC_DOCUMENTS_ON_DEMAND === "on", key: docsKey, keyProblem: docsKeyProblem },
-      retiredSet: RETIRED_VARIABLES.filter((name) => env[name] !== undefined && env[name] !== ""),
+      // Set at all, empty included: whatever it holds, it is still on the service to be taken off. Never its value.
+      retiredSet: RETIRED_VARIABLES.filter((name) => env[name] !== undefined),
       // Only ever hex, so nothing else from the environment can ride into a run's row as its build.
       build: BUILD_COMMIT.test(get("RENDER_GIT_COMMIT").toLowerCase()) ? get("RENDER_GIT_COMMIT").toLowerCase() : null,
     },

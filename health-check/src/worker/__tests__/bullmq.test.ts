@@ -164,9 +164,12 @@ describe("the worker's environment", () => {
   test("the retired feature variables (DECISIONS.md 781): not listed, never refused, named at start when set, never their values", () => {
     const read = readWorkerEnv({ ...goodEnv(), HC_STAGE_NAMES: "on", HC_LEAD_JOURNEY: "Off ", HC_CASE_PATHS: "" });
     assert.ok(read.ok);
-    assert.deepEqual(read.config.retiredSet, ["HC_STAGE_NAMES", "HC_LEAD_JOURNEY"]);
+    assert.deepEqual(read.config.retiredSet, ["HC_STAGE_NAMES", "HC_LEAD_JOURNEY", "HC_CASE_PATHS"], "set at all, empty included, in the list's order");
+    assert.deepEqual(readWorkerEnv(goodEnv()).ok && (readWorkerEnv(goodEnv()) as { config: { retiredSet: string[] } }).config.retiredSet, []);
+    const two = readWorkerEnv({ ...goodEnv(), HC_STAGE_NAMES: "on", HC_LEAD_JOURNEY: "Off " });
+    assert.ok(two.ok);
     for (const name of RETIRED_VARIABLES) assert.ok(!(name in WORKER_ENV.optional) && !(name in WORKER_ENV.required), name);
-    const line = retiredStartLine(read.config.retiredSet)!;
+    const line = retiredStartLine(two.config.retiredSet)!;
     assert.equal(line, "No longer used, and ignored: HC_STAGE_NAMES, HC_LEAD_JOURNEY. What they turned on is part of the engine now (DECISIONS.md 781); they can be removed from the service.");
     assert.equal(retiredStartLine([]), null);
   });
