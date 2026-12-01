@@ -256,6 +256,13 @@ async function runHealthCheckWithin(options: RunOptions): Promise<RunResult> {
     run = Run.parse(readJson(runPath));
     if (run.orgId.slice(0, 15) !== client.orgId.slice(0, 15)) throw new Error("This run belongs to a different org.");
     if (run.calibrationHash !== hash) throw new Error("The calibration has changed since this run started. Start a new run so its numbers stay consistent.");
+    // A run started before a deploy and resumed after it is analysed and scored by this engine's rules, so it takes
+    // this engine's rule set version before anything is analysed or saved, and its scores never reach the benchmark
+    // under the other (DECISIONS.md 785). Extract steps carry their own versions and run again where those changed.
+    if (run.ruleSetVersion !== RULE_SET_VERSION) {
+      log(`Run ${runId} started under rule set ${run.ruleSetVersion} and is analysed under ${RULE_SET_VERSION}, so it now carries ${RULE_SET_VERSION}.`);
+      run.ruleSetVersion = RULE_SET_VERSION;
+    }
   } else {
     if (existsSync(runPath)) throw new Error(`A run "${runId}" already exists in ${options.outDir}. Resume it instead`);
     run = Run.parse({
