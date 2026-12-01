@@ -138,7 +138,7 @@ export function lostForGood(job: Pick<QueueJob, "attemptsMade" | "opts">, err: E
 }
 
 /** What the console shows for a run whose last try was turned away by a lock nobody is coming back for (DECISIONS.md 792). */
-export const ABANDONED_LOCK_REASON = "Every try at this run found it still marked as in use by an earlier worker, so it was given up. Run it again: it picks up from where it got to.";
+export const ABANDONED_LOCK_REASON = "Every try at this run found an earlier worker still holding it, so it was given up. If that worker has hung, restarting the worker frees the run, and it can then be run again.";
 
 /**
  * Whether a run job's last try was refused by a lock another process holds

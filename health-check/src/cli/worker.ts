@@ -16,7 +16,7 @@ import { PostgresWorkerStore, type SqlPool } from "../worker/postgres-store.ts";
 import { retentionSweep, SWEEP_INTERVAL_MS } from "../worker/retention.ts";
 import { createJobHandler, type JobHandler } from "../worker/worker.ts";
 import type { WorkerDeps } from "../worker/deps.ts";
-import { JobBusyError, withJobLock } from "../worker/lock.ts";
+import { JobBusyError, startSignature, startSignatureLine, withJobLock, type LockOptions } from "../worker/lock.ts";
 import { letGoOfLostRun, SCAN_SWEEP_INTERVAL_MS, sweepScanConnections } from "../worker/scan-release.ts";
 
 // `hc worker`: takes run, connect, documents and share jobs from the console's queue until told
@@ -71,6 +71,19 @@ export function runsInHand(handler: JobHandler): { handler: JobHandler; inHand: 
 
 export const stopLine = (runIds: string[]): string =>
   `Stopping: finishing the jobs in hand${runIds.length ? ` (${runIds.length === 1 ? "run" : "runs"} ${runIds.join(", ")})` : " (no run)"}.`;
+
+/** A run BullMQ gave up on lets go of its scan's connection under the run's lock. Never fatal: a failure or a run still held is logged. */
+export function lostRunLetGo(locksDir: string, letGo: (runId: string) => Promise<unknown>, log: (line: string) => void, lock: LockOptions = {}): (runId: string) => Promise<void> {
+  return (runId) =>
+    withJobLock(locksDir, `run-${runId}`, () => letGo(runId), lock).then(
+      () => undefined,
+      (err: unknown) => {
+        // A job still holds the run: said, not passed over in silence (DECISIONS.md 793).
+        if (err instanceof JobBusyError) log(`Run ${runId} is still held by another job, so whether its connection should be let go wasn't checked after BullMQ gave it up; the scan sweep will.`);
+        else log(`Run ${runId}'s connection couldn't be checked after BullMQ gave it up; the scan sweep will.`);
+      },
+    );
+}
 
 function untilSignalled(): Promise<void> {
   return new Promise((resolve) => {
@@ -158,10 +171,7 @@ export async function workerCommand(
   };
   const { handler, inHand } = runsInHand(createJobHandler(deps));
   // A scan's run BullMQ gave up on lets go of its connection, under the run's lock, unless a delivery holds it and will (DECISIONS.md 652).
-  const letGoLost = (runId: string): Promise<void> =>
-    withJobLock(locksDir, `run-${runId}`, () => letGoOfLostRun(runId, deps)).catch((err: unknown) => {
-      if (!(err instanceof JobBusyError)) log(`Run ${runId}'s connection couldn't be checked after BullMQ gave it up; the scan sweep will.`);
-    });
+  const letGoLost = lostRunLetGo(locksDir, (runId) => letGoOfLostRun(runId, deps), log);
   // Every sentence with org words is made inside a check's own store; one that isn't is said, once (DECISIONS.md 749).
   expectRunStores(log);
   const worker = startQueueWorker(bull, handler, { redisUrl: config.redisUrl, concurrency: config.concurrency, log, onLost: lostRecorder(store, undefined, letGoLost) });
@@ -194,6 +204,8 @@ export async function workerCommand(
   log(stageModelStartLine(narrative !== undefined));
   // And what each run records of this worker (DECISIONS.md 774).
   log(atRunStartLine(atRun));
+  // Whether a lock left by a restart can be told from a live process with its pid (DECISIONS.md 792, 793).
+  log(startSignatureLine(startSignature(process.pid)));
   // A retired feature variable still set on the service (DECISIONS.md 781): named, so it can be taken off.
   const retired = retiredStartLine(config.retiredSet);
   if (retired) log(retired);

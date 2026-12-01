@@ -7,7 +7,9 @@ import { RULE_CHANGES_FILE } from "../../progress/compare.ts";
 import { join } from "node:path";
 import { loadRecording, ReplayTransport } from "../../testing/replay.ts";
 import { createJobHandler } from "../worker.ts";
-import { runsInHand, stopLine } from "../../cli/worker.ts";
+import { lostRunLetGo, runsInHand, stopLine } from "../../cli/worker.ts";
+import { ABANDONED_LOCK_REASON } from "../bullmq.ts";
+import { withJobLock } from "../lock.ts";
 import { baseDeps, INTAKE, RUN_ID, runInput, syntheticConnection, temp } from "./helpers.ts";
 
 // Decision 792, replaying 1 December 2026: a deploy killed the worker with a
@@ -122,5 +124,28 @@ describe("what a redelivery reads back is never left cut by a kill (792)", () =>
     const before = statSync(join(dir, RULE_CHANGES_FILE)).ino;
     keepRuleChanges(dir, { "rule-a": 2 });
     assert.notEqual(statSync(join(dir, RULE_CHANGES_FILE)).ino, before);
+  });
+});
+
+describe("793: what staff read, and a lost run's let-go that meets a held run", () => {
+  test("the recorded reason says only what is true", () => {
+    assert.equal(ABANDONED_LOCK_REASON, "Every try at this run found an earlier worker still holding it, so it was given up. If that worker has hung, restarting the worker frees the run, and it can then be run again.");
+  });
+
+  test("a let-go that finds the run held says so, once, and doesn't throw; one that runs says nothing", async () => {
+    const dir = temp();
+    const lines: string[] = [];
+    let ran = 0;
+    const letGo = lostRunLetGo(dir, async () => void ran++, (l) => lines.push(l));
+    let release!: () => void;
+    const holding = withJobLock(dir, `run-${RUN_ID}`, () => new Promise<void>((r) => (release = r)));
+    await letGo(RUN_ID);
+    assert.equal(ran, 0);
+    assert.deepEqual(lines, [`Run ${RUN_ID} is still held by another job, so whether its connection should be let go wasn't checked after BullMQ gave it up; the scan sweep will.`]);
+    release();
+    await holding;
+    await letGo(RUN_ID);
+    assert.equal(ran, 1);
+    assert.equal(lines.length, 1);
   });
 });
