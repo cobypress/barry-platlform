@@ -19,9 +19,16 @@ export const CHARGE_ROUNDS = 3;
 const CHARGE_COUNTS = FILL_RATE_BATCH;
 /** (b)'s sizes, before "all": fewer where the object has fewer. */
 export const QUERY_SIZES = [100, 200] as const;
-/** The rows (c) reads at most, two pages at Salesforce's 2,000. More is said, not compared. */
-export const FIELD_LIST_MAX_ROWS = 4_000;
-const FIELD_LIST_MAX_PAGES = 2;
+/** The columns (c) reads beside the two the repo already reads from EntityParticle (metadata-tooling.ts). NOT VERIFIED on EntityParticle. */
+export const TYPE_COLUMNS = ["DataType", "IsCalculated"] as const;
+/** The pages (c) reads of one field list at most: 4,000 rows at Salesforce's 2,000 a page. More is said, not compared. */
+export const FIELD_LIST_MAX_PAGES = 2;
+/**
+ * The calls (c) makes at most, whatever the page size and whatever is refused:
+ * a refusal is one call, so the field list with both type columns, then with
+ * each alone, then with neither, still leaves two pages for the one accepted.
+ */
+export const FIELD_LIST_MAX_CALLS = TYPE_COLUMNS.length + 1 + FIELD_LIST_MAX_PAGES;
 /** (d)'s fields on one object at most: one query each, all four in one composite call. */
 const REQUIRED_MAX_FIELDS = FILL_RATE_FIELDS_PER_QUERY;
 
@@ -29,14 +36,12 @@ const REQUIRED_MAX_FIELDS = FILL_RATE_FIELDS_PER_QUERY;
  * The most API calls the four readings charge to the budget, as the engine
  * charges them (a composite batch as one call for each count, DECISIONS.md 609):
  * the core four's describes, (a)'s three batches of five, (b)'s three queries,
- * (c)'s field list and its retry without the type columns at two pages each,
- * and (d)'s four counts. Salesforce's /limits, read before each of (a)'s
- * batches, costs none.
+ * (c)'s field list and its retries as FIELD_LIST_MAX_CALLS allows, and (d)'s
+ * four counts. Salesforce's /limits, read before each of (a)'s batches, costs
+ * none. A busy answer (429 or 5xx) sent again, or a request sent again after a
+ * token refresh, is charged and is not in this bound.
  */
-export const FILL_RATE_FACTS_MAX_CALLS = CORE_OBJECTS.length + CHARGE_ROUNDS * CHARGE_COUNTS + QUERY_SIZES.length + 1 + 2 * FIELD_LIST_MAX_PAGES + CORE_OBJECTS.length;
-
-/** The columns (c) reads beside the two the repo already reads from EntityParticle (metadata-tooling.ts). NOT VERIFIED on EntityParticle. */
-export const TYPE_COLUMNS = ["DataType", "IsCalculated"] as const;
+export const FILL_RATE_FACTS_MAX_CALLS = CORE_OBJECTS.length + CHARGE_ROUNDS * CHARGE_COUNTS + QUERY_SIZES.length + 1 + FIELD_LIST_MAX_CALLS + CORE_OBJECTS.length;
 
 type DescribeField = { name: string; type: string; calculated: boolean; aggregatable: boolean; nillable?: boolean; custom?: boolean };
 
@@ -139,7 +144,10 @@ async function batchCharge(client: SalesforceClient): Promise<Fact> {
   }
   const each = read[0]!;
   if (each === counts.length) return fact(r, "confirmed", `Each of three batches of ${counts.length} counts moved Salesforce's usage figure by ${each}: five calls a batch.`, observed);
-  return fact(r, "contradicted", `Each of three batches of ${counts.length} counts moved Salesforce's usage figure by ${each}, not ${counts.length}${each === 1 ? ": one call a batch" : ""}.`, observed);
+  if (each === 1) return fact(r, "contradicted", `Each of three batches of ${counts.length} counts moved Salesforce's usage figure by 1, not ${counts.length}: one call a batch.`, observed);
+  // Neither answer the question allows: the figure says something we don't understand yet, so it settles nothing.
+  const moved0 = each === 0 ? " Salesforce's usage figure did not move." : "";
+  return fact(r, "open", `Not settled: each of three batches of ${counts.length} counts moved Salesforce's usage figure by ${listed(shown)}, neither 1 nor ${counts.length}.${moved0}`, observed);
 }
 
 /** (b): on the core object with the most countable fields, a query each of 100, 200 and all of them, one per composite call. */
@@ -162,9 +170,10 @@ async function querySize(client: SalesforceClient, described: Map<string, Descri
       results.push({ size, answer: failure(err), accepted: null });
     }
   }
-  const observed = { object: widest.object, countable: all, ...Object.fromEntries(results.map((x) => [`counts${x.size}`, x.accepted === null ? null : x.accepted ? "accepted" : x.answer.replace(/^refused with /, "")])) };
+  // Each query is the fill-rate step's own: COUNT(Id) for the records first, then the field counts.
+  const observed = { object: widest.object, countable: all, withRecordCount: true, ...Object.fromEntries(results.map((x) => [`fieldCounts${x.size}`, x.accepted === null ? null : x.accepted ? "accepted" : x.answer.replace(/^refused with /, "")])) };
   const asked = all < QUERY_SIZES.at(-1)! ? ` ${widest.object} has ${all} countable fields, so ${listed(sizes)} were tried.` : "";
-  const detail = `${widest.object}: ${results.map((x) => `${x.size} counts ${x.answer}`).join("; ")}.${asked}`;
+  const detail = `${widest.object}, each query with the record count as well: ${results.map((x) => `${x.size} field counts ${x.answer}`).join("; ")}.${asked}`;
   if (results.every((x) => x.accepted === null)) return fact(r, "not_checked", detail, observed);
   if (results.some((x) => x.accepted === false)) return fact(r, "contradicted", detail, observed);
   return fact(r, results.every((x) => x.accepted) ? "confirmed" : "open", detail, observed);
@@ -213,6 +222,15 @@ function typesOf(dataType: unknown): readonly string[] | null {
   return DESCRIBE_TYPES[name] ?? null;
 }
 
+type TypeColumn = (typeof TYPE_COLUMNS)[number];
+
+/** Which type columns were refused and what that leaves out, naming exactly those. */
+function refusedSentence(refused: ReadonlySet<TypeColumn>): string {
+  const names = TYPE_COLUMNS.filter((t) => refused.has(t));
+  const lost = names.map((t) => (t === "DataType" ? "types" : "formula flags"));
+  return `${listed(names)} ${names.length > 1 ? "were" : "was"} refused (INVALID_FIELD), so ${listed(lost)} weren't compared.`;
+}
+
 type Particle = { EntityDefinition?: { QualifiedApiName?: unknown } | null; QualifiedApiName?: unknown; DataType?: unknown; IsCalculated?: unknown };
 
 /** (c): EntityParticle for the core objects, field for field against the describe. */
@@ -221,22 +239,42 @@ async function fieldList(client: SalesforceClient, described: Map<string, Descri
   const objects = [...described.keys()];
   const soql = (columns: readonly string[]): string =>
     `SELECT ${["EntityDefinition.QualifiedApiName", "QualifiedApiName", ...columns].join(", ")} FROM EntityParticle WHERE EntityDefinition.QualifiedApiName IN (${objects.map((o) => `'${o}'`).join(", ")})`;
-  let rows: Particle[];
-  let truncated: boolean;
-  let refusedColumns = "";
-  try {
-    ({ records: rows, truncated } = await client.query<Particle>(soql(TYPE_COLUMNS), { api: "tooling", maxRecords: FIELD_LIST_MAX_ROWS }));
-  } catch (err) {
-    if (!(err instanceof SalesforceError && err.code === "INVALID_FIELD")) return fact(r, "not_checked", `Salesforce wouldn't give the field list: ${failure(err)}.`);
-    // A column we know only from memory was refused: that is the answer, and the names are still compared.
-    refusedColumns = `${listed([...TYPE_COLUMNS])} were refused (INVALID_FIELD), so types and formula flags weren't compared.`;
+  // A column we know only from memory may be refused: that is the answer. Each
+  // is tried alone to find which, and the names are compared whatever happens.
+  // The tries share FIELD_LIST_MAX_CALLS, counted on the budget, so no page
+  // size or refusal takes (c) past it.
+  const tries: Array<readonly TypeColumn[]> = [TYPE_COLUMNS, ["DataType"], ["IsCalculated"], []];
+  const start = client.budget.callsMade;
+  const refused = new Set<TypeColumn>();
+  let bothRefused = false;
+  let read: { rows: Particle[]; truncated: boolean; columns: readonly TypeColumn[] } | null = null;
+  for (const columns of tries) {
+    // A column already refused alone isn't asked for again; both refused alone leaves only the names.
+    if (columns.some((c) => refused.has(c)) || (columns.length === 0 && refused.size < TYPE_COLUMNS.length)) continue;
+    const left = FIELD_LIST_MAX_CALLS - (client.budget.callsMade - start);
+    if (left <= 0) break;
     try {
-      ({ records: rows, truncated } = await client.query<Particle>(soql([]), { api: "tooling", maxRecords: FIELD_LIST_MAX_ROWS }));
-    } catch (again) {
-      return fact(r, "not_checked", `${refusedColumns} Without them, Salesforce wouldn't give the field list either: ${failure(again)}.`);
+      const answer = await client.query<Particle>(soql(columns), { api: "tooling", maxPages: Math.min(FIELD_LIST_MAX_PAGES, left) });
+      read = { rows: answer.records, truncated: answer.truncated, columns };
+      // Both refused together and this one taken alone: the other is the one refused.
+      if (bothRefused && columns.length === 1) refused.add(TYPE_COLUMNS.find((t) => t !== columns[0])!);
+      break;
+    } catch (err) {
+      if (!(err instanceof SalesforceError && err.code === "INVALID_FIELD")) {
+        const said = refused.size ? `${refusedSentence(refused)} ` : "";
+        return fact(r, "not_checked", `${said}Salesforce wouldn't give the field list: ${failure(err)}.`);
+      }
+      // Both together refused says only that one of them is; alone, it is that one.
+      if (columns.length === TYPE_COLUMNS.length) bothRefused = true;
+      if (columns.length === 1) refused.add(columns[0]!);
     }
   }
-  if (truncated) return fact(r, "open", `The field list for ${listed(objects)} is longer than the ${FIELD_LIST_MAX_ROWS} rows we read, so it wasn't compared.`, { rows: rows.length });
+  if (!read) return fact(r, "not_checked", `${refused.size ? `${refusedSentence(refused)} ` : ""}The field list was refused on every try we could afford.`);
+  const { rows, truncated } = read;
+  const typeRead = read.columns.includes("DataType");
+  const formulaRead = read.columns.includes("IsCalculated");
+  const refusedColumns = refused.size ? refusedSentence(refused) : "";
+  if (truncated) return fact(r, "open", `The field list for ${listed(objects)} was longer than we read (${rows.length} rows), so it wasn't compared.${refusedColumns ? ` ${refusedColumns}` : ""}`, { rows: rows.length });
 
   const tooling = new Map<string, Map<string, Particle>>(objects.map((o) => [o, new Map()]));
   let elsewhere = 0;
@@ -266,15 +304,15 @@ async function fieldList(client: SalesforceClient, described: Map<string, Descri
         differs(object, f.name);
         continue;
       }
-      if (refusedColumns) continue;
+      if (!typeRead && !formulaRead) continue;
       let same = true;
-      const types = typesOf(p.DataType);
+      const types = typeRead ? typesOf(p.DataType) : [f.type];
       if (types === null) c.typeUnknown++;
       else if (!types.includes(f.type)) {
         c.type++;
         same = false;
       }
-      if (typeof p.IsCalculated !== "boolean" || p.IsCalculated !== f.calculated) {
+      if (formulaRead && (typeof p.IsCalculated !== "boolean" || p.IsCalculated !== f.calculated)) {
         c.formula++;
         same = false;
       }
@@ -288,10 +326,12 @@ async function fieldList(client: SalesforceClient, described: Map<string, Descri
   const parts = [
     `${c.onlyDescribe} only in the describe`,
     `${c.onlyTooling} only in EntityParticle`,
-    ...(refusedColumns ? [] : [`${c.type} of another type`, `${c.formula} with another formula flag`, `${c.typeUnknown} whose type we couldn't compare`]),
+    ...(typeRead ? [`${c.type} of another type`] : []),
+    ...(formulaRead ? [`${c.formula} with another formula flag`] : []),
+    ...(typeRead ? [`${c.typeUnknown} whose type we couldn't compare`] : []),
   ];
   const detail = `Of ${total} fields the describe lists on ${listed([...described.keys()])}: ${parts.join(", ")}; ${c.customDiffering} of those differing are the org's own or a package's, counted and not named.${standard}${elsewhere ? ` ${elsewhere} rows named another object.` : ""} ${refusedColumns || "EntityParticle has no column we read for whether a field can be aggregated, so that stays the describe's."}`;
-  const observed = { fields: total, onlyInDescribe: c.onlyDescribe, onlyInTooling: c.onlyTooling, otherType: refusedColumns ? null : c.type, otherFormulaFlag: refusedColumns ? null : c.formula, typeNotCompared: refusedColumns ? null : c.typeUnknown, customDiffering: c.customDiffering, columnsRefused: Boolean(refusedColumns) };
+  const observed = { fields: total, onlyInDescribe: c.onlyDescribe, onlyInTooling: c.onlyTooling, otherType: typeRead ? c.type : null, otherFormulaFlag: formulaRead ? c.formula : null, typeNotCompared: typeRead ? c.typeUnknown : null, customDiffering: c.customDiffering, columnsRefused: TYPE_COLUMNS.filter((t) => refused.has(t)).join(", ") || null };
   const differed = c.onlyDescribe + c.onlyTooling + c.type + c.formula > 0;
   return fact(r, differed ? "contradicted" : refusedColumns || c.typeUnknown ? "open" : "confirmed", detail, observed);
 }

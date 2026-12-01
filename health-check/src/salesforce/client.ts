@@ -15,6 +15,8 @@ export type QueryOptions = {
   api?: QueryApi;
   /** Stop paging after this many rows. `truncated` on the result says it happened. */
   maxRecords?: number;
+  /** Stop paging after this many pages, so a read's calls are capped whatever the page size. `truncated` says it happened. */
+  maxPages?: number;
 };
 
 export type QueryResult<T> = { records: T[]; totalSize: number; truncated: boolean };
@@ -500,11 +502,14 @@ export class SalesforceClient {
     const records: T[] = [];
     let path: string | undefined = this.#queryPath(soql, api);
     let totalSize = 0;
+    let pages = 0;
     while (path) {
       const res: TransportResponse = await this.#send({ method: "GET", path });
       const page = JSON.parse(res.text) as { records: T[]; totalSize: number; nextRecordsUrl?: string };
       totalSize = page.totalSize;
       records.push(...page.records);
+      pages++;
+      if (options.maxPages !== undefined && pages >= options.maxPages && page.nextRecordsUrl) return { records, totalSize, truncated: true };
       if (options.maxRecords !== undefined && records.length >= options.maxRecords) {
         return { records: records.slice(0, options.maxRecords), totalSize, truncated: Boolean(page.nextRecordsUrl) || records.length > options.maxRecords };
       }

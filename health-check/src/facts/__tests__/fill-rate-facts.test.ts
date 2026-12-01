@@ -9,7 +9,7 @@ import { syntheticProvider } from "../../testing/replay.ts";
 import { Simulator, type SimulatorOptions } from "../../testing/simulator.ts";
 import { AS_OF } from "../../testing/synthetic-org.ts";
 import { ASSUMPTIONS } from "../assumptions.ts";
-import { FILL_RATE_FACTS_MAX_CALLS, isStandardName } from "../fill-rate-facts.ts";
+import { FIELD_LIST_MAX_CALLS, FILL_RATE_FACTS_MAX_CALLS, isStandardName } from "../fill-rate-facts.ts";
 import { factsLines, runFacts } from "../run-facts.ts";
 import { FactsFile } from "../summary.ts";
 
@@ -76,7 +76,9 @@ describe("hc facts on the synthetic org", () => {
   test("the calls are charged as the engine charges them, and stay within the bound", async () => {
     // Four describes, three batches of five, two sizes, one field list.
     assert.equal(clean.facts.fillRateCalls, 22);
-    assert.equal(FILL_RATE_FACTS_MAX_CALLS, 30);
+    // (c)'s three refusals at one call each and two pages: four describes, fifteen counts, three sizes, five, four.
+    assert.equal(FIELD_LIST_MAX_CALLS, 5);
+    assert.equal(FILL_RATE_FACTS_MAX_CALLS, 31);
     // With a required field on every core object, (d) adds its four counts.
     const most = await facts({ requiredFields: { Account: ["Name"], Contact: ["Email"], Lead: ["LeadSource"], Opportunity: ["Type"] } });
     assert.equal(most.facts.fillRateCalls, 26);
@@ -85,6 +87,25 @@ describe("hc facts on the synthetic org", () => {
     const retried = await facts({ dropFields: { EntityParticle: ["IsCalculated"] }, requiredFields: { Account: ["Name"], Contact: ["Email"], Lead: ["LeadSource"], Opportunity: ["Type"] } });
     assert.equal(retried.facts.fillRateCalls, 27);
   });
+
+  const allRequired = { Account: ["Name"], Contact: ["Email"], Lead: ["LeadSource"], Opportunity: ["Type"] };
+  const refusals: Array<[string, string[]]> = [["nothing refused", []], ["IsCalculated refused", ["IsCalculated"]], ["DataType refused", ["DataType"]], ["both refused", ["DataType", "IsCalculated"]]];
+  for (const pageSize of [10, 20, 2000]) {
+    for (const [how, dropped] of refusals) {
+      test(`within the bound at ${pageSize} rows a page, ${how}, with required fields on all four`, async () => {
+        const out = await facts({ pageSize, requiredFields: allRequired, dropFields: { EntityParticle: dropped } });
+        assert.ok(out.facts.fillRateCalls! <= FILL_RATE_FACTS_MAX_CALLS, `${out.facts.fillRateCalls} calls`);
+        const fieldListCalls = out.sim.requests.filter((r) => r.url.includes("/tooling/query")).length;
+        assert.ok(fieldListCalls <= FIELD_LIST_MAX_CALLS, `${fieldListCalls} field list calls`);
+        const c = out.reading("c");
+        // 177 rows: more than two pages of 10 or 20, so not compared on a part.
+        if (pageSize < 177 / 2) {
+          assert.equal(c.outcome, "open");
+          assert.match(c.detail, /^The field list for Account, Contact, Lead and Opportunity was longer than we read \(\d+ rows\), so it wasn't compared\./);
+        } else assert.match(c.detail, /^Of 177 fields/);
+      });
+    }
+  }
 
   test("a run never makes the readings", () => {
     // The fill-rate step's run is held by the recording; here, only that runFacts appends them.
@@ -103,6 +124,15 @@ describe("(a) how a composite batch is charged", () => {
     assert.equal(r.outcome, "confirmed");
     assert.match(r.detail, /by 5: five calls a batch/);
   });
+
+  for (const each of [0, 2, 6]) {
+    test(`not settled when all three moved it by ${each}, neither one nor five, with the three numbers`, async () => {
+      const r = (await facts({ compositeCharge: () => each })).reading("a");
+      assert.equal(r.outcome, "open");
+      assert.equal(r.detail, `Not settled: each of three batches of 5 counts moved Salesforce's usage figure by ${each}, ${each} and ${each}, neither 1 nor 5.${each === 0 ? " Salesforce's usage figure did not move." : ""}`);
+      assert.deepEqual(r.observed, { round1: each, round2: each, round3: each });
+    });
+  }
 
   test("not settled when the three differ, with the three numbers", async () => {
     const r = (await facts({ compositeCharge: (n, call) => (call === 2 ? n : 1) })).reading("a");
@@ -129,14 +159,14 @@ describe("(a) how a composite batch is charged", () => {
 describe("(b) how many counts a query takes", () => {
   test("accepted, with the numbers tried where the object has fewer fields than asked", () => {
     const r = clean.reading("b");
-    assert.equal(r.detail, "Account: 100 counts accepted; 158 counts accepted. Account has 158 countable fields, so 100 and 158 were tried.");
-    assert.deepEqual(r.observed, { object: "Account", countable: 158, counts100: "accepted", counts158: "accepted" });
+    assert.equal(r.detail, "Account, each query with the record count as well: 100 field counts accepted; 158 field counts accepted. Account has 158 countable fields, so 100 and 158 were tried.");
+    assert.deepEqual(r.observed, { object: "Account", countable: 158, withRecordCount: true, fieldCounts100: "accepted", fieldCounts158: "accepted" });
   });
 
   test("refused with Salesforce's code, never its words", async () => {
     const r = (await facts({ maxCountsPerQuery: { limit: 120, errorCode: "QUERY_TOO_COMPLICATED" } })).reading("b");
     assert.equal(r.outcome, "contradicted");
-    assert.equal(r.detail, "Account: 100 counts accepted; 158 counts refused with QUERY_TOO_COMPLICATED. Account has 158 countable fields, so 100 and 158 were tried.");
+    assert.equal(r.detail, "Account, each query with the record count as well: 100 field counts accepted; 158 field counts refused with QUERY_TOO_COMPLICATED. Account has 158 countable fields, so 100 and 158 were tried.");
     assert.doesNotMatch(r.detail, /Synthetic Co/);
   });
 });
@@ -158,11 +188,29 @@ describe("(c) whether Tooling's field list can stand in for the describe", () =>
     assert.equal(r.detail, "Salesforce wouldn't give the field list: Salesforce answered INSUFFICIENT_ACCESS.");
   });
 
-  test("a type column refused is the answer, and the names are still compared", async () => {
-    const r = (await facts({ dropFields: { EntityParticle: ["IsCalculated"] } })).reading("c");
+  test("IsCalculated refused is the answer, named alone, and the types are still compared", async () => {
+    const r = (await facts({ dropFields: { EntityParticle: ["IsCalculated"] }, fieldList: editRow("Account", "Industry", { DataType: "Number(18, 0)" }) })).reading("c");
+    assert.equal(r.outcome, "contradicted");
+    assert.match(r.detail, /0 only in the describe, 0 only in EntityParticle, 1 of another type, 0 whose type we couldn't compare; .*Account\.Industry\. IsCalculated was refused \(INVALID_FIELD\), so formula flags weren't compared\.$/);
+    assert.doesNotMatch(r.detail, /DataType|another formula flag/);
+    assert.equal(r.observed.columnsRefused, "IsCalculated");
+    assert.equal(r.observed.otherFormulaFlag, null);
+  });
+
+  test("DataType refused is the answer, named alone, and the formula flags are still compared", async () => {
+    const r = (await facts({ dropFields: { EntityParticle: ["DataType"] }, fieldList: editRow("Opportunity", "Type", { IsCalculated: true }) })).reading("c");
+    assert.equal(r.outcome, "contradicted");
+    assert.match(r.detail, /0 only in the describe, 0 only in EntityParticle, 1 with another formula flag; .*Opportunity\.Type\. DataType was refused \(INVALID_FIELD\), so types weren't compared\.$/);
+    assert.doesNotMatch(r.detail, /IsCalculated|another type|whose type/);
+    assert.equal(r.observed.columnsRefused, "DataType");
+    assert.equal(r.observed.otherType, null);
+  });
+
+  test("both refused: the names alone are compared, and both are named", async () => {
+    const r = (await facts({ dropFields: { EntityParticle: ["DataType", "IsCalculated"] } })).reading("c");
     assert.equal(r.outcome, "open");
-    assert.match(r.detail, /0 only in the describe, 0 only in EntityParticle; .*DataType and IsCalculated were refused \(INVALID_FIELD\)/);
-    assert.equal(r.observed.columnsRefused, true);
+    assert.match(r.detail, /0 only in the describe, 0 only in EntityParticle; .*DataType and IsCalculated were refused \(INVALID_FIELD\), so types and formula flags weren't compared\.$/);
+    assert.equal(r.observed.columnsRefused, "DataType, IsCalculated");
   });
 
   test("a standard field on one side only is named", async () => {
