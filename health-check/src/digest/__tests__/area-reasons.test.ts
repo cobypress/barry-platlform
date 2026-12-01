@@ -1,7 +1,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { checkedDigest, digestTextsAt, marksOf, type CheckedDigest } from "../checked.ts";
-import { areaReasonFrom, scoreDomain, scoreDomains, SHORT_REASON } from "../../domains/scoring.ts";
+import { areaReasonFrom, areaReasonParts, scoreDomain, scoreDomains, SHORT_REASON } from "../../domains/scoring.ts";
 import { SALES_CLOUD_MODULES } from "../../domains/index.ts";
 import { runHealthCheck } from "../../engine/run.ts";
 import { scoreCaveatFor } from "../../narrative/edition-note.ts";
@@ -13,6 +13,7 @@ import type { RunDigest } from "../../schemas/digest.ts";
 import type { Calibration, Finding } from "../../schemas/index.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { analyseExtracts, clone, loadExtracts, runFromRecording, tempDir } from "../../testing/harness.ts";
+import { plainWords } from "../../render/format.ts";
 import { loadAnswers, syntheticProvider } from "../../testing/replay.ts";
 import { Simulator, type SimulatorOptions } from "../../testing/simulator.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
@@ -317,5 +318,91 @@ describe("a check's reason the name or id guard would change, and checks marking
     assert.deepEqual(spansOf(c.digest!, "forecast"), ["Pipeline", "Review"]);
     const { c: touching } = digestOf(withReason(text, (i) => (i % 2 ? ["Pipeline"] : [" Review"])));
     assert.deepEqual(spansOf(touching.digest!, "forecast"), ["Pipeline Review"]);
+  });
+});
+
+// Two short reasons both too few to measure: the first and the pointer, never both (DECISIONS.md 796). Our own org's
+// run of 1 December 2026 said "10 closed deals with stage history is below our minimum of 20. 10 closed deals is below
+// our minimum of 20.": two checks short of data in their own populations, with counts that happen to be equal.
+describe("two thin-data reasons are not said side by side (DECISIONS.md 796)", () => {
+  const STAGED = "10 closed deals with stage history is below the calibrated minimum of 20.";
+  const CLOSED = "10 closed deals is below the calibrated minimum of 20.";
+  const STAGED_AUTO = "10 closed deals with stage history is below our minimum of 20.";
+  const CLOSED_AUTO = "10 closed deals is below our minimum of 20.";
+  const cases: Array<[string, Finding[], string]> = [
+    ["the owner's run: two checks, the same count, different nouns: the first and the other check pointed to", [check("a", "not_measurable", STAGED), check("b", "not_measurable", CLOSED)], `${STAGED} ${ANOTHER}`],
+    ["the same, as an automatic run says it", [check("a", "not_measurable", STAGED_AUTO), check("b", "not_measurable", CLOSED_AUTO)], `${STAGED_AUTO} ${ANOTHER}`],
+    ["two thin reasons, more other checks: the plural pointer", [check("a", "not_measurable", STAGED), check("b", "not_measurable", STAGED), check("c", "not_measurable", CLOSED), check("d", "not_measurable", CLOSED)], `${STAGED} ${OTHERS}`],
+    ["two thin reasons, ranked by count: the commonest first", [check("a", "not_measurable", CLOSED), check("b", "not_measurable", STAGED), check("c", "not_measurable", STAGED)], `${STAGED} ${ANOTHER}`],
+    ["one thin, one not: both, as before", [check("a", "not_measurable", STAGED), check("b", "not_measurable", NO_LINE)], `${STAGED} ${NO_LINE}`],
+    ["two not thin: both, as before", [check("a", "not_measurable", NO_LINE), check("b", "not_measurable", "No open stage has 20 lost deals to compare with.")], `${NO_LINE} No open stage has 20 lost deals to compare with.`],
+    ["the edition's reason and a thin one: the edition's first, both said, as before", [check("a", "not_measurable", STAGED), check("b", "not_measurable", STAGED), check("c", "not_measurable", METADATA_POINTER)], `${METADATA_POINTER} ${STAGED}`],
+    ["a check with several readings counts once: one other check, the singular", [check("a", "not_measurable", STAGED), check("a", "not_measurable", STAGED), check("b", "not_measurable", CLOSED), check("b", "not_measurable", CLOSED), check("c", "not_measurable", STAGED)], `${STAGED} ${ANOTHER}`],
+    ["one check giving both thin reasons and nothing else: the first alone", [check("a", "not_measurable", STAGED), check("a", "not_measurable", CLOSED)], STAGED],
+    ["a thin reason in another form is not of this kind: both, as 769 says", [check("a", "not_measurable", STAGED), check("b", "not_measurable", "3 cases made in the last year could be followed, below the calibrated minimum of 20.")], `${STAGED} 3 cases made in the last year could be followed, below the calibrated minimum of 20.`],
+  ];
+  for (const [name, findings, expected] of cases) test(name, () => assert.equal(reasonOf(findings), expected));
+
+  test("each reason is short, so only the new condition keeps them apart", () => {
+    for (const r of [STAGED, CLOSED, STAGED_AUTO, CLOSED_AUTO]) assert.ok(r.length <= SHORT_REASON, r);
+  });
+
+  test("worked back out of the joined text exactly as the parts were made, finding ids and all", () => {
+    for (const [name, findings, expected] of cases) {
+      const from = areaReasonFrom("historic_pipeline", findings, expected);
+      assert.ok(from, name);
+      assert.equal(from.today, NONE, name);
+      assert.deepEqual(from.parts, areaReasonParts("historic_pipeline", findings, NONE), name);
+    }
+    const [, owner] = cases[0]!;
+    assert.deepEqual(areaReasonFrom("historic_pipeline", owner, `${STAGED} ${ANOTHER}`)!.parts, [{ text: STAGED, findingIds: [owner[0]!.id] }, { text: ANOTHER, findingIds: [] }]);
+    // The pairing as 769 said it is no longer one this engine makes.
+    assert.equal(areaReasonFrom("historic_pipeline", owner, `${STAGED} ${CLOSED}`), null);
+  });
+
+  test("what a customer reads after our wording: one minimum, not two", () => {
+    const shown = plainWords(reasonOf(cases[0]![1]));
+    assert.equal(shown, `10 closed deals with stage history is fewer than the 20 we need for a reliable figure. ${ANOTHER}`);
+    assert.equal(shown.match(/we need/g)?.length, 1);
+    const auto = plainWords(reasonOf(cases[1]![1]));
+    assert.equal(auto, `${STAGED_AUTO} ${ANOTHER}`);
+    assert.equal(auto.match(/minimum/g)?.length, 1);
+  });
+
+  // On the synthetic org's automatic run with 10 closed deals: three checks give the stage-history reason as made; one
+  // more is given the closed-deals one, as the owner's run had it. The digest, the area notes and the number check.
+  test("the owner's run, constructed: the digest and the area notes say the first and the pointer, released", async () => {
+    const ex = clone(extracts) as Map<string, any>;
+    const o = ex.get("opportunities");
+    const closed = o.opportunities.data.filter((d: { IsClosed: boolean }) => d.IsClosed).map((d: { Id: string }) => d.Id).slice(0, 10);
+    const keep = new Set([...o.opportunities.data.filter((d: { IsClosed: boolean }) => !d.IsClosed).map((d: { Id: string }) => d.Id), ...closed]);
+    o.opportunities.data = o.opportunities.data.filter((d: { Id: string }) => keep.has(d.Id));
+    o.history.data = o.history.data.filter((h: { OpportunityId: string }) => keep.has(h.OpportunityId));
+    ex.get("forecast").items = { ...ex.get("forecast").items, data: [] };
+    const cal = { ...ordered, stages: ordered.stages.filter((x) => x.from !== "name") };
+    const a = analyseExtracts(ex, { calibration: cal, markPeriods: true });
+    assert.ok(a.findings.filter((f) => f.notMeasurableReason === STAGED_AUTO).length >= 2, "the run's own checks give the stage-history reason");
+    const findings = a.findings.map((f) => {
+      if (f.ruleId !== "pipe.segment-divergence") return f;
+      const hash = textSha256(CLOSED_AUTO);
+      return { ...f, summary: CLOSED_AUTO, notMeasurableReason: CLOSED_AUTO, notMeasurableKind: "too_little_data" as const, orgWords: { ...f.orgWords, summary: { spans: [], textSha256: hash }, notMeasurableReason: { spans: [], textSha256: hash } } };
+    });
+    const scores = scoreDomains(loaded.input.run.modules, findings, loaded.input.run.ruleSetVersion);
+    const said = `${STAGED_AUTO} ${ANOTHER}`;
+    assert.equal((scores.find((s) => s.domain === "historic_pipeline") as { reason: string }).reason, said);
+    const input: ReportInput = { ...loaded.input, run: { ...loaded.input.run, areaReasons: true }, calibration: cal, findings, metrics: a.metrics, scores };
+    const parts = areaReasonParts("historic_pipeline", findings, NONE)!;
+    assert.deepEqual(areaReasonFrom("historic_pipeline", findings, said), { today: NONE, parts });
+    assert.deepEqual(parts[0]!.findingIds, findings.filter((f) => f.notMeasurableReason === STAGED_AUTO).map((f) => f.id));
+    const c = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT });
+    released(c, "the owner's run");
+    const historic = area(c.digest!, "historic_pipeline");
+    assert.equal(historic.status === "not_measurable" && historic.reason, said);
+    assert.deepEqual(spansOf(c.digest!, "historic_pipeline"), []);
+    const { withWholeNotes, listedReason } = await import("../../render/area-notes.ts");
+    const { scorecard } = await import("../../narrative/select.ts");
+    const report = { input };
+    assert.equal(listedReason(report, "historic_pipeline", said, loaded.pseudonyms), said);
+    assert.deepEqual(withWholeNotes(report, scorecard(findings, scores), loaded.pseudonyms).find((r) => r.domain === "historic_pipeline")!.wholeNotes, [STAGED_AUTO, NONE, "Not scored in this run"]);
   });
 });
