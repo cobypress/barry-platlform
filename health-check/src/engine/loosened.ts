@@ -16,9 +16,19 @@
 // A loosening that can't judge a reading (no raisedBefore) says every such pass is
 // passed only because the rule changed: never a fix we can't show.
 //
-// Whoever raises a rule's version decides whether it belongs here, as a
-// loosening, a tightening (below, DECISIONS.md 754) or both: the rule-where test
-// fails until the file is made again, and its message asks which.
+// Whoever raises a rule's version says what the raise did (DECISIONS.md 814), on
+// exactly one list: LOOSENED when an issue can now pass with nothing changed in
+// the org; TIGHTENED when a pass can now be an issue (754); CHANGED when the raise
+// changes who or what is counted both ways, or when you can't tell from the
+// change (778); SAME_VERDICT only when no pass can become an issue and no issue a
+// pass because of it (wording, labels, evidence, how a value is sized, or a
+// reading that can now only come back not measurable). A declaration holds the
+// version, the day of the change (`on`) and the earlier versions it covers
+// (`from`); SAME_VERDICT takes the version with a one-line reason beside it. The
+// suite fails until the raise is on one (raiseProblems, in
+// src/engine/__tests__/raises.test.ts), and the rule-where test until
+// fixtures/rule-where.json is made again with `npm run rule-where` and copied to
+// the console's docs/health-check/engine-rules/where.json.
 
 export type Loosening = {
   /** The version that loosened the rule. */
@@ -98,6 +108,24 @@ export const LOOSENED: Readonly<Record<string, readonly Loosening[]>> = {
         }),
     },
   ],
+
+  // The raises before 732 that made a check find fewer (DECISIONS.md 814), each read from its commit's diff. None has
+  // a judge: across one, an issue that passes is "we changed how we check", never fixed.
+  // 3e0baeb7: only quotes on won deals are counted, so a quote on a deal still open or lost no longer raises it.
+  "cpq.discount-approvals": [{ version: 2, on: "2026-11-06", from: [1] }],
+  // f464c620: an owner the users read doesn't cover (a partner user) is no longer counted as having left.
+  "mkt.unowned-prospects": [{ version: 2, on: "2026-11-06", from: [1] }],
+  // 6352d2f4: an account set to API only is no longer a person's.
+  "sec.personal-integration-accounts": [{ version: 3, on: "2026-11-06", from: [1, 2] }],
+  // 76836630: a user the login log shows logging in inside the period is no longer dormant (a seat moved to idle stays
+  // counted); b72e086d: a user set up inside the period is neither dormant nor idle.
+  "svc.agent-licences": [
+    { version: 2, on: "2026-11-06", from: [1] },
+    { version: 3, on: "2026-11-06", from: [1, 2] },
+  ],
+  // 1558abf7: a user the login log shows logging in is no longer counted.
+  "utl.dormant-licensed-users": [{ version: 2, on: "2026-11-06", from: [1] }],
+  "utl.never-logged-in": [{ version: 2, on: "2026-11-06", from: [1] }],
 };
 
 const loosenings = (ruleId: string): readonly Loosening[] => (Object.hasOwn(LOOSENED, ruleId) ? LOOSENED[ruleId]! : []);
@@ -289,6 +317,19 @@ export const TIGHTENED: Readonly<Record<string, readonly Tightening[]>> = {
   // so a share under 40% can be well above it. Judged on the issue's own reading as LOOSENED's is; unknown is
   // never "new".
   "cur.stuck-in-stage": [{ version: 3, on: STUCK_3_ON, from: [1, 2], passedBefore: (facts) => stuckBefore3(facts) !== "raised" }],
+
+  // The raises before 754 that made a check find more (DECISIONS.md 814), each read from its commit's diff. None has
+  // a judge: across one, a pass that raises an issue is found by a stricter check, open and never new.
+  // 00af5dfe: a trigger naming a custom object by id is counted on that object by name, so it now meets the object's
+  // flows and Workflow Rules (a trigger it can't name is dropped, but alone it was one tool, never three).
+  "aut.mixed-automation-on-object": [{ version: 2, on: "2026-11-03", from: [1] }],
+  // 00af5dfe: triggers are grouped by the object's name, or the first 15 characters of its id, so two that name one
+  // object differently now count together.
+  "aut.multiple-triggers": [{ version: 2, on: "2026-11-03", from: [1] }],
+  // 268dc54e: a lead source over the line now raises it, where only the overall share did.
+  "mkt.unworked-handovers": [{ version: 2, on: "2026-11-06", from: [1] }],
+  // 49d3d36d: a report is unused after 90 days unrun, where it was 12 months (version 2 only sized the value).
+  "utl.unused-reports": [{ version: 3, on: "2026-11-06", from: [1, 2] }],
 };
 
 const tightenings = (ruleId: string): readonly Tightening[] => (Object.hasOwn(TIGHTENED, ruleId) ? TIGHTENED[ruleId]! : []);
@@ -303,6 +344,156 @@ export function tightenedOn(ruleId: string): Record<string, string> | undefined 
 export function tightenedFrom(ruleId: string): Record<string, number[]> | undefined {
   const all = tightenings(ruleId);
   return all.length ? Object.fromEntries([...all].sort((a, b) => a.version - b.version).map((t) => [String(t.version), [...t.from]])) : undefined;
+}
+
+// Every raise of a rule's version says what it did (DECISIONS.md 814): each version from 2 up to the rule's current
+// one is on exactly one of LOOSENED, TIGHTENED (a version on both counts once, as cur.stuck-in-stage 3 is), CHANGED,
+// or SAME_VERDICT below. A raise on SAME_VERDICT is one after which no reading that was a pass can be an issue, and
+// none that was an issue can be a pass, because of it: it changed wording, labels, evidence, how a value is sized, or
+// left a reading that can now only come back not measurable. Nothing reads SAME_VERDICT but its test: it changes no
+// comparison, no digest and no file, and it is not in rule-where.json.
+export const SAME_VERDICT: Readonly<Record<string, readonly number[]>> = {
+  "aut.apex-coverage": [
+    2, // 92c207f1: a coverage read that failed is not measurable with its own reason; it was already not measurable, as no figure.
+  ],
+  "aut.legacy-workflow-rules": [
+    2, // 74c08a86: Workflow Rules Tooling couldn't read whole make it not measurable; otherwise the same count.
+    3, // b1e4a677: rules named by their object's label.
+  ],
+  "aut.mixed-automation-on-object": [
+    3, // 74c08a86: Workflow Rules Tooling couldn't read whole make it not measurable; otherwise the same count.
+    4, // b1e4a677: objects named by their labels.
+  ],
+  "aut.multiple-triggers": [
+    3, // b1e4a677: objects named by their labels.
+  ],
+  "aut.undocumented-automation": [
+    2, // 74c08a86: Workflow Rules or validation rules Tooling couldn't read whole make it not measurable; otherwise the same.
+  ],
+  "bp.ownership-skew": [
+    2, // b1e4a677: objects named by their labels.
+  ],
+  "cfg.picklist-sprawl": [
+    2, // b1e4a677: picklists named by their labels; the facts keep the same API-name keys.
+  ],
+  "cfg.undocumented-fields": [
+    2, // b1e4a677: objects named by their labels.
+  ],
+  "cfg.unused-custom-fields": [
+    2, // 0dcb9677: the issue's value sized in hours, where it had none.
+    3, // b1e4a677: objects and fields named by their labels.
+  ],
+  "cpq.discount-approvals": [
+    3, // 8d677dc1: an issue from a cut-off approvals read is not measurable; a pass, or an issue from a whole read, as before.
+  ],
+  "cpq.price-rule-conflicts": [
+    2, // 06b8395b: the field named by its label.
+  ],
+  "cpq.twin-field-mismatch": [
+    2, // 06b8395b: the field named by its label.
+  ],
+  "cur.stale-deals": [
+    2, // 31d7c425: the issue titled by its own test.
+  ],
+  "cur.stuck-in-stage": [
+    2, // 308f72ed: the summary says how many open deals it couldn't compare, and why.
+  ],
+  "dq.open-opps-no-activity": [
+    2, // 31d7c425: the issue titled by its own test.
+  ],
+  "dq.stale-leads": [
+    2, // 0dcb9677: the issue's value sized at the org's own lead return, where it had none.
+  ],
+  "int.api-usage": [
+    2, // a60f2a24: a pass with an allowance /limits didn't report is not measurable; an issue says which one wasn't checked.
+  ],
+  "int.failed-async-jobs": [
+    2, // 3f58128b: counts from a cut-off job log are said as floors.
+  ],
+  "lead.no-first-response": [
+    2, // 0dcb9677: the issue's value sized at the org's own lead return, where it had none.
+  ],
+  "pipe.segment-divergence": [
+    2, // 0dcb9677: a win-rate gap's value sized in revenue, where it had none.
+  ],
+  "rev.stalled-deals": [
+    2, // 2bfedbf8: the issue's value sized from how often deals in the same situation won.
+    3, // 31d7c425: the issue titled by its own test.
+  ],
+  "sec.peer-outlier-access": [
+    2, // 8d677dc1: the evidence no longer claims privileged sets were left out when they couldn't be read.
+  ],
+  "sec.personal-integration-accounts": [
+    2, // 4e3a9701: moved to the integrations area, its recommendation reworded.
+    4, // 8d677dc1: counts from a cut-off login log are said as floors.
+  ],
+  "sec.self-authorised-connected-apps": [
+    2, // 4e3a9701: moved to the integrations area, its recommendation reworded.
+  ],
+  "tech.classic-leftovers": [
+    2, // a60f2a24: s-controls that couldn't be read are left out of the facts, not counted as none.
+  ],
+  "tech.storage-use": [
+    2, // b1e4a677: the largest objects named by their labels.
+    3, // 6d11d93d: a kind past its allowance is worded "over the allowance" (DECISIONS.md 502).
+  ],
+  "utl.package-seats": [
+    2, // 87762294: an installed app named by its package's name, not its namespace.
+  ],
+  "utl.unused-reports": [
+    2, // 0dcb9677: the issue's value sized in hours, where it had none.
+  ],
+};
+
+/**
+ * What is wrong with the account of every raise (DECISIONS.md 814), in words; empty when nothing is. For every rule
+ * in `versions` (id to current version), each version from 2 up to the current one must be on exactly one of the
+ * declarations (LOOSENED and TIGHTENED counting once between them) or `sameVerdict`; an entry for a rule or version
+ * that doesn't exist is wrong too. The tables are the real ones unless a test says otherwise.
+ */
+export function raiseProblems(
+  versions: ReadonlyMap<string, number>,
+  tables: {
+    loosened?: Readonly<Record<string, readonly { version: number }[]>>;
+    tightened?: Readonly<Record<string, readonly { version: number }[]>>;
+    changed?: Readonly<Record<string, readonly { version: number }[]>>;
+    sameVerdict?: Readonly<Record<string, readonly number[]>>;
+  } = {},
+): string[] {
+  const { loosened = LOOSENED, tightened = TIGHTENED, changed = CHANGED, sameVerdict = SAME_VERDICT } = tables;
+  const out: string[] = [];
+  const declared = (table: Readonly<Record<string, readonly { version: number }[]>>, ruleId: string): number[] => (Object.hasOwn(table, ruleId) ? table[ruleId]!.map((d) => d.version) : []);
+  for (const [ruleId, list] of Object.entries(sameVerdict)) {
+    const current = versions.get(ruleId);
+    if (current === undefined) {
+      out.push(`${ruleId}: on SAME_VERDICT, but no rule has this id`);
+      continue;
+    }
+    if (!list.length) out.push(`${ruleId}: an empty list on SAME_VERDICT`);
+    for (const [i, v] of list.entries()) {
+      if (!Number.isInteger(v) || v < 2 || v > current) out.push(`${ruleId}: version ${v} on SAME_VERDICT isn't one the rule has had after its first (it is at ${current})`);
+      if (i > 0 && v <= list[i - 1]!) out.push(`${ruleId}: SAME_VERDICT isn't ascending and once each`);
+    }
+  }
+  for (const [ruleId, current] of [...versions].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const lt = new Set([...declared(loosened, ruleId), ...declared(tightened, ruleId)]);
+    const ch = declared(changed, ruleId);
+    const same = Object.hasOwn(sameVerdict, ruleId) ? sameVerdict[ruleId]! : [];
+    for (let v = 2; v <= current; v++) {
+      const on = [lt.has(v) ? "LOOSENED or TIGHTENED" : "", ch.includes(v) ? "CHANGED" : "", same.includes(v) ? "SAME_VERDICT" : ""].filter(Boolean);
+      if (on.length > 1) out.push(`${ruleId} ${v}: on ${on.join(" and ")}. A raise is said once: take it off all but one`);
+      if (on.length === 0)
+        out.push(
+          `${ruleId} ${v}: nothing says what raising the rule to version ${v} did. Read the raise's diff and put it on one list in src/engine/loosened.ts: ` +
+            "LOOSENED if an issue can now pass with nothing changed in the org; TIGHTENED if a pass can now be an issue; " +
+            "CHANGED if it changes who or what is counted both ways, or you can't tell from the change; " +
+            "SAME_VERDICT only if no pass can become an issue and no issue a pass because of it (wording, labels, evidence, how a value is sized, or a reading that can now only come back not measurable). " +
+            "A declaration holds the version, the day of the change (on) and the earlier versions it covers (from); SAME_VERDICT takes the version with a one-line reason beside it. " +
+            "Then make fixtures/rule-where.json again with `npm run rule-where` and copy it over the console's copy, engine-rules/where.json in its health-check docs",
+        );
+    }
+  }
+  return out;
 }
 
 /** Whether the rule has ever tightened: only its issues carry a verdict in the digest. */

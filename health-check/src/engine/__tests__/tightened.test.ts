@@ -74,15 +74,18 @@ const deck = (r: BuiltReport, loaded: ReturnType<typeof loadRun>): string => pro
 const consultant = (await runFromRecording({ answers: loadAnswers() })).dir;
 
 describe("the declarations (decision 754)", () => {
-  test("one is declared, cur.stuck-in-stage 3 (decision 777): rule-where.json carries only it, and no digest finding of a run today carries passedUnder", () => {
-    // The lead journey's versions are declared as changed, never as tightened (DECISIONS.md 778): the stricter note
-    // is reachable only through a stored cur.stuck-in-stage 3 finding, since version 3 no longer runs (781).
-    assert.deepEqual(Object.keys(TIGHTENED), ["cur.stuck-in-stage"]);
+  // Changed on purpose by decision 814: the four old raises that made a check find more are declared tightened, with no
+  // judge, so their issues on a run today carry passedUnder (every version they tightened from), and nothing else does.
+  test("cur.stuck-in-stage 3 (decision 777) and the four old raises that found more (814): rule-where.json carries them, and only their issues carry passedUnder", () => {
+    // The lead journey's versions are declared as changed, never as tightened (DECISIONS.md 778).
+    const declared = ["cur.stuck-in-stage", "aut.mixed-automation-on-object", "aut.multiple-triggers", "mkt.unworked-handovers", "utl.unused-reports"];
+    assert.deepEqual(Object.keys(TIGHTENED), declared);
     assert.deepEqual(tightenedProblems(TIGHTENED, versions), []);
-    assert.deepEqual(Object.entries(ruleWhere()).filter(([, e]) => "tightenedFrom" in e || "tightenedOn" in e).map(([id]) => id), ["cur.stuck-in-stage"]);
+    assert.deepEqual(Object.entries(ruleWhere()).filter(([, e]) => "tightenedFrom" in e || "tightenedOn" in e).map(([id]) => id), [...declared].sort());
     const { built, loaded } = report(consultant);
     const digest = buildDigest({ report: built, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: built.input.run.asOf });
-    assert.ok(digest.findings.every((f) => !("passedUnder" in f)));
+    assert.ok(digest.findings.filter((f) => !declared.includes(f.ruleId)).every((f) => !("passedUnder" in f)));
+    for (const f of digest.findings.filter((f) => declared.includes(f.ruleId))) assert.deepEqual(f.passedUnder, f.status === "issue" && f.ruleId !== "cur.stuck-in-stage" ? TIGHTENED[f.ruleId]![0]!.from : undefined, f.ruleId);
   });
 
   test("checked as loosenings are: a real rule, a version it has had, earlier versions that exist, a day", () => {
@@ -218,7 +221,8 @@ describe("a re-check after a tightening, the org unchanged (decision 754)", () =
       for (const html of [executiveHtml(built, loaded.pseudonyms), fullReportHtml(built, loaded.pseudonyms)]) assert.match(html, /one of our checks stricter/);
       const digest = buildDigest({ report: built, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: built.input.run.asOf });
       assert.deepEqual(digest.findings.filter((f) => f.ruleId === RULE).map((f) => f.passedUnder), [[1]]);
-      assert.ok(digest.findings.filter((f) => f.ruleId !== RULE).every((f) => !("passedUnder" in f)));
+      // Changed on purpose by decision 814: the rules declared tightened in loosened.ts carry their own.
+      assert.ok(digest.findings.filter((f) => f.ruleId !== RULE && !Object.hasOwn(TIGHTENED, f.ruleId)).every((f) => !("passedUnder" in f)));
     });
   });
 

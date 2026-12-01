@@ -12,7 +12,7 @@ import { REMAKE, RULE_WHERE_FILE, ruleWhere, ruleWhereText, type RuleWhere } fro
 const text = readFileSync(RULE_WHERE_FILE, "utf8");
 const committed = JSON.parse(text) as RuleWhere;
 const rules = ALL_MODULES.flatMap((m) => m.rules);
-const STALE = `fixtures/rule-where.json is out of date. If a rule's version moved, decide whether the new version loosened it, tightened it, or both, and declare which in src/engine/loosened.ts (LOOSENED, DECISIONS.md 732; TIGHTENED, DECISIONS.md 754). Make it again from health-check/ with \`${REMAKE}\`, and copy it to the console's docs/health-check/engine-rules/where.json`;
+const STALE = `fixtures/rule-where.json is out of date. If a rule's version moved, say what the raise did on exactly one list in src/engine/loosened.ts: LOOSENED if an issue can now pass with nothing changed in the org (DECISIONS.md 732); TIGHTENED if a pass can now be an issue (754); CHANGED if it changes who or what is counted both ways, or you can't tell from the change (778); SAME_VERDICT only if no pass can become an issue and no issue a pass because of it: wording, labels, evidence, how a value is sized, or a reading that can now only come back not measurable (814). A declaration holds the version, the day of the change (on) and the earlier versions it covers (from); SAME_VERDICT takes the version with a one-line reason beside it. The suite fails until the raise is on one. Then make the file again from health-check/ with \`${REMAKE}\`, and copy it to the console's docs/health-check/engine-rules/where.json`;
 
 describe("the rules' Setup labels exported for the console (decision 626)", () => {
   test("the exported where.json equals the rules' where fields: made again from the rules, it is the same bytes", () => {

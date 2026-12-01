@@ -62,7 +62,15 @@
     ]
   },
   "aut.mixed-automation-on-object": {
-    "version": 4
+    "version": 4,
+    "tightenedFrom": {
+      "2": [
+        1
+      ]
+    },
+    "tightenedOn": {
+      "2": "2026-11-03"
+    }
   },
   "aut.multiple-triggers": {
     "version": 3,
@@ -70,7 +78,15 @@
       "Setup",
       "Custom Code",
       "Apex Triggers"
-    ]
+    ],
+    "tightenedFrom": {
+      "2": [
+        1
+      ]
+    },
+    "tightenedOn": {
+      "2": "2026-11-03"
+    }
   },
   "aut.old-api-versions": {
     "version": 1
@@ -145,7 +161,15 @@
     "version": 3
   },
   "cpq.discount-approvals": {
-    "version": 3
+    "version": 3,
+    "loosenedFrom": {
+      "2": [
+        1
+      ]
+    },
+    "loosenedOn": {
+      "2": "2026-11-06"
+    }
   },
   "cpq.discount-leakage": {
     "version": 1
@@ -356,10 +380,26 @@
     "version": 1
   },
   "mkt.unowned-prospects": {
-    "version": 2
+    "version": 2,
+    "loosenedFrom": {
+      "2": [
+        1
+      ]
+    },
+    "loosenedOn": {
+      "2": "2026-11-06"
+    }
   },
   "mkt.unworked-handovers": {
-    "version": 2
+    "version": 2,
+    "tightenedFrom": {
+      "2": [
+        1
+      ]
+    },
+    "tightenedOn": {
+      "2": "2026-11-06"
+    }
   },
   "pipe.calibration-contradicts-org": {
     "version": 1
@@ -425,7 +465,16 @@
     "version": 2
   },
   "sec.personal-integration-accounts": {
-    "version": 4
+    "version": 4,
+    "loosenedFrom": {
+      "3": [
+        1,
+        2
+      ]
+    },
+    "loosenedOn": {
+      "3": "2026-11-06"
+    }
   },
   "sec.self-authorised-connected-apps": {
     "version": 2,
@@ -451,7 +500,20 @@
     "version": 1
   },
   "svc.agent-licences": {
-    "version": 3
+    "version": 3,
+    "loosenedFrom": {
+      "2": [
+        1
+      ],
+      "3": [
+        1,
+        2
+      ]
+    },
+    "loosenedOn": {
+      "2": "2026-11-06",
+      "3": "2026-11-06"
+    }
   },
   "svc.backlog-age": {
     "version": 1
@@ -588,7 +650,15 @@
       "Setup",
       "Users",
       "Users"
-    ]
+    ],
+    "loosenedFrom": {
+      "2": [
+        1
+      ]
+    },
+    "loosenedOn": {
+      "2": "2026-11-06"
+    }
   },
   "utl.eac-advanced-sync": {
     "version": 1
@@ -602,7 +672,15 @@
       "Setup",
       "Users",
       "Users"
-    ]
+    ],
+    "loosenedFrom": {
+      "2": [
+        1
+      ]
+    },
+    "loosenedOn": {
+      "2": "2026-11-06"
+    }
   },
   "utl.package-seats": {
     "version": 2,
@@ -622,6 +700,15 @@
     ]
   },
   "utl.unused-reports": {
-    "version": 3
+    "version": 3,
+    "tightenedFrom": {
+      "3": [
+        1,
+        2
+      ]
+    },
+    "tightenedOn": {
+      "3": "2026-11-06"
+    }
   }
 }
