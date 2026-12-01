@@ -1,0 +1,78 @@
+import { after, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { loadRecording, ReplayTransport } from "../../testing/replay.ts";
+import { createJobHandler } from "../worker.ts";
+import { baseDeps, INTAKE, RUN_ID, runInput, syntheticConnection } from "./helpers.ts";
+
+// Decision 792, replaying 1 December 2026: a deploy killed the worker with a
+// run in analysis; the new process found the old lock's pid alive (another
+// process now) and refused the run on every delivery, so it stayed analysing.
+
+const job = { kind: "run", runId: RUN_ID };
+const last = { final: true };
+const ELEVEN_MINUTES_AGO = (): string => new Date(Date.now() - 11 * 60_000).toISOString();
+
+const children: ChildProcess[] = [];
+after(() => {
+  for (const c of children) c.kill("SIGKILL");
+});
+/** A real process that stays alive: the pid the dead holder's lock names, now someone else's. */
+async function livePid(): Promise<number> {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore" });
+  children.push(child);
+  await new Promise((r) => child.once("spawn", r));
+  return child.pid!;
+}
+
+/** A run folder left mid-analysis by a delivery that died: extraction checkpointed, the run analysing. */
+async function leftMidAnalysis(lock: Parameters<typeof baseDeps>[0] = {}) {
+  const transport = new ReplayTransport(loadRecording());
+  const deps = baseDeps({ dataTransport: transport, ...lock });
+  // A bad intake stops the first delivery after the engine has extracted, as a kill in analysis would.
+  deps.store.addRun(runInput({ intake: { ...INTAKE, summary: "" } }));
+  await deps.tokens.save(syntheticConnection());
+  const handle = createJobHandler(deps);
+  await assert.rejects(handle(job, { final: false }));
+  assert.equal(deps.store.runs.get(RUN_ID)!.run.status, "analysing");
+  deps.store.runs.get(RUN_ID)!.intake = INTAKE;
+  return { deps, handle, transport };
+}
+
+/** An ordinary run's end, for comparison. */
+async function ordinaryEnd(): Promise<string> {
+  const deps = baseDeps({ dataTransport: new ReplayTransport(loadRecording()) });
+  deps.store.addRun(runInput());
+  await deps.tokens.save(syntheticConnection());
+  assert.equal((await createJobHandler(deps)(job, last)).outcome, "done");
+  return deps.store.runs.get(RUN_ID)!.run.status;
+}
+
+const holdLock = (locksDir: string, holder: Record<string, unknown>): void => {
+  mkdirSync(locksDir, { recursive: true });
+  writeFileSync(join(locksDir, `run-${RUN_ID}.lock`), JSON.stringify(holder));
+};
+
+describe("a run whose worker was restarted is picked up again (792)", () => {
+  const cases: Array<[string, () => Promise<{ pid: number; lock: Parameters<typeof baseDeps>[0]; start?: string | null }>]> = [
+    ["a live pid that started at another time (injected)", async () => ({ pid: await livePid(), lock: { lock: { isAlive: () => true, startOf: (p: number) => `now-${p}` } }, start: "linux:boot-before:12345" })],
+    ["a real live child process, read by the real readers", async () => ({ pid: await livePid(), lock: {}, start: "ps:Mon Nov 30 07:00:00 2026" })],
+    ["production's own lock, written before 792, with a real live pid", async () => ({ pid: await livePid(), lock: {} })],
+  ];
+  for (const [name, make] of cases) {
+    test(`${name}: the lock is taken over, said once, and the run ends as an ordinary run, reading no data again`, async () => {
+      const { pid, lock, start } = await make();
+      const { deps, handle, transport } = await leftMidAnalysis(lock);
+      holdLock(deps.locksDir, { pid, token: "the-process-before-the-deploy", at: ELEVEN_MINUTES_AGO(), ...(start === undefined ? {} : { start }) });
+      const before = transport.requests.length;
+      const outcome = await handle(job, last);
+      assert.equal(outcome.outcome, "done", outcome.detail);
+      assert.equal(deps.store.runs.get(RUN_ID)!.run.status, await ordinaryEnd());
+      const reads = transport.requests.slice(before).filter((r) => new URL(r.url).searchParams.has("q"));
+      assert.equal(reads.length, 0, `data read again: ${reads.length}`);
+      assert.equal(deps.lines.filter((l) => l.startsWith(`Took over run-${RUN_ID}'s lock from process ${pid}, which has stopped`)).length, 1, deps.lines.join("\n"));
+    });
+  }
+});

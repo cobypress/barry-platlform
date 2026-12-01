@@ -1,3 +1,4 @@
+import type { LockOptions } from "./lock.ts";
 import type { CodeLintTools } from "../extract/code-lint.ts";
 import type { DomainModule } from "../domains/types.ts";
 import type { NarrativeClient } from "../narrative/client.ts";
@@ -21,6 +22,8 @@ export type WorkerDeps = {
   /** Parent of every run folder. Outside any git work tree (rule 8). */
   runsDir: string;
   locksDir: string;
+  /** Tests only: stand in for the lock's view of other processes (DECISIONS.md 792). */
+  lock?: Pick<LockOptions, "isAlive" | "startOf" | "startedAt">;
   /** The package app, and the app of any link or connection that names none. */
   oauthClient: OAuthClient;
   /** The sign-in app, when it's set up (DECISIONS.md 616). A connection only ever uses the app it was made with. */

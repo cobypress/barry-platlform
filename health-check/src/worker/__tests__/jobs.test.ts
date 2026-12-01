@@ -2,7 +2,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { JobBusyError, withJobLock } from "../lock.ts";
+import { JobBusyError, startSignature, withJobLock } from "../lock.ts";
 import { BadJobError, parseJob } from "../types.ts";
 import { createJobHandler } from "../worker.ts";
 import { baseDeps, temp } from "./helpers.ts";
@@ -131,5 +131,117 @@ describe("withJobLock after review", () => {
       writeFileSync(join(dir, "run-a.lock"), JSON.stringify({ pid: 1, token: "someone-else" }));
     });
     assert.ok(existsSync(join(dir, "run-a.lock")));
+  });
+});
+
+describe("withJobLock names its holder by start signature (792)", () => {
+  const lockAt = (dir: string, holder: Record<string, unknown>) => writeFileSync(join(dir, "run-a.lock"), JSON.stringify(holder));
+  const take = (dir: string, options: Parameters<typeof withJobLock>[3]) => withJobLock(dir, "run-a", async () => "took over", options);
+  const STARTED = Date.parse("2026-12-01T07:08:30.000Z");
+  const alive = { isAlive: () => true, startedAt: STARTED };
+
+  test("a dead pid: stale, whatever its signature", async () => {
+    const dir = temp();
+    lockAt(dir, { pid: 999_999, token: "old", at: "2026-12-01T07:00:00.000Z", start: "s1" });
+    assert.equal(await take(dir, { isAlive: () => false, startOf: () => "s1", startedAt: STARTED }), "took over");
+  });
+
+  test("a live pid with the same signature: held", async () => {
+    const dir = temp();
+    lockAt(dir, { pid: 59, token: "old", at: "2026-12-01T07:00:00.000Z", start: "s1" });
+    await assert.rejects(take(dir, { ...alive, startOf: () => "s1" }), JobBusyError);
+  });
+
+  test("a live pid with another signature is another process: stale, and taking it over is said once", async () => {
+    const dir = temp();
+    lockAt(dir, { pid: 59, token: "old", at: "2026-12-01T07:00:00.000Z", start: "s1" });
+    const lines: string[] = [];
+    assert.equal(await take(dir, { ...alive, startOf: (p) => (p === 59 ? "s2" : "me"), log: (l) => lines.push(l) }), "took over");
+    assert.deepEqual(lines, ["Took over run-a's lock from process 59, which has stopped (its lock dates from 2026-12-01T07:00:00.000Z)."]);
+  });
+
+  test("a signature that can't be read now, or wasn't when written: held", async () => {
+    const dir = temp();
+    lockAt(dir, { pid: 59, token: "old", at: "2026-12-01T07:00:00.000Z", start: "s1" });
+    await assert.rejects(take(dir, { ...alive, startOf: () => null }), JobBusyError);
+    lockAt(dir, { pid: 59, token: "old", at: "2026-12-01T07:00:00.000Z", start: null });
+    await assert.rejects(take(dir, { ...alive, startOf: () => "s2" }), JobBusyError);
+  });
+
+  test("a lock written before 792 is stale if older than this process, held if newer or undated", async () => {
+    const dir = temp();
+    lockAt(dir, { pid: 59, token: "old", at: "2026-12-01T07:08:29.000Z" });
+    assert.equal(await take(dir, { ...alive, startOf: () => "s2" }), "took over");
+    lockAt(dir, { pid: 59, token: "old", at: "2026-12-01T07:08:31.000Z" });
+    await assert.rejects(take(dir, { ...alive, startOf: () => "s2" }), JobBusyError);
+    lockAt(dir, { pid: 59, token: "old" });
+    await assert.rejects(take(dir, { ...alive, startOf: () => "s2" }), JobBusyError);
+  });
+
+  test("an unreadable or half-written lock is held, whatever the signatures", async () => {
+    const dir = temp();
+    writeFileSync(join(dir, "run-a.lock"), "{half");
+    const err = await take(dir, { isAlive: () => false, startOf: () => "s2", startedAt: Date.now() + 60_000 }).catch((e: unknown) => e);
+    assert.ok(err instanceof JobBusyError);
+    assert.deepEqual(err.holder, { ours: false });
+  });
+
+  test("our own token is held, even with another signature, and the refusal says it is ours", async () => {
+    const dir = temp();
+    let release!: () => void;
+    const first = withJobLock(dir, "run-a", () => new Promise<void>((r) => (release = r)));
+    const err = await take(dir, { isAlive: () => true, startOf: () => "another", startedAt: Date.now() + 60_000 }).catch((e: unknown) => e);
+    assert.ok(err instanceof JobBusyError);
+    assert.equal(err.holder.ours, true);
+    assert.equal(err.holder.pid, process.pid);
+    release();
+    await first;
+  });
+
+  test("a refusal carries the holder's pid and the lock's age", async () => {
+    const dir = temp();
+    lockAt(dir, { pid: 59, token: "old", at: new Date(Date.now() - 11 * 60_000).toISOString(), start: "s1" });
+    const err = await take(dir, { ...alive, startOf: () => "s1" }).catch((e: unknown) => e);
+    assert.ok(err instanceof JobBusyError);
+    assert.equal(err.holder.pid, 59);
+    assert.equal(err.holder.ours, false);
+    assert.ok(err.holder.ageMs! >= 11 * 60_000 && err.holder.ageMs! < 12 * 60_000, String(err.holder.ageMs));
+  });
+
+  test("a new lock records this process's signature", async () => {
+    const dir = temp();
+    await withJobLock(dir, "run-a", async () => {
+      assert.equal(JSON.parse(readFileSync(join(dir, "run-a.lock"), "utf8")).start, "mine");
+    }, { startOf: () => "mine" });
+  });
+
+  test("two processes racing to take over a lock whose pid is someone else now: exactly one wins", async () => {
+    const dir = temp();
+    lockAt(dir, { pid: 59, token: "dead", at: "2026-12-01T07:00:00.000Z", start: "s1" });
+    const startOf = (p: number) => (p === 59 ? "s2" : `p${p}`);
+    let releaseB!: () => void;
+    let b: Promise<void> | undefined;
+    const a = withJobLock(dir, "run-a", async () => "a", {
+      pid: 111,
+      token: "process-a",
+      isAlive: () => true,
+      startOf,
+      onStale: () => {
+        b = withJobLock(dir, "run-a", () => new Promise<void>((r) => (releaseB = r)), { pid: 222, token: "process-b", isAlive: () => true, startOf });
+      },
+    });
+    await assert.rejects(a, JobBusyError);
+    assert.match(readFileSync(join(dir, "run-a.lock"), "utf8"), /process-b/);
+    releaseB();
+    await b;
+  });
+});
+
+describe("startSignature reads this machine's processes", () => {
+  test("a live process has one, the same each time; a pid nobody has, none", () => {
+    const own = startSignature(process.pid);
+    assert.ok(own, "this platform's reader found nothing");
+    assert.equal(startSignature(process.pid), own);
+    assert.equal(startSignature(0), null);
   });
 });

@@ -290,7 +290,7 @@ export async function processDocumentsJob(runId: string, deps: WorkerDeps, attem
   // Only with the portal's documents switched on: a worker without them never names the table (DECISIONS.md 698).
   if (deps.portalDocuments?.on === true) await sweepPortalDocuments(deps);
   // The run's own lock: a run job for it can't be writing its folder meanwhile, nor a second make of its portal documents.
-  return withJobLock(deps.locksDir, `run-${runId}`, () => (deliver === "portal" ? portalLocked(runId, deps, attempt) : documentsLocked(runId, deps, attempt)));
+  return withJobLock(deps.locksDir, `run-${runId}`, () => (deliver === "portal" ? portalLocked(runId, deps, attempt) : documentsLocked(runId, deps, attempt)), { ...deps.lock, ...(deps.log ? { log: deps.log } : {}) });
 }
 
 /**
