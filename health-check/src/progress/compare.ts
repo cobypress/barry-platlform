@@ -483,9 +483,10 @@ export const CHECKS_CHANGED: Readonly<Record<ChecksChanged, string>> = {
 };
 
 /**
- * Which form of the sentence is true of this comparison (DECISIONS.md 786): only where both runs' rule set versions are
- * known and differ, and only of the pairs every page about progress shows (the score's where both runs were scored, the
- * money's where `worth` is set), where one of them moved. Nothing where nothing shown moved.
+ * Which form of the sentence is true of this comparison (DECISIONS.md 786, 788): only where both runs' rule set versions
+ * are known and differ, and by which of the pairs every page about progress shows (the score's where both runs were
+ * scored, the money's where `worth` is set) moved: both, the full sentence; one, its form; neither, nothing. The score
+ * is in whole numbers as printed; the money is compared as held, as the raw notes print it in full.
  */
 export function checksChangedOf(p: Pick<Progress, "score" | "worth">, then: string | null | undefined, now: string | null | undefined): ChecksChanged | undefined {
   if (!then || !now || then === now) return undefined;
@@ -493,9 +494,10 @@ export function checksChangedOf(p: Pick<Progress, "score" | "worth">, then: stri
   const money = p.worth !== undefined;
   const scoreMoved = score && p.score.before !== p.score.after;
   const moneyMoved = money && p.worth!.before !== p.worth!.after;
-  if (score && money) return scoreMoved || moneyMoved ? "score_and_money" : undefined;
-  if (score) return scoreMoved ? "score" : undefined;
-  if (money) return moneyMoved ? "money" : undefined;
+  // By what moved of what the pages show (DECISIONS.md 788): never "the change in the score" beside a score that reads the same.
+  if (scoreMoved && moneyMoved) return "score_and_money";
+  if (scoreMoved) return "score";
+  if (moneyMoved) return "money";
   return undefined;
 }
 

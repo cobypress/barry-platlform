@@ -32,8 +32,9 @@ describe("the sentence's forms (decision 786)", () => {
 
   const pair = <T extends number | null>(before: T, after: T) => ({ before, after });
   const cases: Array<[string, Parameters<typeof checksChangedOf>[0], ChecksChanged | undefined]> = [
-    ["both shown, the score moved", { score: pair(60, 66), worth: pair(100, 100) }, "score_and_money"],
-    ["both shown, the money moved", { score: pair(60, 60), worth: pair(100, 120) }, "score_and_money"],
+    // Decision 788: by what moved of what is shown, so never "the change in the score" beside a score that reads the same.
+    ["both shown, only the score moved", { score: pair(60, 66), worth: pair(100, 100) }, "score"],
+    ["both shown, only the money moved", { score: pair(60, 60), worth: pair(100, 120) }, "money"],
     ["both shown, both moved", { score: pair(60, 66), worth: pair(100, 120) }, "score_and_money"],
     ["both shown, nothing moved", { score: pair(60, 60), worth: pair(100, 100) }, undefined],
     ["the score alone shown (no money pair), moved", { score: pair(60, 66) }, "score"],

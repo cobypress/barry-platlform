@@ -106,8 +106,8 @@ describe("a run made before 781, switches off, then a re-check now (decision 781
 
 // Decision 786, on the chain 785 admitted: the earlier run made under 2026.11-m3 by an automatic run that couldn't read
 // which closed stages are lost (so its three checks that need them weren't measured, as the deployed engine's stored
-// run shows), then a re-check now, which reads them from the stages' names. Both pairs are shown and the money moved, so the
-// full sentence prints; the score-moved note names Current pipeline in a paragraph of its own, after a "Biggest moves"
+// run shows), then a re-check now, which reads them from the stages' names. Both pairs are shown and only the money moved, so
+// the money form prints (788); the score-moved note names Current pipeline in a paragraph of its own, after a "Biggest moves"
 // line that names Activity alone.
 const CLOSED_STAGES = ["act.deals-without-activity", "act.won-vs-lost-activity", "rev.win-backs"];
 const UNSPLIT = "Salesforce's setting can't tell lost from no decision for: Closed Lost, Closed No Decision. If you tell us which each is, your next health check can measure this.";
@@ -127,19 +127,19 @@ describe("decision 786: a re-check across the rule set change says our checks ch
   const html = progressPage(renderContext(loaded.pseudonyms, "GBP", false), report);
   const notes = [...html.replace(/&#39;/g, "'").matchAll(/<p class="note">([^<]*)<\/p>/g)].map((m) => m[1]!);
 
-  test("the full sentence, directly above the line on money, on the slide, in the raw notes and on the microsite", () => {
+  test("the money form, directly above the line on money, on the slide, in the raw notes and on the microsite", () => {
     assert.equal(report.input.baseline!.run.ruleSetVersion, "2026.11-m3");
-    // Both pairs shown; the money moved (the overall score rounds the same either side), so the full sentence, as 786 says.
-    assert.ok(p.score.before !== null && p.score.after !== null, "the score pair shown");
+    // Both pairs shown; only the money moved (the score reads 67 to 67), so the money form (DECISIONS.md 788).
+    assert.ok(p.score.before !== null && p.score.before === p.score.after, "the score pair shown, not moved");
     assert.ok(p.worth && p.worth.before !== p.worth.after, "the money moved");
-    assert.equal(p.checksChanged, "score_and_money");
-    assert.equal(notes.at(-2), CHECKS_CHANGED.score_and_money);
+    assert.equal(p.checksChanged, "money");
+    assert.equal(notes.at(-2), CHECKS_CHANGED.money);
     assert.match(notes.at(-1)!, /^Some of the change in money/);
     const section = report.outputs.raw_notes.sections.find((s) => s.key === "progress")!;
     const body = report.outputs.raw_notes.versions.find((v) => v.id === section.currentVersionId)!;
-    assert.equal(body.body.split(CHECKS_CHANGED.score_and_money).length - 1, 1, "in the raw notes");
+    assert.equal(body.body.split(CHECKS_CHANGED.money).length - 1, 1, "in the raw notes");
     assert.deepEqual(body.numberCheck.unmatched, []);
-    assert.ok(micrositePages(report, loaded.pseudonyms).find((pg) => pg.slug === "progress")!.html.replace(/&#39;/g, "'").includes(CHECKS_CHANGED.score_and_money), "on the microsite");
+    assert.ok(micrositePages(report, loaded.pseudonyms).find((pg) => pg.slug === "progress")!.html.replace(/&#39;/g, "'").includes(CHECKS_CHANGED.money), "on the microsite");
   });
 
   test("Current pipeline's note is its own paragraph, directly after a 'Biggest moves' line naming Activity alone", () => {
