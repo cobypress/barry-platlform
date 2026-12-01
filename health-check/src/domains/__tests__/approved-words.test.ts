@@ -1,4 +1,4 @@
-import { test, describe } from "node:test";
+import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,7 +6,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { buildTickets, buildWorkbook, FOR_REVIEW_NOTE, FOR_REVIEW_SHEET, loadActionLists, recordCounts } from "../../actions/index.ts";
 import { buildReport, type ReportInput } from "../../narrative/sections.ts";
 import { buildPlan, issuesOf } from "../../narrative/select.ts";
-import { loadRun } from "../../render/render-run.ts";
+import { EXECUTIVE_PAGES, loadRun } from "../../render/render-run.ts";
 import { renderRawNotesDocx } from "../../render/raw-notes-docx.ts";
 import { noLongerScored, progressPage, SCORE_MOVED_UNSCORED } from "../../render/progress.ts";
 import { renderContext } from "../../render/html.ts";
@@ -16,7 +16,15 @@ import { scoreDomains } from "../scoring.ts";
 import { analyseExtracts, loadExtracts, runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers, loadCalibration } from "../../testing/replay.ts";
 import type { Finding } from "../../schemas/index.ts";
-import { currentPipelineModule } from "../current-pipeline/index.ts";
+import { currentPipelineModule, reviewRows, reviewTimes } from "../current-pipeline/index.ts";
+import { progressColumns, progressFigures, progressListed, progressTitles, PROGRESS_LISTED, type Progress, type RuleChange } from "../../progress/compare.ts";
+import { micrositePages } from "../../microsite/pages.ts";
+import { executiveHtml, executiveMaxPages } from "../../render/executive.ts";
+import { deckRangeFor, fullReportHtml } from "../../render/full-report.ts";
+import { launchBrowser, layoutOf, renderPdf } from "../../render/pdf.ts";
+import { carryOver } from "../../render/carry-over.ts";
+import { domainLabel } from "../../narrative/select.ts";
+import type { Score } from "../../schemas/index.ts";
 import type { Rule } from "../../engine/rule.ts";
 
 // The owner's approved words, 27 November 2026 (DECISIONS.md 780): the "For review" sheet for stuck-in-stage version
@@ -34,6 +42,11 @@ const docText = async (report: ReturnType<typeof buildReport>, pseudonyms: Param
 
 const on = await runFromRecording({ answers: loadAnswers() });
 const off = on;
+
+// As an engine before 781 stored them: stuck-in-stage scored at version 2 (an issue on the synthetic org), the lead
+// journey's two checks at their earlier versions, and its own check not run.
+const olderStuck = (fs: Finding[]): Finding[] => fs.map((f) => (f.ruleId === RULE ? { ...f, ruleVersion: 2, status: "issue" as const, severity: "high" as const } : f));
+const olderLeads = (fs: Finding[]): Finding[] => fs.filter((f) => f.ruleId !== "lead.source-win-rate").map((f) => (f.ruleId === "lead.response-time" ? { ...f, ruleVersion: 1 } : f.ruleId === "lead.no-first-response" ? { ...f, ruleVersion: 2 } : f));
 
 describe("the For review sheet (decision 780)", () => {
   const lists = loadActionLists(on.dir)!;
@@ -103,10 +116,6 @@ describe("the score-moved note (decision 780)", () => {
   const run = JSON.parse(readFileSync(join(off.dir, "run.json"), "utf8"));
   const out = analyseExtracts(extracts);
   const inputOf = (findings: Finding[]): ReportInput => ({ run, calibration: loadCalibration(), findings, metrics: out.metrics, manualSteps: out.manualSteps, scores: scoreDomains(run.modules, findings) });
-  // As an engine before 781 stored them: stuck-in-stage scored at version 2 (an issue on the synthetic org), the lead
-  // journey's two checks at their earlier versions, and its own check not run.
-  const olderStuck = (fs: Finding[]): Finding[] => fs.map((f) => (f.ruleId === RULE ? { ...f, ruleVersion: 2, status: "issue" as const, severity: "high" as const } : f));
-  const olderLeads = (fs: Finding[]): Finding[] => fs.filter((f) => f.ruleId !== "lead.source-win-rate").map((f) => (f.ruleId === "lead.response-time" ? { ...f, ruleVersion: 1 } : f.ruleId === "lead.no-first-response" ? { ...f, ruleVersion: 2 } : f));
   const recheck = (then: ReportInput, now: ReportInput) => buildReport({ ...now, run: { ...run, id: `${run.id}-recheck`, baselineRunId: run.id }, baseline: then });
   const page = (r: ReturnType<typeof buildReport>) => progressPage(renderContext(loadRun(off.dir).pseudonyms, "GBP", false), r).replace(/&#39;/g, "'");
   const v4 = inputOf(out.findings);
@@ -172,4 +181,269 @@ describe("open issues a re-check didn't check: 'Not checked this time' (decision
     const same = buildReport({ ...first, run: { ...first.run, id: `${first.run.id}-recheck`, baselineRunId: first.run.id }, baseline: first });
     assert.equal(buildPulseResult(same).counts.notChecked, undefined, "only when there are some");
   });
+});
+
+describe("the For review deal line's units and edges (decision 782)", () => {
+  const t = (deal: number, line: number) => reviewTimes(deal, line);
+  const H = 1 / 24;
+
+  test("the line rounds up and is never 0: under an hour it is 1 hour", () => {
+    assert.deepEqual(t(2 * H, 0), { time: "2 hours", line: "1 hour", apart: true }, "line 0");
+    assert.deepEqual(t(0.5 * H, 0), { time: "0 hours", line: "1 hour", apart: false });
+    assert.deepEqual(t(3 * H, 0.2 * H), { time: "3 hours", line: "1 hour", apart: true }, "line 0.2 hours");
+    assert.equal(t(5, 2.04).line, "2.1 days", "up, not to the nearest");
+    assert.equal(t(30 * H, 23.2 * H).line, "24 hours");
+  });
+
+  test("the deal's time rounds down, in days once it is a day or more, even where the line is in hours", () => {
+    assert.equal(t(5.06, 2).time, "5 days");
+    assert.deepEqual(t(62, 5 * H), { time: "62 days", line: "5 hours", apart: true }, "never 1488 hours");
+    assert.equal(t(23.9 * H, 1).time, "23 hours");
+  });
+
+  test("listed only where the two read apart as printed, in one unit", () => {
+    assert.deepEqual(t(23.9 * H, 23.2 * H), { time: "23 hours", line: "24 hours", apart: false });
+    assert.equal(t(3, 3).apart, false, "exactly on the line");
+    assert.equal(t(5 * H, 5 * H).apart, false, "exactly on the line, in hours");
+    assert.deepEqual(t(1.0, 0.96), { time: "1 day", line: "24 hours", apart: false }, "1 day against 24 hours");
+    assert.deepEqual(t(1.1, 0.96), { time: "1.1 days", line: "24 hours", apart: true });
+    assert.equal(t(3.15, 3.11).apart, false, "3.1 against 3.2 days: past the line, but not as printed");
+    assert.equal(t(3.35, 3.11).apart, true);
+  });
+
+  test("singulars and thousands", () => {
+    assert.deepEqual(t(1.05, 0.5), { time: "1 day", line: "12 hours", apart: true });
+    assert.deepEqual(t(2.5 * H, 0.01), { time: "2 hours", line: "1 hour", apart: true });
+    assert.equal(t(1.5, 1).line, "1 day");
+    assert.deepEqual(t(1500.07, 30), { time: "1,500 days", line: "30 days", apart: true });
+    assert.equal(t(1500.56, 30).time, "1,500.5 days");
+    assert.equal(t(3, 1234.56).line, "1,234.6 days");
+  });
+
+  test("the sheet's rows: a deal past its line that reads alike isn't listed; one that reads apart is, in the approved words", () => {
+    const deals = [{ Id: "006000000000001AAA", StageName: "Proposal" }, { Id: "006000000000002AAA", StageName: "Proposal" }];
+    const days = new Map([[deals[0]!.Id, 2.04], [deals[1]!.Id, 62]]);
+    const rows = reviewRows(deals, (d) => days.get(d.Id)!, () => 2);
+    assert.deepEqual(rows, [{ id: "006000000000002AAA", line: "In Proposal for 62 days, where about three quarters of won deals' stays there ended within 2 days" }]);
+    assert.match(rows[0]!.line, LINE);
+  });
+});
+
+describe("the For review sheet's owner and line (decision 782)", () => {
+  const lists = loadActionLists(on.dir)!;
+  const loaded = loadRun(on.dir);
+  const base = buildReport(loaded.input);
+  const withConsent = (consent: boolean): typeof base => ({ ...base, input: { ...base.input, intake: { ...(base.input.intake ?? ({} as NonNullable<typeof base.input.intake>)), namedRepConsent: consent } } });
+  const xml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const cells = (sheet: string) => [...sheet.matchAll(/<t(?: [^>]*)?>([^<]*)<\/t>/g)].map((m) => m[1]!.replace(/&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
+  const owned = lists.reviews![0]!.rows.filter((r) => r.ownerId && lists.users[r.ownerId]?.name && lists.users[r.ownerId]?.role);
+
+  test("an owner is given by role, never by name, without consent; by name with it", () => {
+    assert.ok(owned.length > 0, "a reviewed deal with a named owner who has a role");
+    const sheet = (consent: boolean) => sheetsOf(buildWorkbook(withConsent(consent), loaded.pseudonyms, lists).bytes)[FOR_REVIEW_SHEET]!;
+    const without = sheet(false);
+    const withIt = sheet(true);
+    for (const r of owned) {
+      const u = lists.users[r.ownerId!]!;
+      assert.ok(!cells(without).includes(u.name) && !without.includes(xml(u.name)), `no name without consent: ${u.name}`);
+      assert.ok(cells(without).includes(u.role!), u.role!);
+      assert.ok(cells(withIt).includes(u.name), `named with consent: ${u.name}`);
+    }
+    assert.ok(cells(without).includes("Owner's role"));
+  });
+
+  test("the line is scrubbed in the run folder and its words restored on the sheet", () => {
+    const name = owned[0] ? lists.users[owned[0].ownerId!]!.name : Object.values(lists.users)[0]!.name;
+    const raw = `In ${name} for 9 days, where about three quarters of won deals' stays there ended within 3 days`;
+    const review = { object: "Opportunity" as const, rows: [{ id: "006000000000001AAA", line: raw }] };
+    const rule: Rule = { id: RULE, version: 4, domain: "current_pipeline", title: "T", evaluate: () => ({ outcome: "pass", summary: "S", evidence: on.output!.findings.find((f) => f.ruleId === RULE)!.evidence, segmentExemptReason: "None to segment.", review }) };
+    const analysed = analyseExtracts(loadExtracts(on.dir), { modules: [{ ...currentPipelineModule, rules: [rule] }] });
+    const kept = analysed.reviews![0]!.rows[0]!.line;
+    assert.ok(!kept.includes(name), `scrubbed: ${kept}`);
+    const scrubbed = loaded.pseudonyms.scrub(raw);
+    assert.notEqual(scrubbed, raw);
+    const sheet = sheetsOf(buildWorkbook(withConsent(true), loaded.pseudonyms, { ...lists, reviews: [{ ...lists.reviews![0]!, rows: [{ id: "006000000000001AAA", name: null, ownerId: null, line: scrubbed }] }] }).bytes)[FOR_REVIEW_SHEET]!;
+    assert.ok(cells(sheet).includes(raw), `restored on the sheet: ${cells(sheet).slice(-3).join(" | ")}`);
+    assert.ok(!cells(sheet).includes(scrubbed));
+  });
+});
+
+describe("the score-moved note's place and truth (decision 782)", () => {
+  const extracts = loadExtracts(off.dir);
+  const run = JSON.parse(readFileSync(join(off.dir, "run.json"), "utf8"));
+  const out = analyseExtracts(extracts);
+  const inputOf = (findings: Finding[]): ReportInput => ({ run, calibration: loadCalibration(), findings, metrics: out.metrics, manualSteps: out.manualSteps, scores: scoreDomains(run.modules, findings) });
+  const recheck = (then: ReportInput, now: ReportInput) => buildReport({ ...now, run: { ...run, id: `${run.id}-recheck`, baselineRunId: run.id }, baseline: then });
+  const pseudonyms = loadRun(off.dir).pseudonyms;
+  const page = (r: ReturnType<typeof buildReport>) => progressPage(renderContext(pseudonyms, "GBP", false), r).replace(/&#39;/g, "'");
+  const v4 = inputOf(out.findings);
+  const v2 = inputOf(olderStuck(out.findings));
+  const r = recheck(v2, v4);
+
+  test("the area it is true of is listed last, even where its move is the biggest", () => {
+    assert.equal(r.progress!.unscoredMove, "current_pipeline");
+    const biggest = { ...r, progress: { ...r.progress!, areas: [{ domain: "current_pipeline", before: 10, after: 90 }, { domain: "automation", before: 50, after: 60 }] } };
+    const line = /<p class="note">(Biggest moves: [^<]*)<\/p>/.exec(page(biggest))![1]!;
+    assert.equal(line, `Biggest moves: ${domainLabel("automation")} 50 to 60, ${domainLabel("current_pipeline")} 10 to 90. ${SCORE_MOVED_UNSCORED}`);
+  });
+
+  test("not where the earlier run's score of the area wasn't measured", () => {
+    const unmeasured = { ...v2, scores: v2.scores!.map((s) => (s.domain === "current_pipeline" ? ({ ...s, status: "not_measurable" } as unknown as Score) : s)) };
+    const u = recheck(unmeasured, v4);
+    assert.ok(!noLongerScored(u, "current_pipeline"));
+    assert.equal(u.progress!.unscoredMove, undefined);
+    assert.ok(!page(u).includes(SCORE_MOVED_UNSCORED));
+  });
+
+  test("the slide and the number check count the sentence alike: the titles it shows are the ones the overflow figures leave out", () => {
+    const p = r.progress!;
+    const listed = progressListed(p);
+    assert.ok(listed < progressListed({ ...p, unscoredMove: undefined }) || listed === 1, "the sentence takes room");
+    const html = page(r);
+    for (const [title, items] of [["Fixed", p.fixed], ["Still open", p.remaining], ["New since then", p.added]] as const) {
+      if (!items.length) continue;
+      const ul = new RegExp(`<h3>${title} \\(${items.length}\\)</h3><ul>(.*?)</ul>`).exec(html)![1]!;
+      const shown = ul.split("<li>").length - 1 - (items.length > listed ? 1 : 0);
+      assert.equal(shown, Math.min(listed, items.length), title);
+      if (items.length > listed) {
+        assert.ok(ul.includes(`And ${items.length - listed} more in the raw notes.`), title);
+        assert.ok(progressFigures(p).includes(items.length - listed), title);
+        assert.ok(r.dataset.figures.some((f) => f.value === items.length - listed), title);
+      }
+    }
+  });
+});
+
+describe("'Not checked this time' reaches the microsite and the number check (decision 782)", () => {
+  const item = (i: number): RuleChange => ({ ruleId: `x.rule-${i}`, title: `A check not run this time number ${i}`, findingIds: [`x.rule-${i}`] });
+  const bare: Progress = { baselineRunId: "hc-1", baselineAsOf: "2026-01-01", score: { before: null, after: null }, fixed: [], remaining: [], added: [], unknown: [], notRunNow: Array.from({ length: 37 }, (_, i) => item(i)), areas: [], storage: null };
+
+  test("its count, its overflow and its titles are figures and text the number check holds", () => {
+    assert.ok(progressFigures(bare).includes(37), "the count");
+    assert.ok(progressFigures(bare).includes(37 - progressListed(bare)), "the overflow");
+    for (const c of bare.notRunNow!) assert.ok(progressTitles(bare).includes(c.title));
+  });
+
+  test("the microsite's progress page lists them under the approved heading", () => {
+    const loaded = loadRun(off.dir);
+    const first = loaded.input;
+    const now = first.findings.filter((f) => f.domain !== "lead_funnel");
+    const report = buildReport({ ...first, run: { ...first.run, id: `${first.run.id}-recheck`, baselineRunId: first.run.id }, findings: now, scores: scoreDomains(first.run.modules, now), baseline: first });
+    const n = report.progress!.notRunNow!.length;
+    const html = micrositePages(report, loaded.pseudonyms).map((p) => p.html).join("\n");
+    assert.ok(html.includes(`<h2>Not checked this time (${n})</h2>`), "heading");
+    for (const c of report.progress!.notRunNow!) assert.ok(html.includes(c.title.replace(/'/g, "&#39;")), c.title);
+  });
+});
+
+describe("the re-check slide fits at its fullest that a list's titles can hold (decision 782)", () => {
+  const loaded = loadRun(off.dir);
+  const run = JSON.parse(readFileSync(join(off.dir, "run.json"), "utf8"));
+  const extracts = loadExtracts(off.dir);
+  const out = analyseExtracts(extracts);
+  const inputOf = (findings: Finding[]): ReportInput => ({ ...loaded.input, findings, metrics: out.metrics, manualSteps: out.manualSteps, scores: scoreDomains(run.modules, findings) });
+  const report = buildReport({ ...inputOf(out.findings), run: { ...run, id: `${run.id}-recheck`, baselineRunId: run.id }, baseline: inputOf(olderStuck(out.findings)) });
+  // The longest title any finding has, on every title; every list longer than it shows; every note at its longest.
+  const longest = report.teamFindings.reduce((a, f) => (f.title.length > a.length ? f.title : a), "");
+  const ids = report.teamFindings.filter((f) => f.status === "issue").map((f) => f.id);
+  const items = (tag: string): RuleChange[] => Array.from({ length: 99 }, (_, i) => ({ ruleId: `${tag}.${i}`, title: longest, findingIds: [ids[i % ids.length]!] }));
+  const areas = ["revenue_opportunities", "security", "adoption", "historic_pipeline"];
+  type Note = "moves" | "sentence" | "unknown" | "firstTime" | "changed" | "stricter" | "storage";
+  const fullest = (lists: 3 | 4, notes: Note[]): Progress => {
+    const has = new Set(notes);
+    return {
+      ...report.progress!,
+      score: { before: 100, after: 49 },
+      worth: { before: 12_345_678, after: 9_876_543 },
+      fixed: items("f"), remaining: items("r"), added: items("a"),
+      ...(lists === 4 ? { notRunNow: items("n") } : { notRunNow: undefined }),
+      unknown: has.has("unknown") ? items("u") : [],
+      newlyMeasured: has.has("firstTime") ? items("m") : undefined,
+      ruleChanged: has.has("changed") ? items("c") : undefined,
+      stricter: has.has("stricter") ? items("s") : undefined,
+      areas: has.has("moves") ? areas.map((domain, i) => ({ domain, before: 100, after: 10 + i })) : [],
+      unscoredMove: has.has("sentence") ? areas[3] : undefined,
+      storage: has.has("storage") ? { compared: ["Data storage", "File storage"].map((label) => ({ label, then: { used: 1_234_567, max: 1_000_000 }, now: { used: 9_876_543, max: 1_000_000 }, days: 365, average: 712_345 })) } : null,
+    };
+  };
+  let browser: Awaited<ReturnType<typeof launchBrowser>> | undefined;
+  before(async () => {
+    browser = await launchBrowser();
+  });
+  after(() => browser?.close());
+  const cases: Array<[3 | 4, Note[]]> = [
+    [4, ["moves", "sentence", "unknown", "changed", "storage"]],
+    [4, ["storage"]],
+    [4, ["moves", "sentence", "unknown"]],
+    [3, ["moves", "sentence", "unknown", "firstTime", "changed", "storage"]],
+    [3, ["moves", "unknown", "changed", "storage"]],
+    [3, ["moves", "sentence", "unknown", "storage"]],
+  ];
+  for (const [lists, notes] of cases) {
+    test(`${lists} lists, ${notes.join(", ")}: no layout problem on either deck`, async () => {
+      const r = { ...report, progress: fullest(lists, notes) };
+      assert.equal(progressColumns(r.progress), lists);
+      assert.ok(progressListed(r.progress) <= PROGRESS_LISTED);
+      for (const [deck, html] of [["executive", executiveHtml(r, loaded.pseudonyms)], ["full", fullReportHtml(r, loaded.pseudonyms)]] as const) {
+        const parts = html.split(/(?=<section class="page[ "])/);
+        const slide = parts.find((x) => x.includes("What has changed"))!;
+        assert.ok(slide.includes(`${longest.replace(/'/g, "&#39;")}`), deck);
+        const layout = await layoutOf(browser!, `${parts[0]}${slide.replace(/<\/body>[\s\S]*$/, "")}</body></html>`, { minPages: 1, maxPages: 1 });
+        assert.deepEqual(layout.problems, [], `${deck}: ${JSON.stringify(layout.problems)}`);
+      }
+    });
+  }
+
+  // Decision 783: where not one title a list fits the slide alone, the documents job's own call (printDocuments in
+  // render-run.ts: renderPdf, the whole deck, carry-over on) continues the notes on a second slide with no layout problem.
+  const ALL: Note[] = ["moves", "sentence", "unknown", "firstTime", "changed", "stricter", "storage"];
+  const heaviest: Array<[3 | 4, Note[]]> = [[3, ALL], [4, ALL], [4, ["moves", "unknown", "changed", "stricter", "storage"]]];
+  const NOTE_TEXT: Record<Note, string> = {
+    moves: "Biggest moves:",
+    sentence: SCORE_MOVED_UNSCORED,
+    unknown: "We can't tell yet for 99 more",
+    firstTime: "We checked 99 more for the first time",
+    changed: "We've changed how we check 99 of the earlier issues",
+    stricter: "We've made 99 of our checks stricter",
+    storage: "Data storage:",
+  };
+  for (const [lists, notes] of heaviest) {
+    test(`decision 783: ${lists} lists, ${notes.join(", ")}: through the documents job's call, every note once, the slide continued under its heading`, async () => {
+      const p = fullest(lists, notes);
+      const r = { ...report, progress: p };
+      const listed = progressListed(p);
+      assert.equal(listed, 1, "not one more title a list fits the slide alone");
+      assert.ok(progressFigures(p).includes(99 - listed));
+      for (const [deck, html, range] of [
+        ["executive", executiveHtml(r, loaded.pseudonyms), { min: EXECUTIVE_PAGES.min, max: executiveMaxPages(r) }],
+        ["full", fullReportHtml(r, loaded.pseudonyms), deckRangeFor(r.input.run)],
+      ] as const) {
+        const printed = await renderPdf(browser!, html, { minPages: range.min, maxPages: range.max, carryOver: true });
+        assert.deepEqual(printed.layout.problems, [], `${deck}: ${JSON.stringify(printed.layout.problems)}`);
+        // The same steps renderPdf takes, on a page kept open, to read what the slide and its continuation say.
+        const context = await browser!.newContext({ javaScriptEnabled: true, offline: true });
+        try {
+          const page = await context.newPage();
+          await page.setContent(html, { waitUntil: "load" });
+          await page.evaluate(() => document.fonts.ready.then(() => undefined));
+          await page.emulateMedia({ media: "print" });
+          await carryOver(page);
+          const texts = await page.evaluate(() => [...document.querySelectorAll("section.page")].map((el) => (el as HTMLElement).innerText));
+          const at = texts.findIndex((t) => t.includes("What has changed"));
+          const continued = texts.slice(at + 1).filter((t) => t.includes("What has changed, continued"));
+          if (deck === "full") assert.ok(continued.length >= 1, "the full report's slide is continued");
+          for (const t of continued) assert.ok(t.includes("Since your last health check"), `${deck}: the eyebrow on the continued slide`);
+          const slide = [texts[at]!, ...continued].join("\n");
+          const count = (needle: string) => slide.split(needle).length - 1;
+          for (const n of notes) assert.equal(count(NOTE_TEXT[n]), 1, `${deck}: ${n} once`);
+          if (notes.includes("storage")) assert.equal(count("File storage:"), 1, `${deck}: storage once`);
+          assert.equal(count("Some of the change in money can come from the business itself"), 1, `${deck}: the money line once`);
+          assert.equal(count(longest), lists * listed, `${deck}: the titles shown are progressListed's`);
+          assert.equal(count(`And ${99 - listed} more in the raw notes.`), lists, `${deck}: the overflow the number check holds`);
+        } finally {
+          await context.close();
+        }
+      }
+    });
+  }
 });
