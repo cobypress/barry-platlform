@@ -252,7 +252,7 @@ const fresh = async (deps: Awaited<ReturnType<typeof setUp>>["deps"]) => setStag
 const readings = (store: MemoryWorkerStore) => closedOf(store.runs.get(RUN_ID)!.calibration).map((s) => [s.name, s.category, s.from]);
 
 describe("at a fresh start of an automatic run", () => {
-  test("all three on: the stage the word list can't read is read by the model, kept with its label's hash, and the run is released with the assumption said", async () => {
+  test("with Claude set up: the stage the word list can't read is read by the model, kept with its label's hash, and the run is released with the assumption said", async () => {
     const { deps, client, handle } = await setUp();
     const outcome = await handle({ kind: "run", runId: RUN_ID }, { final: false });
     assert.equal(outcome.outcome, "done", outcome.detail);
