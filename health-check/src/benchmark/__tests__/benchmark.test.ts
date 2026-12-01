@@ -23,6 +23,8 @@ import {
   userBandOf,
 } from "../export.ts";
 import { formatSummary, summariseBenchmarks } from "../summary.ts";
+import { scoreDomains } from "../../domains/scoring.ts";
+import { RULE_SET_VERSION } from "../../config.ts";
 
 const { dir: source } = await runFromRecording({ answers: loadAnswers() });
 
@@ -305,6 +307,30 @@ describe("hc benchmark reads the figures as corrected (decision 521)", () => {
       assert.equal(figures.find((f) => f.metricKey === "historic.slippage_days")?.value, -3);
       assert.equal(figures.find((f) => f.metricKey === "current.median_days_in_stage")?.value, 9_000);
     }
+  });
+});
+
+describe("the rule set's version on every row (decision 781)", () => {
+  test("a run today exports every scored area under 2026.11-m4; a stored 2026.11-m3 run, stuck-in-stage 2 scored, exports under m3 and never under m4", () => {
+    assert.equal(RULE_SET_VERSION, "2026.11-m4");
+    const now = freshRun();
+    const store = tempDir();
+    const today = exportBenchmark(options(now, store));
+    assert.ok(today.rows.every((r) => r.ruleSetVersion === "2026.11-m4"));
+    const measured = read<Score[]>(now, "scores.json").filter((s) => s.status === "measured" && BENCHMARK_METRICS.some((m) => m.key === `score.${s.domain}`));
+    assert.ok(measured.some((s) => s.domain === "current_pipeline"), "the area holding version 4 is scored");
+    for (const s of measured) assert.ok(today.rows.some((r) => r.metricKey === `score.${s.domain}`), `score.${s.domain} goes in: no switch can make a run score an area another way`);
+    // As an engine before 781 stored a run: rule set m3, stuck-in-stage at version 2, an issue the score counted.
+    const earlier = freshRun();
+    const run = read<{ ruleSetVersion: string; modules: string[] }>(earlier, "run.json");
+    write(earlier, "run.json", { ...run, ruleSetVersion: "2026.11-m3" });
+    const findings = read<Finding[]>(earlier, "findings.json").map((f) => (f.ruleId === "cur.stuck-in-stage" ? { ...f, ruleVersion: 2, status: "issue" as const, severity: "high" as const } : f));
+    write(earlier, "findings.json", findings);
+    write(earlier, "scores.json", scoreDomains(run.modules, findings, "2026.11-m3"));
+    const stored = exportBenchmark(options(earlier, tempDir()));
+    assert.ok(stored.rows.length > 0);
+    assert.ok(stored.rows.every((r) => r.ruleSetVersion === "2026.11-m3"), "never under m4");
+    assert.ok(stored.rows.some((r) => r.metricKey === "score.current_pipeline"), "its own score, under its own version");
   });
 });
 
