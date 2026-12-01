@@ -108,7 +108,8 @@ describe("between runs (decision 778)", () => {
     }
     assert.equal(LOOSENED["lead.response-time"], undefined, "neither looser");
     assert.equal(TIGHTENED["lead.response-time"], undefined, "nor stricter");
-    assert.deepEqual(Object.keys(TIGHTENED), [RULE], "the stricter note is reachable only through a stored version 3 finding (781: version 3 no longer runs)");
+    // Changed on purpose by decision 814: the four old raises that found more are declared tightened beside it.
+    assert.deepEqual(Object.keys(TIGHTENED), [RULE, "aut.mixed-automation-on-object", "aut.multiple-triggers", "mkt.unworked-handovers", "utl.unused-reports"], "the journey's versions are never tightened");
     assert.deepEqual(changedFrom("lead.no-first-response"), { "3": [1, 2] });
     assert.deepEqual(changedProblems(CHANGED, LATEST_RULE_VERSIONS), []);
     // With the journey off the versions are the earlier ones, and an issue then a pass under them is a fix, as before.

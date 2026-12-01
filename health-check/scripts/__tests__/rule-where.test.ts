@@ -12,7 +12,7 @@ import { REMAKE, RULE_WHERE_FILE, ruleWhere, ruleWhereText, type RuleWhere } fro
 const text = readFileSync(RULE_WHERE_FILE, "utf8");
 const committed = JSON.parse(text) as RuleWhere;
 const rules = ALL_MODULES.flatMap((m) => m.rules);
-const STALE = `fixtures/rule-where.json is out of date. If a rule's version moved, decide whether the new version loosened it, tightened it, or both, and declare which in src/engine/loosened.ts (LOOSENED, DECISIONS.md 732; TIGHTENED, DECISIONS.md 754). Make it again from health-check/ with \`${REMAKE}\`, and copy it to the console's docs/health-check/engine-rules/where.json`;
+const STALE = `fixtures/rule-where.json is out of date. If a rule's version moved, say what the raise did in src/engine/loosened.ts, on exactly one list: LOOSENED (DECISIONS.md 732), TIGHTENED (754) or both, CHANGED (778), or SAME_VERDICT if no pass can become an issue nor an issue a pass because of it (814); the suite fails until it is. Make it again from health-check/ with \`${REMAKE}\`, and copy it to the console's docs/health-check/engine-rules/where.json`;
 
 describe("the rules' Setup labels exported for the console (decision 626)", () => {
   test("the exported where.json equals the rules' where fields: made again from the rules, it is the same bytes", () => {
