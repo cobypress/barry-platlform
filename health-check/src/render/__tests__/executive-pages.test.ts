@@ -74,8 +74,15 @@ describe("the executive summary, rebuilt around money", () => {
     const report = buildReport(base);
     const open = report.teamFindings.filter((f) => f.status === "not_measurable");
     assert.ok(open.length > 0 && open.length <= 3);
-    for (const f of open) assert.ok(html.includes(f.title.replace(/'/g, "&#39;")), f.title);
-    assert.match(html, /Not measurable: .*The full report&#39;s appendix says why for each\.|Not measurable: .*The full report's appendix says why for each\./);
+    // Named while the line fits its room (150 characters, found in the work of decision 781); past it, where to look.
+    const named = `Not measurable: ${open.map((f) => f.title).join("; ")}. The full report's appendix says why for each.`;
+    if (named.length <= 150) {
+      for (const f of open) assert.ok(html.includes(f.title.replace(/'/g, "&#39;")), f.title);
+      assert.match(html, /Not measurable: .*The full report(&#39;|')s appendix says why for each\./);
+    } else {
+      assert.match(html, /The full report(&#39;|')s appendix names each check we couldn(&#39;|')t measure, and why\.|Of the \d+ checks we couldn(&#39;|')t measure, .*The full report(&#39;|')s appendix names each, and why\./);
+      for (const f of open) assert.ok(!html.includes(`Not measurable: ${f.title.replace(/'/g, "&#39;")}`), f.title);
+    }
     assert.match(html, /These lines overlap, so they aren(&#39;|')t added together\./);
   });
 
