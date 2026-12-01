@@ -78,10 +78,17 @@ export type Progress = {
   carried?: Record<string, number>;
   areas: Array<{ domain: string; before: number | null; after: number | null }>;
   /**
-   * The area the owner's approved score-moved note follows (DECISIONS.md 780), set by buildReport only where the note
-   * prints, so the slide and the number check count the same notes (782). Absent otherwise, and on a comparison stored before it.
+   * The areas the owner's approved score-moved note is true of (DECISIONS.md 780), each with a note of its own (786), set
+   * by buildReport only where a note prints, so the slide and the number check count the same notes (782). Absent
+   * otherwise, and on a comparison stored before it.
    */
-  unscoredMove?: string;
+  unscoredMoves?: string[];
+  /**
+   * Which form of the approved sentence that our checks changed prints (DECISIONS.md 786), set by buildReport only
+   * where the two runs' rule set versions are both known and differ and a pair the pages show moved, so every page
+   * and the slide's room read one value. Absent otherwise.
+   */
+  checksChanged?: ChecksChanged;
   /** Storage then and now (DECISIONS.md 500). Null when this run has no storage finding, so nothing is said. */
   storage: StorageProgress | null;
 };
@@ -457,20 +464,57 @@ export function noLongerScoredIn(earlier: { findings: Finding[]; scores?: Score[
   return now.some((f) => f.domain === domain && scoredThen.has(f.ruleId) && unscoredVersion(f));
 }
 
-/** The area among those the slide names that the score-moved note is true of, if any (DECISIONS.md 780). */
-export const unscoredMoveOf = (p: Progress, earlier: Parameters<typeof noLongerScoredIn>[0], now: Finding[]): string | undefined =>
-  movedAreas(p).slice(0, BIGGEST_MOVES).find((a) => noLongerScoredIn(earlier, now, a.domain))?.domain;
+/**
+ * The areas among those the slide names that the score-moved note is true of, largest move first (DECISIONS.md 780):
+ * each has a note of its own and leaves the "Biggest moves" line (786).
+ */
+export const unscoredMovesOf = (p: Progress, earlier: Parameters<typeof noLongerScoredIn>[0], now: Finding[]): string[] =>
+  movedAreas(p).slice(0, BIGGEST_MOVES).filter((a) => noLongerScoredIn(earlier, now, a.domain)).map((a) => a.domain);
+
+/**
+ * The forms of the owner's approved sentence (1 December 2026, DECISIONS.md 786), by the pairs a page about progress
+ * shows: both, word for word; the score's or the money's alone, the same sentence with the other taken out.
+ */
+export type ChecksChanged = "score_and_money" | "score" | "money";
+export const CHECKS_CHANGED: Readonly<Record<ChecksChanged, string>> = {
+  score_and_money: "We've changed some of our checks since your last health check, so part of the change in the score and in the money comes from that, not from your org.",
+  score: "We've changed some of our checks since your last health check, so part of the change in the score comes from that, not from your org.",
+  money: "We've changed some of our checks since your last health check, so part of the change in the money comes from that, not from your org.",
+};
+
+/**
+ * Which form of the sentence is true of this comparison (DECISIONS.md 786): only where both runs' rule set versions are
+ * known and differ, and only of the pairs every page about progress shows (the score's where both runs were scored, the
+ * money's where `worth` is set), where one of them moved. Nothing where nothing shown moved.
+ */
+export function checksChangedOf(p: Pick<Progress, "score" | "worth">, then: string | null | undefined, now: string | null | undefined): ChecksChanged | undefined {
+  if (!then || !now || then === now) return undefined;
+  const score = p.score.before !== null && p.score.after !== null;
+  const money = p.worth !== undefined;
+  const scoreMoved = score && p.score.before !== p.score.after;
+  const moneyMoved = money && p.worth!.before !== p.worth!.after;
+  if (score && money) return scoreMoved || moneyMoved ? "score_and_money" : undefined;
+  if (score) return scoreMoved ? "score" : undefined;
+  if (money) return moneyMoved ? "money" : undefined;
+  return undefined;
+}
+
+/** The sentence every page about progress prints, or null: one source, so they can't differ (DECISIONS.md 786). */
+export const checksChangedSentence = (p: Pick<Progress, "checksChanged">): string | null => (p.checksChanged ? CHECKS_CHANGED[p.checksChanged] : null);
 
 /**
  * How much room the notes under the slide's lists take, besides the line on money it always carries: one for the
- * biggest moves, the score-moved sentence after them, can't tell and first time; two for the changed checks, the
- * stricter checks and storage (one paragraph for both kinds), which run to two lines or more.
+ * biggest moves, each score-moved note (786), can't tell and first time; two for the changed checks, the stricter
+ * checks and storage (one paragraph for both kinds), which run to two lines or more; the sentence that our checks
+ * changed as measured (786).
  */
 export function progressNoteWeight(p: Progress): number {
-  const one = [movedAreas(p).length, p.unscoredMove ? 1 : 0, p.unknown.length, p.newlyMeasured?.length ?? 0].filter((n) => n > 0).length;
+  const one = [movedAreas(p).length, p.unknown.length, p.newlyMeasured?.length ?? 0].filter((n) => n > 0).length + (p.unscoredMoves?.length ?? 0);
   const two = [p.ruleChanged?.length ?? 0, p.stricter?.length ?? 0, p.storage ? 1 : 0].filter((n) => n > 0).length;
-  return one + 2 * two;
+  return one + 2 * two + (p.checksChanged ? CHECKS_CHANGED_WEIGHT : 0);
 }
+/** The weight of the sentence that our checks changed, as measured (DECISIONS.md 786). */
+const CHECKS_CHANGED_WEIGHT = 1;
 
 /** How many lists the slide shows, each in its own column (DECISIONS.md 782): Fixed, Still open, New since then and Not checked this time, where not empty. */
 export const progressColumns = (p: Progress): number => [p.fixed, p.remaining, p.added, p.notRunNow ?? []].filter((l) => l.length > 0).length;
@@ -480,7 +524,9 @@ export const progressColumns = (p: Progress): number => [p.fixed, p.remaining, p
  * and with four. Measured by laying the slide out at its fullest for every set of notes (DECISIONS.md 782): every list
  * longer than it shows, every title the longest a finding has on the synthetic org (81 characters), every note at its
  * longest wording, the smallest a set of that weight holds. From weight 9 with three columns and 8 with four, not one
- * title a list fits; 1 is the floor, and the carry-over moves the rest of the slide on.
+ * title a list fits; 1 is the floor, and the carry-over moves the rest of the slide on. Measured again for 786 (768 sets:
+ * the areas line alone, with one or two score-moved notes or those alone, the sentence that our checks changed, at the
+ * four longest area labels): with the sentence weighing one, every set holds what the table gives, and the table is unchanged.
  */
 const LISTED_BY_WEIGHT: Readonly<Record<3 | 4, readonly number[]>> = {
   3: [5, 5, 5, 4, 4, 3, 2, 1, 1, 1, 1],

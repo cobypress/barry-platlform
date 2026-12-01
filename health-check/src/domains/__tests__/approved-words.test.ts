@@ -17,8 +17,9 @@ import { analyseExtracts, loadExtracts, runFromRecording } from "../../testing/h
 import { loadAnswers, loadCalibration } from "../../testing/replay.ts";
 import type { Finding } from "../../schemas/index.ts";
 import { currentPipelineModule, reviewRows, reviewTimes } from "../current-pipeline/index.ts";
-import { progressColumns, progressFigures, progressListed, progressTitles, PROGRESS_LISTED, type Progress, type RuleChange } from "../../progress/compare.ts";
-import { micrositePages } from "../../microsite/pages.ts";
+import { CHECKS_CHANGED, unscoredMovesOf, progressColumns, progressFigures, progressListed, progressTitles, PROGRESS_LISTED, type Progress, type RuleChange } from "../../progress/compare.ts";
+import { micrositePages, pageText } from "../../microsite/pages.ts";
+import { checkNumbers } from "../../numbercheck/index.ts";
 import { executiveHtml, executiveMaxPages } from "../../render/executive.ts";
 import { deckRangeFor, fullReportHtml } from "../../render/full-report.ts";
 import { launchBrowser, layoutOf, renderPdf } from "../../render/pdf.ts";
@@ -121,13 +122,14 @@ describe("the score-moved note (decision 780)", () => {
   const v4 = inputOf(out.findings);
   const v2 = inputOf(olderStuck(out.findings));
 
-  test("printed, word for word, after the area it is true of, listed last: scored then, shown and not scored now", () => {
+  // Since 786, in a note of its own that names the area, rather than after a "Biggest moves" line that could name four.
+  test("printed, word for word, in a note naming the area it is true of: scored then, shown and not scored now", () => {
     assert.equal(SCORE_MOVED_UNSCORED, "This area's score moved partly because we no longer score one of its checks.");
     const r = recheck(v2, v4);
     assert.ok(noLongerScored(r, "current_pipeline"));
-    const line = /<p class="note">(Biggest moves: [^<]*)<\/p>/.exec(page(r))![1]!;
-    assert.match(line, /Current pipeline \d+ to \d+\. This area's score moved partly because we no longer score one of its checks\.$/);
-    assert.equal(line.split(SCORE_MOVED_UNSCORED).length, 2, "once");
+    const html = page(r);
+    assert.match(html, /<p class="note">Current pipeline \d+ to \d+\. This area's score moved partly because we no longer score one of its checks\.<\/p>/);
+    assert.equal(html.split(SCORE_MOVED_UNSCORED).length, 2, "once");
   });
 
   test("never elsewhere: the check scored again, the lead journey's changed checks, a check counted for the first time, no change", () => {
@@ -280,25 +282,28 @@ describe("the score-moved note's place and truth (decision 782)", () => {
   const v2 = inputOf(olderStuck(out.findings));
   const r = recheck(v2, v4);
 
-  test("the area it is true of is listed last, even where its move is the biggest", () => {
-    assert.equal(r.progress!.unscoredMove, "current_pipeline");
+  // Decision 786: the area it is true of leaves the "Biggest moves" line for a note of its own, directly after it.
+  test("the area it is true of has its own note after the 'Biggest moves' line, even where its move is the biggest", () => {
+    assert.deepEqual(r.progress!.unscoredMoves, ["current_pipeline"]);
     const biggest = { ...r, progress: { ...r.progress!, areas: [{ domain: "current_pipeline", before: 10, after: 90 }, { domain: "automation", before: 50, after: 60 }] } };
-    const line = /<p class="note">(Biggest moves: [^<]*)<\/p>/.exec(page(biggest))![1]!;
-    assert.equal(line, `Biggest moves: ${domainLabel("automation")} 50 to 60, ${domainLabel("current_pipeline")} 10 to 90. ${SCORE_MOVED_UNSCORED}`);
+    const notes = [...page(biggest).matchAll(/<p class="note">([^<]*)<\/p>/g)].map((m) => m[1]!);
+    const at = notes.findIndex((n) => n.startsWith("Biggest moves:"));
+    assert.equal(notes[at], `Biggest moves: ${domainLabel("automation")} 50 to 60.`);
+    assert.equal(notes[at + 1], `${domainLabel("current_pipeline")} 10 to 90. ${SCORE_MOVED_UNSCORED}`);
   });
 
   test("not where the earlier run's score of the area wasn't measured", () => {
     const unmeasured = { ...v2, scores: v2.scores!.map((s) => (s.domain === "current_pipeline" ? ({ ...s, status: "not_measurable" } as unknown as Score) : s)) };
     const u = recheck(unmeasured, v4);
     assert.ok(!noLongerScored(u, "current_pipeline"));
-    assert.equal(u.progress!.unscoredMove, undefined);
+    assert.equal(u.progress!.unscoredMoves, undefined);
     assert.ok(!page(u).includes(SCORE_MOVED_UNSCORED));
   });
 
   test("the slide and the number check count the sentence alike: the titles it shows are the ones the overflow figures leave out", () => {
     const p = r.progress!;
     const listed = progressListed(p);
-    assert.ok(listed < progressListed({ ...p, unscoredMove: undefined }) || listed === 1, "the sentence takes room");
+    assert.ok(listed < progressListed({ ...p, unscoredMoves: undefined }) || listed === 1, "the sentence takes room");
     const html = page(r);
     for (const [title, items] of [["Fixed", p.fixed], ["Still open", p.remaining], ["New since then", p.added]] as const) {
       if (!items.length) continue;
@@ -311,6 +316,40 @@ describe("the score-moved note's place and truth (decision 782)", () => {
         assert.ok(r.dataset.figures.some((f) => f.value === items.length - listed), title);
       }
     }
+  });
+  // Decision 786: each area the note is true of has a note of its own; with no other area moved, no "Biggest moves" line.
+  const notesOf = (html: string) => [...html.matchAll(/<p class="note">([^<]*)<\/p>/g)].map((m) => m[1]!);
+  const slideWith = (areas: Progress["areas"], unscoredMoves: string[]) => {
+    const report = { ...r, progress: { ...r.progress!, areas, unscoredMoves } };
+    return { report, html: page(report), notes: notesOf(page(report)) };
+  };
+
+  test("decision 786: two qualifying areas give two notes, each naming its area, after the 'Biggest moves' line", () => {
+    const { report, html, notes } = slideWith(
+      [{ domain: "current_pipeline", before: 59, after: 63 }, { domain: "activity", before: 66, after: 74 }, { domain: "automation", before: 50, after: 52 }],
+      ["activity", "current_pipeline"],
+    );
+    const at = notes.findIndex((n) => n.startsWith("Biggest moves:"));
+    assert.equal(notes[at], `Biggest moves: ${domainLabel("automation")} 50 to 52.`);
+    // Largest move first, as the line orders them.
+    assert.equal(notes[at + 1], `${domainLabel("activity")} 66 to 74. ${SCORE_MOVED_UNSCORED}`);
+    assert.equal(notes[at + 2], `${domainLabel("current_pipeline")} 59 to 63. ${SCORE_MOVED_UNSCORED}`);
+    assert.deepEqual(checkNumbers(pageText(html), report.dataset).unmatched, [], "the number check passes on the slide");
+  });
+
+  test("decision 786: only one area moved and it qualifies: no 'Biggest moves' line, only its note", () => {
+    const { report, html, notes } = slideWith([{ domain: "current_pipeline", before: 59, after: 63 }], ["current_pipeline"]);
+    assert.ok(!notes.some((n) => n.startsWith("Biggest moves")), notes.join(" | "));
+    assert.equal(notes.filter((n) => n === `${domainLabel("current_pipeline")} 59 to 63. ${SCORE_MOVED_UNSCORED}`).length, 1);
+    assert.deepEqual(checkNumbers(pageText(html), report.dataset).unmatched, [], "the number check passes on the slide");
+  });
+
+  test("decision 786: unscoredMovesOf names every shown area the note is true of", () => {
+    const stuck = (domain: string, ruleVersion: number, id: string) => ({ ...v2.findings.find((f) => f.ruleId === RULE)!, id, domain, ruleVersion });
+    const earlier = { findings: [stuck("current_pipeline", 2, "f-a"), stuck("activity", 2, "f-b")], scores: [{ status: "measured", domain: "current_pipeline", findingIds: ["f-a"] }, { status: "measured", domain: "activity", findingIds: ["f-b"] }] as unknown as Score[] };
+    const now = [stuck("current_pipeline", 4, "f-a"), stuck("activity", 4, "f-b")];
+    const p = { ...r.progress!, areas: [{ domain: "current_pipeline", before: 59, after: 63 }, { domain: "activity", before: 66, after: 74 }, { domain: "automation", before: 50, after: 52 }] };
+    assert.deepEqual(unscoredMovesOf(p, earlier, now), ["activity", "current_pipeline"]);
   });
 });
 
@@ -348,7 +387,8 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
   const ids = report.teamFindings.filter((f) => f.status === "issue").map((f) => f.id);
   const items = (tag: string): RuleChange[] => Array.from({ length: 99 }, (_, i) => ({ ruleId: `${tag}.${i}`, title: longest, findingIds: [ids[i % ids.length]!] }));
   const areas = ["revenue_opportunities", "security", "adoption", "historic_pipeline"];
-  type Note = "moves" | "sentence" | "unknown" | "firstTime" | "changed" | "stricter" | "storage";
+  // "sentence": the score-moved note on one area; "twoNotes": on two (786); "checks": the sentence that our checks changed (786).
+  type Note = "moves" | "sentence" | "twoNotes" | "unknown" | "firstTime" | "changed" | "stricter" | "storage" | "checks";
   const fullest = (lists: 3 | 4, notes: Note[]): Progress => {
     const has = new Set(notes);
     return {
@@ -362,7 +402,8 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
       ruleChanged: has.has("changed") ? items("c") : undefined,
       stricter: has.has("stricter") ? items("s") : undefined,
       areas: has.has("moves") ? areas.map((domain, i) => ({ domain, before: 100, after: 10 + i })) : [],
-      unscoredMove: has.has("sentence") ? areas[3] : undefined,
+      unscoredMoves: has.has("twoNotes") ? [areas[2]!, areas[3]!] : has.has("sentence") ? [areas[3]!] : undefined,
+      checksChanged: has.has("checks") ? "score_and_money" : undefined,
       storage: has.has("storage") ? { compared: ["Data storage", "File storage"].map((label) => ({ label, then: { used: 1_234_567, max: 1_000_000 }, now: { used: 9_876_543, max: 1_000_000 }, days: 365, average: 712_345 })) } : null,
     };
   };
@@ -378,6 +419,10 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
     [3, ["moves", "sentence", "unknown", "firstTime", "changed", "storage"]],
     [3, ["moves", "unknown", "changed", "storage"]],
     [3, ["moves", "sentence", "unknown", "storage"]],
+    // Decision 786's notes, by the table measured again with them.
+    [3, ["moves", "twoNotes", "checks", "storage"]],
+    [4, ["moves", "twoNotes", "checks"]],
+    [3, ["checks", "unknown", "changed"]],
   ];
   for (const [lists, notes] of cases) {
     test(`${lists} lists, ${notes.join(", ")}: no layout problem on either deck`, async () => {
@@ -396,11 +441,15 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
 
   // Decision 783: where not one title a list fits the slide alone, the documents job's own call (printDocuments in
   // render-run.ts: renderPdf, the whole deck, carry-over on) continues the notes on a second slide with no layout problem.
-  const ALL: Note[] = ["moves", "sentence", "unknown", "firstTime", "changed", "stricter", "storage"];
-  const heaviest: Array<[3 | 4, Note[]]> = [[3, ALL], [4, ALL], [4, ["moves", "unknown", "changed", "stricter", "storage"]]];
+  // Decision 786: every note now possible, two score-moved notes and the sentence that our checks changed among them.
+  const ALL: Note[] = ["moves", "twoNotes", "unknown", "firstTime", "changed", "stricter", "storage", "checks"];
+  const BEFORE_786: Note[] = ["moves", "sentence", "unknown", "firstTime", "changed", "stricter", "storage"];
+  const heaviest: Array<[3 | 4, Note[]]> = [[3, ALL], [4, ALL], [3, BEFORE_786], [4, BEFORE_786], [4, ["moves", "unknown", "changed", "stricter", "storage"]]];
   const NOTE_TEXT: Record<Note, string> = {
     moves: "Biggest moves:",
     sentence: SCORE_MOVED_UNSCORED,
+    twoNotes: SCORE_MOVED_UNSCORED,
+    checks: CHECKS_CHANGED.score_and_money,
     unknown: "We can't tell yet for 99 more",
     firstTime: "We checked 99 more for the first time",
     changed: "We've changed how we check 99 of the earlier issues",
@@ -435,7 +484,9 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
           for (const t of continued) assert.ok(t.includes("Since your last health check"), `${deck}: the eyebrow on the continued slide`);
           const slide = [texts[at]!, ...continued].join("\n");
           const count = (needle: string) => slide.split(needle).length - 1;
-          for (const n of notes) assert.equal(count(NOTE_TEXT[n]), 1, `${deck}: ${n} once`);
+          for (const n of notes) assert.equal(count(NOTE_TEXT[n]), n === "twoNotes" ? 2 : 1, `${deck}: ${n} once`);
+          // The "Biggest moves" line names only the areas without a note of their own (786).
+          if (notes.includes("twoNotes")) assert.equal(count(`${domainLabel(areas[2]!)} 100 to 12.`), 1, `${deck}: the third area in its own note`);
           if (notes.includes("storage")) assert.equal(count("File storage:"), 1, `${deck}: storage once`);
           assert.equal(count("Some of the change in money can come from the business itself"), 1, `${deck}: the money line once`);
           assert.equal(count(longest), lists * listed, `${deck}: the titles shown are progressListed's`);
