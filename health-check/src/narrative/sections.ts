@@ -1,4 +1,4 @@
-import { compareWithBaseline, limitsReadAt, NOT_CHECKED_HEADING, progressDays, progressFigures, progressTitles, storageSentences, stricterHeading, worthFigures, type Progress } from "../progress/compare.ts";
+import { compareWithBaseline, limitsReadAt, NOT_CHECKED_HEADING, progressDays, progressFigures, progressTitles, storageSentences, stricterHeading, unscoredMoveOf, worthFigures, type Progress } from "../progress/compare.ts";
 import { passedOnMerit } from "../domains/scoring.ts";
 import { readFromNameNote } from "../connect/stage-outcomes.ts";
 import { factsText, type FactsSummary } from "../facts/summary.ts";
@@ -965,6 +965,9 @@ export function buildReport(all: ReportInput): BuiltReport {
       { runId: first.input.run.id, asOf: first.input.run.asOf, findings: first.teamFindings, scores: first.input.scores ?? [], overall: first.overall, value: first.value, limitsReadAt: limitsReadAt(first.input.run, first.input.limitsReadAt), ...(input.baseline.carried ? { carried: input.baseline.carried } : {}), metrics: first.input.metrics, ...(first.input.rules ? { rulesRun: first.input.rules.rulesRun } : {}) },
       { runId: run.id, asOf: run.asOf, findings: team, scores, overall, value, limitsReadAt: limitsReadAt(run, input.limitsReadAt), ownCalls: run.budget.callsMade, asRead: effective.findings, checkedByCode: checkedByCode(run) },
     );
+    // Where the score-moved note prints, decided once, so the slide and the number check make the same room (DECISIONS.md 782).
+    const unscoredMove = unscoredMoveOf(progress, input.baseline, team);
+    if (unscoredMove) progress = { ...progress, unscoredMove };
   }
   // Every compared figure comes from deals, which a set-up review never reads.
   const comparisons = isSetupReview(run) ? [] : compareRun({

@@ -3,7 +3,7 @@ import { findingId } from "../engine/evaluate.ts";
 import type { OverallScore } from "../domains/scoring.ts";
 import type { ValueModel } from "../value/model.ts";
 import { apiLimitsExtractor } from "../extract/integrations.ts";
-import { UNSCORED_RULES } from "../domains/scoring.ts";
+import { UNSCORED_RULES, unscoredVersion } from "../domains/scoring.ts";
 import { changedAcross, foundByStricter, issueUnder, passedOnlyByChange, passedUnder, wentBack } from "../engine/loosened.ts";
 import { said, type Said } from "../engine/org-words.ts";
 
@@ -77,6 +77,11 @@ export type Progress = {
    */
   carried?: Record<string, number>;
   areas: Array<{ domain: string; before: number | null; after: number | null }>;
+  /**
+   * The area the owner's approved score-moved note follows (DECISIONS.md 780), set by buildReport only where the note
+   * prints, so the slide and the number check count the same notes (782). Absent otherwise, and on a comparison stored before it.
+   */
+  unscoredMove?: string;
   /** Storage then and now (DECISIONS.md 500). Null when this run has no storage finding, so nothing is said. */
   storage: StorageProgress | null;
 };
@@ -432,12 +437,66 @@ const comparedStorage = (p: Progress): StorageChange[] => (p.storage && "compare
 
 /** How many of each list the progress page names. The rest are counted, so the count is a figure too. */
 export const PROGRESS_LISTED = 5;
+/** How many moved areas the slide's "Biggest moves" line names. */
+export const BIGGEST_MOVES = 4;
+
+/** The areas whose score moved, the largest move first. */
+export const movedAreas = (p: Pick<Progress, "areas">): Progress["areas"] =>
+  p.areas.filter((a) => a.before !== null && a.after !== null && a.before !== a.after).sort((a, b) => Math.abs(b.after! - b.before!) - Math.abs(a.after! - a.before!));
+
 /**
- * How many a deck's progress page names in this report. Its storage sentences
- * take the room of a rule a list, so the full report's slide holds its fullest
- * case (DECISIONS.md 501): what is left out is counted and in the raw notes.
+ * Whether an area's score in the earlier run counted a finding of a rule that this run reads at a version shown and
+ * not scored (UNSCORED_VERSIONS, 778): the one case where the approved score-moved note is true (DECISIONS.md 780).
+ * Not the reverse (scored again), nor a check changed another way (the lead journey's), nor one counted for the first time.
  */
-export const progressListed = (p: Progress): number => (p.storage ? PROGRESS_LISTED - 1 : PROGRESS_LISTED);
+export function noLongerScoredIn(earlier: { findings: Finding[]; scores?: Score[] | null } | null | undefined, now: Finding[], domain: string): boolean {
+  const score = earlier?.scores?.find((s) => s.domain === domain);
+  if (!earlier || score?.status !== "measured") return false;
+  const counted = new Set(score.findingIds);
+  const scoredThen = new Set(earlier.findings.filter((f) => counted.has(f.id) && !unscoredVersion(f)).map((f) => f.ruleId));
+  return now.some((f) => f.domain === domain && scoredThen.has(f.ruleId) && unscoredVersion(f));
+}
+
+/** The area among those the slide names that the score-moved note is true of, if any (DECISIONS.md 780). */
+export const unscoredMoveOf = (p: Progress, earlier: Parameters<typeof noLongerScoredIn>[0], now: Finding[]): string | undefined =>
+  movedAreas(p).slice(0, BIGGEST_MOVES).find((a) => noLongerScoredIn(earlier, now, a.domain))?.domain;
+
+/**
+ * How much room the notes under the slide's lists take, besides the line on money it always carries: one for the
+ * biggest moves, the score-moved sentence after them, can't tell and first time; two for the changed checks, the
+ * stricter checks and storage (one paragraph for both kinds), which run to two lines or more.
+ */
+export function progressNoteWeight(p: Progress): number {
+  const one = [movedAreas(p).length, p.unscoredMove ? 1 : 0, p.unknown.length, p.newlyMeasured?.length ?? 0].filter((n) => n > 0).length;
+  const two = [p.ruleChanged?.length ?? 0, p.stricter?.length ?? 0, p.storage ? 1 : 0].filter((n) => n > 0).length;
+  return one + 2 * two;
+}
+
+/** How many lists the slide shows, each in its own column (DECISIONS.md 782): Fixed, Still open, New since then and Not checked this time, where not empty. */
+export const progressColumns = (p: Progress): number => [p.fixed, p.remaining, p.added, p.notRunNow ?? []].filter((l) => l.length > 0).length;
+
+/**
+ * Titles a list shows on the full report's slide, the tighter deck, by the notes' weight (index), with three columns
+ * and with four. Measured by laying the slide out at its fullest for every set of notes (DECISIONS.md 782): every list
+ * longer than it shows, every title the longest a finding has on the synthetic org (81 characters), every note at its
+ * longest wording, the smallest a set of that weight holds. From weight 9 with three columns and 8 with four, not one
+ * title a list fits; 1 is the floor, and the carry-over moves the rest of the slide on.
+ */
+const LISTED_BY_WEIGHT: Readonly<Record<3 | 4, readonly number[]>> = {
+  3: [5, 5, 5, 4, 4, 3, 2, 1, 1, 1, 1],
+  4: [5, 4, 3, 3, 2, 2, 1, 1, 1, 1, 1],
+};
+
+/**
+ * How many titles a deck's progress page names of each list in this report; what is left out is counted and in the
+ * raw notes. Its one source, read by the slide and the number check alike, so they always agree (DECISIONS.md 782).
+ * Never more than before 782 (one fewer with storage, 501), so a slide that held then reads as it did.
+ */
+export function progressListed(p: Progress): number {
+  const before = p.storage ? PROGRESS_LISTED - 1 : PROGRESS_LISTED;
+  const table = LISTED_BY_WEIGHT[progressColumns(p) > 3 ? 4 : 3];
+  return Math.min(before, table[Math.min(progressNoteWeight(p), table.length - 1)]!);
+}
 
 /** Every figure a page about progress quotes, for the number check. */
 export function progressFigures(p: Progress): number[] {
