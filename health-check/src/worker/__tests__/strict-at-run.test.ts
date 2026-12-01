@@ -223,6 +223,15 @@ describe("a shadow that failed, or none at all (DECISIONS.md 812)", () => {
     assert.deepEqual(lines, []);
   });
 
+  test("counts the console couldn't read are never the record: the file is kept, and the record says \"invalid\" as its line does", () => {
+    const lines: string[] = [];
+    const dir = mkdtempSync(join(tmpdir(), "hc-shadow-row-"));
+    const record = keepStrictShadow(dir, "hc-run", { ok: true, shadow: { ...hostileShadow, checked: -1 } }, (l) => lines.push(l), undefined, AT);
+    assert.deepEqual(record, { version: 1, at: AT, failed: "invalid" });
+    assert.match(lines.at(-1)!, /couldn't be recorded on the run \(invalid\)/);
+    assert.ok(readFileSync(join(dir, STRICT_SHADOW_FILE), "utf8").length > 0);
+  });
+
   test("a shadow that couldn't be kept: the record says the word the line says; counts already said stay the record", () => {
     const lines: string[] = [];
     const broken = { ok: true as const, shadow: { ...hostileShadow, checked: 1n as unknown as number } };
