@@ -11,6 +11,7 @@ import { ALL_MODULES } from "../index.ts";
 import { runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers } from "../../testing/replay.ts";
 import type { Finding } from "../../schemas/index.ts";
+import { progressFigures, progressListed } from "../../progress/compare.ts";
 
 // A mixed chain (DECISIONS.md 781): a health check made before 781 with every switch off (rule set 2026.11-m3,
 // stuck-in-stage scored at version 2, the lead journey's two checks at their earlier versions, and neither the lead
@@ -72,6 +73,25 @@ describe("a run made before 781, switches off, then a re-check now (decision 781
     const notes = JSON.stringify(report.outputs);
     assert.match(notes, /Checked for the first time \(\d+\), so not counted as new/);
     assert.match(notes, /Passing since we changed the check \(\d+\), so not counted as fixed/);
+  });
+
+  // With 782's slide: the score-moved note on this chain is decided once, and the slide shows the titles the number
+  // check's overflow figures leave out (DECISIONS.md 782, 785).
+  test("the score-moved note's area is the one progressListed makes room for, and the slide shows the titles it counts", () => {
+    assert.equal(p.unscoredMove, "current_pipeline");
+    const listed = progressListed(p);
+    assert.ok(p.remaining.length > listed, `a list longer than it shows: ${p.remaining.length} still open, ${listed} shown`);
+    const html = progressPage(renderContext(loaded.pseudonyms, "GBP", false), report);
+    for (const [title, items] of [["Fixed", p.fixed], ["Still open", p.remaining], ["New since then", p.added]] as const) {
+      if (!items.length) continue;
+      const ul = new RegExp(`<h3>${title} \\(${items.length}\\)</h3><ul>(.*?)</ul>`).exec(html)![1]!;
+      const shown = ul.split("<li>").length - 1 - (items.length > listed ? 1 : 0);
+      assert.equal(shown, Math.min(listed, items.length), title);
+      if (items.length > listed) {
+        assert.ok(ul.includes(`And ${items.length - listed} more in the raw notes.`), title);
+        assert.ok(progressFigures(p).includes(items.length - listed), title);
+      }
+    }
   });
 
   test("the lead journey's changed checks are open as before, never fixed or new", () => {
