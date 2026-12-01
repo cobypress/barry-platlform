@@ -14,6 +14,7 @@ import type { Finding, Run } from "../../schemas/index.ts";
 import { CHANGED, hasLoosened, hasTightened } from "../../engine/loosened.ts";
 import { compareWithBaseline, firstKinds, firstTimeNote, progressFigures, type Progress, type ProgressSide } from "../compare.ts";
 import { checkNumbers } from "../../numbercheck/index.ts";
+import { findingId } from "../../engine/evaluate.ts";
 import { micrositePages, pageText } from "../../microsite/pages.ts";
 
 // Decision 809: where the later run has an issue for a rule and every finding the earlier run holds for it is not
@@ -208,5 +209,74 @@ describe("what moves and what doesn't, at the comparison (decision 809)", () => 
     assert.equal(firstTimeNote(mixed), COULD(3));
     assert.deepEqual(firstKinds(mixed).map((k) => k.length), [2, 1]);
     assert.ok(progressFigures(mixed).includes(3) && progressFigures(mixed).includes(2) && progressFigures(mixed).includes(1));
+  });
+});
+
+// Decision 811 (3): on a run our code checks, a rule every earlier finding of which was not measurable, some of whose
+// issues now rest on a metric the earlier run couldn't split (756) and some not, is listed once, carrying every issue.
+describe("a rule found for the first time on two paths is listed once (decision 811)", () => {
+  const RULE = "pipe.segment-divergence";
+  const METRIC = "historic.win_rate";
+  const UNSPLIT = "Salesforce's setting can't tell lost from no decision for: Closed Lost, Closed No Decision. If you tell us which each is, your next health check can measure this.";
+  const REASONS = [UNSPLIT, "Too few closed deals to compare."];
+
+  test("at the comparison: once, every finding id in the order found, the first entry's title, counted once", () => {
+    const subj = (label: string) => ({ type: "owner", label });
+    const issue = (id: string, title: string, subjects: Array<{ type: string; label: string }>): Finding =>
+      ({ id, ruleId: RULE, domain: "pipeline", status: "issue", ruleVersion: 1, title, facts: {}, subjects }) as unknown as Finding;
+    const k1 = issue(findingId(RULE, `${METRIC}:owner:Team A`), "Keyed A", [subj("Team A")]);
+    const other = issue("f-000000000002", "Other", []);
+    const k2 = issue(findingId(RULE, `${METRIC}:owner:Team B`), "Keyed B", [subj("Team B")]);
+    const side = (runId: string, findings: Finding[], more: Partial<ProgressSide> = {}): ProgressSide =>
+      ({ runId, asOf: "2026-10-31T12:00:00.000Z", findings, scores: [], overall: { status: "not_measurable" }, value: { currency: "GBP", total: { expected: 0 } }, limitsReadAt: null, ...more }) as unknown as ProgressSide;
+    for (const reason of REASONS) {
+      const then = [{ id: "f-000000000001", ruleId: RULE, domain: "pipeline", status: "not_measurable", notMeasurableReason: reason, ruleVersion: 1, title: "Then", facts: {}, subjects: [] } as unknown as Finding];
+      const metrics = [{ id: METRIC, status: "not_measurable", reason: UNSPLIT }] as unknown as ProgressSide["metrics"];
+      const p = compareWithBaseline(side("a", then, { metrics }), side("b", [k1, other, k2], { checkedByCode: true }));
+      assert.deepEqual(p.newlyMeasured, [{ ruleId: RULE, title: "Keyed A", findingIds: [k1.id, other.id, k2.id] }], reason);
+      assert.deepEqual(p.unmeasuredBefore, [RULE]);
+      assert.deepEqual(firstKinds(p).map((k) => k.length), [0, 1]);
+      assert.equal(firstTimeNote(p), COULD(1));
+      assert.ok(!progressFigures(p).includes(2), "no figure of two");
+      assert.deepEqual(p.added, []);
+      // Only the metric-keyed issues: one entry, as before.
+      const keyedOnly = compareWithBaseline(side("a", then, { metrics }), side("b", [k1, k2], { checkedByCode: true }));
+      assert.deepEqual(keyedOnly.newlyMeasured, [{ ruleId: RULE, title: "Keyed A", findingIds: [k1.id, k2.id] }]);
+    }
+  });
+
+  test("through the report on an automatic re-check: n = 1 in the note, one line under one heading, the scan's result counting it once", () => {
+    const seg = recorded.filter((f) => f.ruleId === RULE && f.status === "issue");
+    assert.equal(seg.length, 3, "the recording's three win-rate segments");
+    // The third stands on no metric's key: an issue of the same rule that 756's path doesn't take.
+    const nowFindings = recorded.map((f) => (f.id === seg[2]!.id ? ({ ...f, id: "f-000000000099" } as Finding) : f));
+    const ids = [seg[0]!.id, seg[1]!.id, "f-000000000099"];
+    for (const reason of REASONS) {
+      const thenFindings = recorded.flatMap((f) => (f.ruleId !== RULE ? [f] : f.id === seg[0]!.id ? [{ ...f, status: "not_measurable", notMeasurableReason: reason } as Finding] : []));
+      const metrics = loaded.input.metrics.map((m) => (m.id === METRIC ? ({ ...m, status: "not_measurable", reason: UNSPLIT } as unknown as typeof m) : m));
+      const baseline: ReportInput = { ...loaded.input, run: { ...run, id: "hc-2026-10-01-then" }, findings: thenFindings, metrics, scores: scoreDomains(run.modules, thenFindings), baseline: null };
+      const report = buildReport({ ...loaded.input, run: { ...run, reviewMode: "automatic", id: "hc-2026-11-01-now", baselineRunId: baseline.run.id }, findings: nowFindings, scores: scoreDomains(run.modules, nowFindings), baseline });
+      const p = report.progress!;
+      const mine = p.newlyMeasured!.filter((c) => c.ruleId === RULE);
+      assert.equal(mine.length, 1, reason);
+      assert.deepEqual(mine[0]!.findingIds, ids);
+      // The first entry's title: its first issue's, as the report names it for the team.
+      const title = report.teamFindings.find((f) => f.id === seg[0]!.id)!.title;
+      assert.equal(mine[0]!.title, title);
+      assert.ok(!p.added.some((c) => c.ruleId === RULE));
+      const n = p.newlyMeasured!.length;
+      assert.equal(n, 1, "this rule alone is found for the first time");
+      assert.deepEqual(firstOf(notesOf(report)), [COULD(1)]);
+      const body = rawNotes(report).body;
+      const listed = under(body, MEASURED_HEADING(p.unmeasuredBefore!.length))!;
+      assert.equal(listed.filter((l) => l === title).length, 1, "its title once under its heading");
+      assert.equal(body.split(title).length - 1, 1, "and once in the notes");
+      assert.equal(listed.length + (under(body, CHECKED_HEADING(n - p.unmeasuredBefore!.length)) ?? []).length, n);
+      numbersPass(report);
+      const result = buildPulseResult(report);
+      const counted = new Set([...p.remaining, ...p.added].map((c) => c.ruleId));
+      assert.equal(result.counts.firstChecked, new Set(p.newlyMeasured!.map((c) => c.ruleId).filter((id) => !counted.has(id))).size);
+      assert.ok(n > 0 && !p.newlyMeasured!.some((c, i) => p.newlyMeasured!.findIndex((x) => x.ruleId === c.ruleId) !== i), "no rule twice");
+    }
   });
 });

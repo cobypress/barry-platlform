@@ -327,11 +327,18 @@ export function compareWithBaseline(baseline: ProgressSide, current: ProgressSid
     }
     // Issues resting on a figure the earlier run couldn't measure for want of the closed stages' meaning (756) stand apart; the rest go on as before.
     const unlocked = unmeasuredThen.length ? raised.filter((f) => restsOnUnmeasured(f, unmeasuredThen, asRead)) : [];
-    if (unlocked.length) newlyMeasured.push(change(ruleId, unlocked));
+    const unlockedChange = unlocked.length ? change(ruleId, unlocked) : null;
+    if (unlockedChange) newlyMeasured.push(unlockedChange);
     const nowIssues = raised.filter((f) => !unlocked.includes(f));
     if (!nowIssues.length) continue;
+    // A rule is listed once (DECISIONS.md 811): where its metric-keyed issues are already there, the rest join that
+    // entry, every id in the order found, so the note, both headings and the pulse count it once.
+    const firstTime = (issues: Finding[]): void => {
+      if (unlockedChange) unlockedChange.findingIds = raised.filter((f) => unlocked.includes(f) || issues.includes(f)).map((f) => f.id);
+      else newlyMeasured.push(change(ruleId, issues));
+    };
     // New only if the earlier run checked the rule, as the portal's alerts decide (DECISIONS.md 661, 673).
-    if ((MEASURED_LATER.has(ruleId) && !then.some((f) => f.status === "passed")) || (current.checkedByCode === true && unsplitThen(then))) newlyMeasured.push(change(ruleId, nowIssues));
+    if ((MEASURED_LATER.has(ruleId) && !then.some((f) => f.status === "passed")) || (current.checkedByCode === true && unsplitThen(then))) firstTime(nowIssues);
     // Passed or unmeasured then, raised now across a version declared as changed (778): open, never new, nothing said.
     else if (then.length > 0 && then.every((p) => (p.status === "passed" || p.status === "not_measurable") && nowIssues.every((i) => changedAcross(ruleId, p.ruleVersion, i.ruleVersion)))) changedBack.push(change(ruleId, nowIssues));
     // Passed or unmeasured then under a newer version, raised now under an older one: the check came back, open, never
@@ -342,7 +349,7 @@ export function compareWithBaseline(baseline: ProgressSide, current: ProgressSid
     // Every earlier reading not measurable: the earlier run ran the check and couldn't make it, so the issue is found
     // for the first time, never new, on every kind of run (DECISIONS.md 809). Last, so nothing already not new moves,
     // and a rule with any earlier issue or pass, even beside unmeasured segments, compares as before.
-    else if (allUnmeasured(then)) newlyMeasured.push(change(ruleId, nowIssues));
+    else if (allUnmeasured(then)) firstTime(nowIssues);
     else added.push(change(ruleId, nowIssues));
   }
   const domains = [...new Set([...baseline.scores, ...current.scores].map((s) => s.domain))];
