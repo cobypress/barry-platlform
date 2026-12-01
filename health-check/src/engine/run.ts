@@ -1,6 +1,6 @@
 import { withRunOrgWords } from "./org-words.ts";
 import { NAMED_VALUES_FILE, NOT_FIGURES_FILE } from "./named.ts";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { BUDGET_DEFAULTS, RULE_SET_VERSION, SF_DEFAULTS } from "../config.ts";
@@ -143,7 +143,17 @@ export function assertOutsideGit(path: string): void {
 
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 
-const writeJson = (path: string, value: unknown): void => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+// Written beside and renamed over, so a delivery killed mid-write leaves the last whole file, never a cut one the
+// next delivery can't parse (run.json, the pseudonym map: DECISIONS.md 792).
+const writeJson = (path: string, value: unknown): void => {
+  const writing = `${path}.${process.pid}.writing`;
+  try {
+    writeFileSync(writing, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+    renameSync(writing, path);
+  } finally {
+    rmSync(writing, { force: true });
+  }
+};
 const readJson = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8")) as T;
 
 export class FilePartialStore implements PartialStore {

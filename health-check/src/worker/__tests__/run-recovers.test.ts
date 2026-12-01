@@ -1,12 +1,14 @@
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { keepRuleChanges } from "../../render/render-run.ts";
+import { RULE_CHANGES_FILE } from "../../progress/compare.ts";
 import { join } from "node:path";
 import { loadRecording, ReplayTransport } from "../../testing/replay.ts";
 import { createJobHandler } from "../worker.ts";
 import { runsInHand, stopLine } from "../../cli/worker.ts";
-import { baseDeps, INTAKE, RUN_ID, runInput, syntheticConnection } from "./helpers.ts";
+import { baseDeps, INTAKE, RUN_ID, runInput, syntheticConnection, temp } from "./helpers.ts";
 
 // Decision 792, replaying 1 December 2026: a deploy killed the worker with a
 // run in analysis; the new process found the old lock's pid alive (another
@@ -100,5 +102,25 @@ describe("the stop line names the runs in hand (792)", () => {
     const { handler, inHand } = runsInHand(async () => Promise.reject(new Error("boom")));
     await assert.rejects(handler({ kind: "run", runId: RUN_ID }, { final: false }), /boom/);
     assert.deepEqual(inHand(), []);
+  });
+});
+
+describe("what a redelivery reads back is never left cut by a kill (792)", () => {
+  // A file renamed over gets a new inode; one rewritten in place keeps its own and can be cut part-way.
+  test("run.json is written beside and renamed over", async () => {
+    const { deps, handle } = await leftMidAnalysis();
+    const file = join(deps.runsDir, RUN_ID, "run.json");
+    const before = statSync(file).ino;
+    assert.equal((await handle(job, last)).outcome, "done");
+    assert.notEqual(statSync(file).ino, before);
+    assert.deepEqual(readdirSync(join(deps.runsDir, RUN_ID)).filter((f) => f.endsWith(".writing")), []);
+  });
+
+  test("the rule changes a run carries are written beside and renamed over", () => {
+    const dir = temp();
+    keepRuleChanges(dir, { "rule-a": 1 });
+    const before = statSync(join(dir, RULE_CHANGES_FILE)).ino;
+    keepRuleChanges(dir, { "rule-a": 2 });
+    assert.notEqual(statSync(join(dir, RULE_CHANGES_FILE)).ino, before);
   });
 });
