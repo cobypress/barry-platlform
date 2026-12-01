@@ -795,9 +795,44 @@ const stuckInStageUnscored: Rule = {
     // Always a pass (DECISIONS.md 778, option (a)): it never asserts a fault, so it is no issue in any count, list, plan,
     // ticket file, alert or comparison, and carries no deal list. Its own words say what the figure can't show.
     const note = read.hits > 0 ? said` Some open deals are usually past this point, because the deals still open at any moment tend to be the slower ones. Whether this share is a problem depends on what is normal for these stages, which we can't tell from it.` : said``;
-    return { outcome: "pass", summary: said`${lead}${leftOut}${note}`, evidence, segmentsChecked: read.segmentsChecked, facts };
+    // The deals past the line, for the workbook's "For review" sheet (DECISIONS.md 780), never an issue's list, each
+    // deal's time against its line as reviewTimes says them. The line is the owner's approved wording, 27 November 2026.
+    const rows = reviewRows(deals.filter(isPast), days, (d) => lines.get(d.StageName)!);
+    const review = rows.length ? { review: { object: "Opportunity" as const, rows } } : {};
+    return { outcome: "pass", summary: said`${lead}${leftOut}${note}`, evidence, segmentsChecked: read.segmentsChecked, facts, ...review };
   },
 };
+
+/** A figure on the "For review" sheet with its unit: en-GB thousands separators, one decimal at most, "1 hour" and "1 day". */
+const reviewFigure = (x: number, hours: boolean): string => `${x.toLocaleString("en-GB", { maximumFractionDigits: 1 })} ${hours ? (x === 1 ? "hour" : "hours") : x === 1 ? "day" : "days"}`;
+
+/**
+ * A deal's time in its stage and its stage's line, both in days, as the "For review" sheet says them (DECISIONS.md 780,
+ * 782), and whether they read apart. The line is rounded up, so "ended within" stays true: in whole hours under a day
+ * and never 0 (under an hour it is 1 hour, as 776's lines are), in days to one decimal otherwise. The deal's time is
+ * rounded down: in days to one decimal once it is a day or more, even where the line is in hours (never "1488 hours"),
+ * in whole hours under a day. They read apart only where the deal's, as printed, is longer than the line's, as printed,
+ * compared in one unit: hours where either is said in hours.
+ */
+export function reviewTimes(dealDays: number, lineDays: number): { time: string; line: string; apart: boolean } {
+  const lineInHours = lineDays < 1;
+  const line = lineInHours ? Math.max(1, Math.ceil(lineDays * 24)) : Math.ceil(lineDays * 10) / 10;
+  const timeInHours = dealDays < 1;
+  const time = timeInHours ? Math.floor(dealDays * 24) : Math.floor(dealDays * 10) / 10;
+  const inHours = (x: number, hours: boolean): number => (hours ? x : x * 24);
+  const apart = lineInHours || timeInHours ? inHours(time, timeInHours) > inHours(line, lineInHours) : time > line;
+  return { time: reviewFigure(time, timeInHours), line: reviewFigure(line, lineInHours), apart };
+}
+
+/** The "For review" sheet's rows: each deal past its line whose time reads apart from the line, in the approved words. */
+export const reviewRows = <D extends { Id: string; StageName: string }>(deals: D[], days: (d: D) => number, line: (d: D) => number): Array<{ id: string; line: string }> =>
+  deals.flatMap((d) => {
+    const t = reviewTimes(days(d), line(d));
+    return t.apart ? [{ id: d.Id, line: stuckLine(d.StageName, t.time, t.line) }] : [];
+  });
+
+/** A deal's line on the "For review" sheet, as the owner approved it on 27 November 2026 (DECISIONS.md 780). */
+export const stuckLine = (stage: string, time: string, line: string): string => `In ${stage} for ${time}, where about three quarters of won deals' stays there ended within ${line}`;
 
 /** Current pipeline with HC_STUCK_UNSCORED on (DECISIONS.md 778): cur.stuck-in-stage at version 4, in version 2's place. */
 export const currentPipelineUnscoredModule: DomainModule = {

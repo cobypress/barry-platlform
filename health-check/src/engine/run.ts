@@ -498,7 +498,7 @@ async function runHealthCheckWithin(options: RunOptions): Promise<RunResult> {
   await saveRun();
   const output = analyseRun(dir, run, calibration, modules, extracts, options.answers ?? [], options.knownModules ?? ALL_MODULES, options.gated === true, options.stageNames === true, options.stageNamesModel === true, options.areaReasons === true, options.leadJourney === true, options.casePaths === true, options.stuckExpected === true, options.stuckUnscored === true);
   // Each issue's records by name, for the action lists. Beside the pseudonym map, not in checkpoints/.
-  writeJson(join(dir, ACTION_LISTS_FILE), buildActionLists(output.records, extracts, client.instanceUrl));
+  writeJson(join(dir, ACTION_LISTS_FILE), buildActionLists(output.records, extracts, client.instanceUrl, output.reviews));
   run.status = output.manualSteps.some((s) => s.status === "pending") ? "awaiting_manual" : "in_review";
   run.finishedAt = new Date().toISOString();
   await saveRun();

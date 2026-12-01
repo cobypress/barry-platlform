@@ -27,6 +27,12 @@ export type RecordList = {
   part?: { total: number; rest: string; label?: string };
 };
 
+/**
+ * Records a pass hands on for review, never as an issue (DECISIONS.md 780): ids only, each with its line in words
+ * that hold no name, for the action list workbook's "For review" sheet. Never counted, ticketed, planned or sent on.
+ */
+export type ReviewList = { object: ActionObject; rows: Array<{ id: string; line: string }> };
+
 export type IssueResult = {
   outcome: "issue";
   /** Tells apart several findings from one rule. Stable across runs. */
@@ -68,6 +74,8 @@ export type PassResult = {
   segmentExemptReason?: string;
   facts?: Record<string, number>;
   manualStepIds?: string[];
+  /** Only cur.stuck-in-stage version 4, behind HC_STUCK_UNSCORED (DECISIONS.md 780): its deals for the "For review" sheet. */
+  review?: ReviewList;
 };
 
 export type NotMeasurableResult = {

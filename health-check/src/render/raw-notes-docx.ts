@@ -1,4 +1,5 @@
 import { AlignmentType, BorderStyle, Document, Footer, HeadingLevel, Packer, PageNumber, Paragraph, ShadingType, Table, TableCell, TableRow, TextRun, WidthType } from "docx";
+import { FOR_REVIEW_NOTE, FOR_REVIEW_SHEET } from "../actions/index.ts";
 import { colour, font } from "../design/tokens.ts";
 import { currentBody, type BuiltReport } from "../narrative/sections.ts";
 import type { Pseudonymiser } from "../privacy/pseudonymiser.ts";
@@ -304,6 +305,8 @@ export function buildRawNotes(report: BuiltReport, pseudonyms: Pseudonymiser): N
       rawNotesOrder(findings.filter((f) => s.items.some((item) => item.id === f.id))).forEach((f) => {
         addFinding(notes, f, calibration.currency, ref(f.id));
         const records = report.input.recordCounts?.[f.id];
+        // The approved sheet name and note, word for word (DECISIONS.md 780): never "Records to fix", which is an issue's.
+        if (report.input.forReview?.includes(f.id)) notes.labelled(FOR_REVIEW_SHEET, FOR_REVIEW_NOTE);
         if (records) notes.labelled("Records to fix", `${records.total.toLocaleString("en-GB")}, ${records.rows < records.total ? `the first ${records.rows.toLocaleString("en-GB")} of them ` : ""}on sheet ${ref(f.id)} of the action lists`);
       });
     }

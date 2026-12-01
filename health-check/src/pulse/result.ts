@@ -26,8 +26,11 @@ export type PulseResult = {
    * `firstChecked`, `changed` and `stricter`: the rules open now that are neither still open nor new, each only when
    * there are some (DECISIONS.md 779): checked for the first time, open again because the check changed or went back
    * (`changedBack`), and found by a stricter check. With a baseline, openNow is stillOpen + new + these three.
+   * `notChecked`: the earlier run's open issues under rules this run didn't run (DECISIONS.md 780), only when there are
+   * some. openNow counts what this run found; these are listed apart and in no other count, so the earlier run's open
+   * issues are stillOpen + fixed + cantTell + notChecked (+ those whose check changed).
    */
-  counts: { openNow: number; fixed: number | null; stillOpen: number | null; new: number | null; cantTell: number | null; cantTellByKind?: Partial<Record<NotMeasurableKind, number>>; firstChecked?: number; changed?: number; stricter?: number };
+  counts: { openNow: number; fixed: number | null; stillOpen: number | null; new: number | null; cantTell: number | null; cantTellByKind?: Partial<Record<NotMeasurableKind, number>>; firstChecked?: number; changed?: number; stricter?: number; notChecked?: number };
   areas: Array<{ domain: string; label: string; now: number | null; before: number | null; notMeasurableKind?: NotMeasurableKind }>;
   newIssues: Array<{ title: string; severity: Finding["severity"]; area: string }>;
   fixed: Array<{ title: string; area: string }>;
@@ -47,7 +50,7 @@ function cantTellByKind(unknown: RuleChange[]): { cantTellByKind?: Partial<Recor
  * The open rules a comparison lists apart from still open and new (DECISIONS.md 779), by rule, each once: a rule can
  * be checked for the first time on one segment and still open or new on another, and is counted where it is open.
  */
-function openApart(p: Progress): { firstChecked?: number; changed?: number; stricter?: number } {
+function openApart(p: Progress): { firstChecked?: number; changed?: number; stricter?: number; notChecked?: number } {
   const counted = new Set([...p.remaining, ...p.added].map((c) => c.ruleId));
   const count = (list: RuleChange[] | undefined): number => {
     const ids = new Set((list ?? []).map((c) => c.ruleId).filter((id) => !counted.has(id)));
@@ -55,7 +58,8 @@ function openApart(p: Progress): { firstChecked?: number; changed?: number; stri
     return ids.size;
   };
   const [stricter, changed, firstChecked] = [count(p.stricter), count(p.changedBack), count(p.newlyMeasured)];
-  return { ...(firstChecked ? { firstChecked } : {}), ...(changed ? { changed } : {}), ...(stricter ? { stricter } : {}) };
+  const notChecked = new Set((p.notRunNow ?? []).map((c) => c.ruleId)).size;
+  return { ...(firstChecked ? { firstChecked } : {}), ...(changed ? { changed } : {}), ...(stricter ? { stricter } : {}), ...(notChecked ? { notChecked } : {}) };
 }
 
 /**
