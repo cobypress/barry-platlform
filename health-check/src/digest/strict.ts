@@ -276,7 +276,7 @@ export function strictScope(digest: RunDigest, report: BuiltReport, t: DigestTex
 }
 
 /** Whose a text is, for the shadow's references: its finding's rule, its metric, or the block. */
-function ownerOf(digest: RunDigest, report: BuiltReport, t: DigestText): string {
+export function ownerOf(digest: RunDigest, report: BuiltReport, t: DigestText): string {
   const at = t.at[0]!;
   if (t.path.startsWith("findings[].")) return digest.findings[at]!.ruleId;
   if (t.path.startsWith("metrics[].")) return digest.metrics[at]!.id;

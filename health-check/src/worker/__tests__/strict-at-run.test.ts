@@ -3,10 +3,21 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkedDigest } from "../../digest/checked.ts";
-import { linesOf, shadowLines, STRICT_SHADOW_FILE, type StrictShadow } from "../../digest/strict.ts";
+import { checkedDigest, digestTextsAt, marksOf, TEXT_SLOTS } from "../../digest/checked.ts";
+import { linesOf, ownerOf, shadowLines, STRICT_SHADOW_FILE, type StrictShadow } from "../../digest/strict.ts";
 import { MAX_SHADOW_OWNERS, OWNER_ID_MAX, shadowOwner, STRICT_KINDS } from "../../digest/strict-ids.ts";
+import { ADOPTION_METRIC_IDS } from "../../domains/adoption/index.ts";
+import { AI_METRIC_IDS } from "../../domains/configuration/ai.ts";
+import { DOCUMENTED_METRIC_IDS } from "../../domains/configuration/documented.ts";
+import { PROCESS_METRIC_IDS } from "../../domains/historic-pipeline/process.ts";
 import { ALL_MODULES } from "../../domains/index.ts";
+import { PATH_INSIGHTS_RULE } from "../../domains/scoring.ts";
+import { SERVICE_OPERATIONS_METRIC_IDS } from "../../domains/service/index.ts";
+import { INVESTMENT_METRIC_IDS } from "../../domains/utilisation/investment.ts";
+import { PILLARS } from "../../narrative/readiness.ts";
+import { buildReport } from "../../narrative/sections.ts";
+import { ACCOUNT_ENGAGEMENT_DOMAINS, CPQ_DOMAINS, SALES_CLOUD_DOMAINS, SERVICE_CLOUD_DOMAINS } from "../../schemas/common.ts";
+import { SURVEY_METRIC_IDS } from "../../survey/summary.ts";
 import { markSentence } from "../../engine/org-words.ts";
 import { automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { loadRecording, ReplayTransport } from "../../testing/replay.ts";
@@ -203,10 +214,29 @@ describe("the record is the log lines: made from one summary (DECISIONS.md 812)"
     assert.equal(lines[1], "Run hc-run: strict trace untraced by rule: other 6, dq.stale-leads 1.");
   });
 
-  test("every owner id of ours is named as it is: the fold moves no line today", () => {
-    const ours = [...ALL_MODULES.flatMap((m) => m.rules.map((r) => r.id)), ...hostileShadow.figures.map((f) => f.ruleId)];
-    for (const id of new Set(ours)) assert.equal(shadowOwner(id), id, id);
-    assert.ok(Math.max(...ours.map((id) => id.length)) <= OWNER_ID_MAX);
+  test("every owner the strict check can name is named as it is, past five run-wide blocks: the longest is 39 characters", () => {
+    // Every owner ownerOf can give: a finding's rule, a metric, a readiness pillar, an area, and each run-wide block by its path.
+    const digest = hostile.digest!;
+    const report = buildReport(base);
+    const rules = [...ALL_MODULES.flatMap((m) => m.rules.map((r) => r.id)), PATH_INSIGHTS_RULE];
+    const metrics = [...base.metrics.map((m) => m.id), ...AI_METRIC_IDS, ...ADOPTION_METRIC_IDS, ...DOCUMENTED_METRIC_IDS, ...INVESTMENT_METRIC_IDS, ...PROCESS_METRIC_IDS, ...SERVICE_OPERATIONS_METRIC_IDS, ...SURVEY_METRIC_IDS];
+    const readiness = Object.keys(PILLARS).map((k) => `readiness:${k}`);
+    const domains = [...SALES_CLOUD_DOMAINS, ...SERVICE_CLOUD_DOMAINS, ...CPQ_DOMAINS, ...ACCOUNT_ENGAGEMENT_DOMAINS, ...ALL_MODULES.map((m) => m.id), ...digest.areas.map((a) => a.domain)];
+    const areas = domains.map((d) => `areas:${d}`);
+    const perItem = /^(?:findings|metrics|areas)\[\]\.|^readiness\.pillars\[\]\.|^paths\.insights\[\]\./;
+    const runWide = Object.keys(TEXT_SLOTS).filter((p) => !perItem.test(p)).map((path) => ownerOf(digest, report, { path, at: [], text: "" }));
+    const ours = new Set([...rules, ...metrics, ...readiness, ...areas, ...runWide]);
+    assert.ok(metrics.length > 80 && readiness.length === 6 && runWide.length > 10, "each kind of owner is read");
+    // Every owner a real run's texts are given is among them.
+    for (const t of digestTextsAt(digest)) if (marksOf(digest, t) && t.text !== "") assert.ok(ours.has(ownerOf(digest, report, t)), ownerOf(digest, report, t));
+    // Five run-wide blocks have a capital in their path, and so are counted under "other" today (reported, DECISIONS.md 812 names them).
+    const folded = [...ours].filter((id) => shadowOwner(id) !== id).sort();
+    assert.deepEqual(folded, ["editionNote:text", "paths:notStated", "plan:hoursTotal", "value:currencyNote", "value:currencySuggested"]);
+    for (const id of ours) if (!folded.includes(id)) assert.equal(shadowOwner(id), id, id);
+    // The longest is a metric's: OWNER_ID_MAX keeps every one, with room.
+    const longest = [...ours].reduce((a, b) => (b.length > a.length ? b : a));
+    assert.deepEqual([longest, longest.length], ["historic.win_rate_including_no_decision", 39]);
+    assert.ok(longest.length <= OWNER_ID_MAX);
   });
 });
 

@@ -12,7 +12,12 @@ export type StrictKind = (typeof STRICT_KINDS)[number];
 
 /** A rule id, metric id or block owner as the shadow records it: ours, and never a figure or a word of the org's. */
 export const OWNER = /^[a-z]+(?:[.:#][a-z0-9_-]+)+$/;
-/** The longest owner id named: the longest of ours today is 39 characters (a test pins every rule id under it). */
+/**
+ * The longest owner id named. The longest of ours today is 39 characters, the
+ * metric "historic.win_rate_including_no_decision"; a test measures every owner
+ * the strict check can name (rule, metric, readiness, area and run-wide block)
+ * and pins that one.
+ */
 export const OWNER_ID_MAX = 64;
 /** The owner every id that isn't one of ours is counted under, never named. */
 export const OTHER_OWNER = "other";
