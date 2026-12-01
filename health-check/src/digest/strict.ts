@@ -30,12 +30,9 @@ export { NAMED_VALUES_FILE, type NamedValues } from "../engine/named.ts";
 /** The strict check's shadow counts, written by the worker. Run folder only: never in the digest, never stored, never shown. */
 export const STRICT_SHADOW_FILE = "strict-shadow.json";
 
-export const STRICT_KINDS = [
-  "title", "summary", "recommendation", "notMeasurableReason", "valueTexts", "hoursBasis", "fixPrompt",
-  "metricLabel", "metricDefinition", "metricAssumptions", "metricExclusions", "metricReason",
-  "readiness", "paths", "plan", "score", "value", "other",
-] as const;
-export type StrictKind = (typeof STRICT_KINDS)[number];
+// The kinds and the owner's shape live apart, with no imports, so the run row's schema can read them (DECISIONS.md 812).
+import { MAX_SHADOW_OWNERS, OTHER_OWNER, shadowOwner, STRICT_KINDS, type StrictKind } from "./strict-ids.ts";
+export { STRICT_KINDS, type StrictKind } from "./strict-ids.ts";
 
 /** One figure the strict check couldn't trace: the rule (or block), the kind of text, and the figure as written. Never an org word. */
 export type StrictUntraced = { ruleId: string; kind: StrictKind; figure: string };
@@ -279,7 +276,7 @@ export function strictScope(digest: RunDigest, report: BuiltReport, t: DigestTex
 }
 
 /** Whose a text is, for the shadow's references: its finding's rule, its metric, or the block. */
-function ownerOf(digest: RunDigest, report: BuiltReport, t: DigestText): string {
+export function ownerOf(digest: RunDigest, report: BuiltReport, t: DigestText): string {
   const at = t.at[0]!;
   if (t.path.startsWith("findings[].")) return digest.findings[at]!.ruleId;
   if (t.path.startsWith("metrics[].")) return digest.metrics[at]!.id;
@@ -377,24 +374,66 @@ export function strictShadow(digest: RunDigest, report: BuiltReport, set: Figure
 /** The kinds of text that count toward a hold: readiness and the path insights settle apart (742, 758). */
 const SETTLED_APART: ReadonlySet<StrictKind> = new Set(["readiness", "paths"]);
 
-/** A rule id, metric id or block owner as the shadow records it: ours, and never a figure or a word of the org's. */
-const OWNER = /^[a-z]+(?:[.:#][a-z0-9_-]+)+$/;
+
+/**
+ * What the shadow says, once (DECISIONS.md 775, 812): the counts, by kind; the
+ * untraced count by owner, each one of our ids or "other" (shadowOwner), most
+ * first then by id, at most MAX_SHADOW_OWNERS with the rest added into "other";
+ * what the current check masks; and whether the run would be held were strict
+ * enforced (its masks, readiness and path insights apart, added to the current
+ * check's, against the same ceiling). The log lines and the run's row are both
+ * made from this and nothing else, so they can't differ. Ids and counts only.
+ */
+export type ShadowSummary = {
+  checked: number;
+  untraced: number;
+  byKind: Partial<Record<StrictKind, { checked: number; untraced: number }>>;
+  byOwner: Array<{ id: string; untraced: number }>;
+  currentMasks: number | null;
+  wouldHold: boolean | null;
+};
+
+export function shadowSummary(s: StrictShadow, current?: { masks: number; held: string | null }): ShadowSummary {
+  const byKind: ShadowSummary["byKind"] = {};
+  for (const k of STRICT_KINDS) if (s.byKind[k]) byKind[k] = { checked: s.byKind[k]!.checked, untraced: s.byKind[k]!.untraced };
+  const counted = STRICT_KINDS.filter((k) => !SETTLED_APART.has(k)).reduce((n, k) => n + (s.byKind[k]?.untraced ?? 0), 0);
+  const tally = new Map<string, number>();
+  // An owner that doesn't look like one of our ids is counted, never named.
+  for (const f of s.figures) tally.set(shadowOwner(f.ruleId), (tally.get(shadowOwner(f.ruleId)) ?? 0) + 1);
+  const order = (a: { id: string; untraced: number }, b: { id: string; untraced: number }) => b.untraced - a.untraced || a.id.localeCompare(b.id);
+  let byOwner = [...tally].map(([id, untraced]) => ({ id, untraced })).sort(order);
+  if (byOwner.length > MAX_SHADOW_OWNERS) {
+    // The most named, short of one, and every other owner added into one "other", so the counts still add up.
+    const named = byOwner.filter((o) => o.id !== OTHER_OWNER);
+    const rest = named.slice(MAX_SHADOW_OWNERS - 1).reduce((n, o) => n + o.untraced, tally.get(OTHER_OWNER) ?? 0);
+    byOwner = [...named.slice(0, MAX_SHADOW_OWNERS - 1), { id: OTHER_OWNER, untraced: rest }].sort(order);
+  }
+  return {
+    checked: s.checked,
+    untraced: s.untraced,
+    byKind,
+    byOwner,
+    currentMasks: current ? current.masks : null,
+    wouldHold: current ? current.held !== null || current.masks + counted > HELD_FOR_US_MASKS : null,
+  };
+}
 
 /**
  * The shadow as the worker logs it (DECISIONS.md 775), for reading production
  * runs: what the strict check would mask, by kind; what the current check
- * masks; whether the run would be held were strict enforced (its masks added to
- * the current check's, against the same ceiling); and a second line of counts
- * by rule id. Ids and counts only: never a figure, a word of the org's or a name.
+ * masks; whether the run would be held were strict enforced; and a second line
+ * of counts by rule id. Ids and counts only: never a figure, a word of the
+ * org's or a name. Said from shadowSummary, as the run's row is (812).
  */
 export function shadowLines(runId: string, s: StrictShadow, current?: { masks: number; held: string | null }): string[] {
-  const kinds = STRICT_KINDS.filter((k) => s.byKind[k]?.untraced).map((k) => `${k} ${s.byKind[k]!.untraced}`);
-  const counted = STRICT_KINDS.filter((k) => !SETTLED_APART.has(k)).reduce((n, k) => n + (s.byKind[k]?.untraced ?? 0), 0);
-  const tail = current ? `; current check masks ${current.masks}; would hold: ${current.held !== null || current.masks + counted > HELD_FOR_US_MASKS ? "yes" : "no"}` : "";
-  const lines = [`Run ${runId}: strict trace would mask ${s.untraced} of ${s.checked} figures${kinds.length ? ` (${kinds.join(", ")})` : ""}${tail}.`];
-  const byRule = new Map<string, number>();
-  // An owner that doesn't look like one of our ids is counted, never named.
-  for (const f of s.figures) byRule.set(OWNER.test(f.ruleId) ? f.ruleId : "other", (byRule.get(OWNER.test(f.ruleId) ? f.ruleId : "other") ?? 0) + 1);
-  if (byRule.size > 0) lines.push(`Run ${runId}: strict trace untraced by rule: ${[...byRule].sort(([a, x], [b, y]) => y - x || a.localeCompare(b)).map(([id, n]) => `${id} ${n}`).join(", ")}.`);
+  return linesOf(runId, shadowSummary(s, current));
+}
+
+/** The two lines, from the summary alone. */
+export function linesOf(runId: string, m: ShadowSummary): string[] {
+  const kinds = STRICT_KINDS.filter((k) => m.byKind[k]?.untraced).map((k) => `${k} ${m.byKind[k]!.untraced}`);
+  const tail = m.currentMasks !== null ? `; current check masks ${m.currentMasks}; would hold: ${m.wouldHold ? "yes" : "no"}` : "";
+  const lines = [`Run ${runId}: strict trace would mask ${m.untraced} of ${m.checked} figures${kinds.length ? ` (${kinds.join(", ")})` : ""}${tail}.`];
+  if (m.byOwner.length > 0) lines.push(`Run ${runId}: strict trace untraced by rule: ${m.byOwner.map(({ id, untraced }) => `${id} ${untraced}`).join(", ")}.`);
   return lines;
 }

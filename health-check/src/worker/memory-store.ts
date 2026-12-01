@@ -10,6 +10,7 @@ import { unstorableAt } from "./inventory.ts";
 import { Run, type BenchmarkRow, type Calibration, type ConnectLink, type Metric, type Release, type ReportSection } from "../schemas/index.ts";
 import { assertChecks, CONSOLE_CHECKS } from "./console-checks.ts";
 import { WorkerAtRun } from "./at-run.ts";
+import { StrictShadowAtRun } from "./strict-at-run.ts";
 import { PULSE_HOLD_REASONS, readLosses, type RunLosses } from "./release.ts";
 import { CODE_CLEARED_BY, pulseShowAudit, pulseShowRefusal, type KeptPulse } from "./postgres-store.ts";
 import { storedFromRow, waitingRow, type ConsoleSummariesRow, type SummariesToSave } from "../handbook/summary-row.ts";
@@ -351,6 +352,18 @@ export class MemoryWorkerStore implements WorkerStore {
     if (!this.workerColumn || !this.runs.has(runId)) return false;
     // Held to the schema the console reads, as the Postgres store's write is.
     this.workerAtRun.set(runId, WorkerAtRun.parse(structuredClone(worker)));
+    return true;
+  }
+
+  /** Each run's strict shadow at its last delivery that worked one out (DECISIONS.md 812), apart from `writes`, as the worker's. */
+  readonly strictShadowAtRun = new Map<string, StrictShadowAtRun>();
+  /** False: a console without the "strictShadow" column, as the Postgres store finds 42703. */
+  strictShadowColumn = true;
+
+  async recordRunStrictShadow(runId: string, record: StrictShadowAtRun): Promise<boolean> {
+    if (!this.strictShadowColumn || !this.runs.has(runId)) return false;
+    // Held to the schema the console reads, as the Postgres store's write is.
+    this.strictShadowAtRun.set(runId, StrictShadowAtRun.parse(structuredClone(record)));
     return true;
   }
 

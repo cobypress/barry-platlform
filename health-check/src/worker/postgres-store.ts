@@ -18,6 +18,7 @@ import { Interview } from "../interviews/questions.ts";
 import { BenchmarkRow, HeadcountBand, Industry } from "../schemas/benchmark.ts";
 import { storedFromRow, waitingRow, type ConsoleSummariesRow, type StoredSummaries } from "../handbook/summary-row.ts";
 import { WorkerAtRun } from "./at-run.ts";
+import { StrictShadowAtRun } from "./strict-at-run.ts";
 import { PULSE_HOLD_REASONS, readLosses, SHOWABLE_PULSE_HOLDS, type PulseHoldReason, type RunLosses } from "./release.ts";
 import { Calibration, ConnectLink, ManualAnswer, NumberOverride, ReportSection, Run, SectionVersion, type Finding, type ManualStep, type Metric, type Score } from "../schemas/index.ts";
 import {
@@ -478,6 +479,10 @@ export const RUN_WORKER_MIGRATION = "20261221_health_check_run_worker.sql";
  * the run writes ever names it (DECISIONS.md 774).
  */
 export const RUN_WORKER_SQL = `UPDATE "HealthCheckRun" SET "worker" = $2::jsonb WHERE "id" = $1`;
+/** The console's migration adding HealthCheckRun's "strictShadow" column (DECISIONS.md 812). */
+export const RUN_STRICT_SHADOW_MIGRATION = "20261223_health_check_run_strict_shadow.sql";
+/** As RUN_WORKER_SQL: one statement of its own, outside every transaction, naming only the new column. */
+export const RUN_STRICT_SHADOW_SQL = `UPDATE "HealthCheckRun" SET "strictShadow" = $2::jsonb WHERE "id" = $1`;
 /** The most steps a delivery's row keeps: well inside the migration's 32 KB CHECK (about 95 bytes a step). */
 export const MAX_DELIVERY_STEPS = 100;
 /** The row that stands for the steps a capped delivery left out: their time and calls added up, and how many. */
@@ -1348,6 +1353,32 @@ export class PostgresWorkerStore implements WorkerStore {
           code === "42703"
             ? `The console's HealthCheckRun table has no "worker" column yet, so runs don't record this worker's switches and build. Apply the console's ${RUN_WORKER_MIGRATION} migration.`
             : `A run's record of this worker's switches and build couldn't be saved (SQLSTATE ${code}), so runs may not show them; each run goes on as before.`,
+        );
+      }
+      return false;
+    }
+  }
+
+  #saidStrictShadow = new Set<string>();
+
+  /**
+   * DECISIONS.md 812, as recordRunWorker: checked against the schema the console
+   * reads before it's sent, any error said by its SQLSTATE alone, once per worker
+   * process for each, and the run goes on. Never throws.
+   */
+  async recordRunStrictShadow(runId: string, record: StrictShadowAtRun): Promise<boolean> {
+    try {
+      const row = StrictShadowAtRun.parse(record);
+      const result = await this.#pool.query(RUN_STRICT_SHADOW_SQL, [runId, JSON.stringify(row)]);
+      return result.rowCount === 1;
+    } catch (err) {
+      const code = sqlState((err as { code?: unknown } | null)?.code);
+      if (!this.#saidStrictShadow.has(code)) {
+        this.#saidStrictShadow.add(code);
+        this.#log(
+          code === "42703"
+            ? `The console's HealthCheckRun table has no "strictShadow" column yet, so runs don't record the strict check's shadow. Apply the console's ${RUN_STRICT_SHADOW_MIGRATION} migration.`
+            : `A run's record of the strict check's shadow couldn't be saved (SQLSTATE ${code}), so runs may not show it; each run goes on as before.`,
         );
       }
       return false;
