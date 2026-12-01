@@ -97,7 +97,7 @@ const REF_CHARS = 5;
 export const introLines = (intro: string): number => textLines(intro, INTRO_WIDTH, 13.5);
 /**
  * The plan's introduction's height, its 14px margin and the 18px the heading's own margin leaves above it included,
- * from its text as it prints. The 18 was left out until decision 781, when a plan the estimate filled to within 9px
+ * from its text as it prints. The 18 was left out until the work of decision 781 (no switches) showed it, when a plan the estimate filled to within 9px
  * of the page printed 2px past it.
  */
 export const planIntroHeight = (intro: string): number => 18 + 14 + 20.5 * introLines(intro);
@@ -206,7 +206,7 @@ function pipelinePage(r: Render, report: BuiltReport, body: string): string {
 
 /**
  * The most characters the Verdict page's line naming each check may take: past it, the count and where to look, as
- * past three checks (DECISIONS.md 781: three long titles pushed a drafted Verdict page past its foot).
+ * past three checks (found in the work of DECISIONS.md 781: three long titles pushed a drafted Verdict page past its foot).
  */
 const UNMEASURED_LINE_CHARS = 150;
 
@@ -329,7 +329,7 @@ function executiveHtmlWith(report: BuiltReport, pseudonyms: Pseudonymiser, words
 
   const ranked = top.map((f, i) => ({ f, rank: i + 1 }));
   // The first page also carries the introduction, so it has less room: counted as an item of its own (DECISIONS.md
-  // 781: a drafted introduction at its word target pushed the cards past the page once a longer issue ranked third).
+  // 781's work: a drafted introduction at its word target pushed the cards past the page once a longer issue ranked third).
   const issuesIntroHeight = 12 + 20 * estimateLines(currentBody(built, "top_issues"), CHARS_PER_LINE);
   const issuePages = paginate<{ intro: true } | (typeof ranked)[number]>([{ intro: true }, ...ranked], (x) => ("intro" in x ? issuesIntroHeight : issueHeight(x.f)), ISSUE_PAGE_BUDGET)
     .map((group) => group.filter((x): x is (typeof ranked)[number] => !("intro" in x)))

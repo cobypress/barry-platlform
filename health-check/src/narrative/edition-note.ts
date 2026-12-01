@@ -36,7 +36,7 @@ export function isScoreCaveat(text: string): boolean {
   const list = text.slice(LEAVES_OUT.length, -1);
   if (LABELS.has(list)) return true;
   // Labels can hold " and " themselves ("Adoption and usage", "Security and access"), so every " and " is tried as the
-  // one listed() put before the last label (DECISIONS.md 781: four areas left out reached it).
+  // one listed() put before the last label (found in the work of DECISIONS.md 781, when four areas left out reached it).
   for (let cut = list.indexOf(" and "); cut !== -1; cut = list.indexOf(" and ", cut + 1)) {
     const labels = [...list.slice(0, cut).split(", "), list.slice(cut + 5)];
     if (labels.every((l) => LABELS.has(l)) && listed(labels) === list) return true;
