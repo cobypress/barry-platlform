@@ -6,6 +6,7 @@ import { apiLimitsExtractor } from "../extract/integrations.ts";
 import { UNSCORED_RULES, unscoredVersion } from "../domains/scoring.ts";
 import { changedAcross, foundByStricter, issueUnder, passedOnlyByChange, passedUnder, wentBack } from "../engine/loosened.ts";
 import { said, type Said } from "../engine/org-words.ts";
+import { moneyUnits } from "../render/format.ts";
 
 // The re-check (roadmap Stage 5): what changed since the first health check.
 // Checks are lined up by rule, not by finding, because a rule can raise one
@@ -486,14 +487,16 @@ export const CHECKS_CHANGED: Readonly<Record<ChecksChanged, string>> = {
  * Which form of the sentence is true of this comparison (DECISIONS.md 786, 788): only where both runs' rule set versions
  * are known and differ, and by which of the pairs every page about progress shows (the score's where both runs were
  * scored, the money's where `worth` is set) moved: both, the full sentence; one, its form; neither, nothing. The score
- * is in whole numbers as printed; the money is compared as held, as the raw notes print it in full.
+ * is in whole numbers as printed; the money at the whole units the raw notes print (791).
  */
 export function checksChangedOf(p: Pick<Progress, "score" | "worth">, then: string | null | undefined, now: string | null | undefined): ChecksChanged | undefined {
   if (!then || !now || then === now) return undefined;
   const score = p.score.before !== null && p.score.after !== null;
   const money = p.worth !== undefined;
   const scoreMoved = score && p.score.before !== p.score.after;
-  const moneyMoved = money && p.worth!.before !== p.worth!.after;
+  // At the whole units the raw notes print, by their formatter's own rounding, so a change of pence that every page
+  // prints alike is not a change (DECISIONS.md 791).
+  const moneyMoved = money && moneyUnits(p.worth!.before) !== moneyUnits(p.worth!.after);
   // By what moved of what the pages show (DECISIONS.md 788): never "the change in the score" beside a score that reads the same.
   if (scoreMoved && moneyMoved) return "score_and_money";
   if (scoreMoved) return "score";

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { strFromU8, unzipSync } from "fflate";
 import { buildTickets, buildWorkbook, FOR_REVIEW_NOTE, FOR_REVIEW_SHEET, loadActionLists, recordCounts } from "../../actions/index.ts";
-import { buildReport, type ReportInput } from "../../narrative/sections.ts";
+import { buildReport, PROGRESS, type ReportInput } from "../../narrative/sections.ts";
 import { buildPlan, issuesOf } from "../../narrative/select.ts";
 import { EXECUTIVE_PAGES, loadRun } from "../../render/render-run.ts";
 import { renderRawNotesDocx } from "../../render/raw-notes-docx.ts";
@@ -17,7 +17,7 @@ import { analyseExtracts, loadExtracts, runFromRecording } from "../../testing/h
 import { loadAnswers, loadCalibration } from "../../testing/replay.ts";
 import type { Finding } from "../../schemas/index.ts";
 import { currentPipelineModule, reviewRows, reviewTimes } from "../current-pipeline/index.ts";
-import { CHECKS_CHANGED, unscoredMovesOf, progressColumns, progressFigures, progressListed, progressTitles, PROGRESS_LISTED, type Progress, type RuleChange } from "../../progress/compare.ts";
+import { CHECKS_CHANGED, unscoredMovesOf, progressColumns, progressFigures, progressNoteWeight, progressListed, progressTitles, PROGRESS_LISTED, type Progress, type RuleChange } from "../../progress/compare.ts";
 import { micrositePages, pageText } from "../../microsite/pages.ts";
 import { checkNumbers } from "../../numbercheck/index.ts";
 import { executiveHtml, executiveMaxPages } from "../../render/executive.ts";
@@ -319,29 +319,60 @@ describe("the score-moved note's place and truth (decision 782)", () => {
   });
   // Decision 786: each area the note is true of has a note of its own; with no other area moved, no "Biggest moves" line.
   const notesOf = (html: string) => [...html.matchAll(/<p class="note">([^<]*)<\/p>/g)].map((m) => m[1]!);
+  // The number check is fed as buildReport feeds it: the report's figures without its progress ones, then progressFigures
+  // of the changed progress (DECISIONS.md 791's review: the report's own set already held every small whole number).
+  const others = { ...r.dataset, figures: r.dataset.figures.filter((f) => f.source !== PROGRESS) };
+  const fed = (p: Progress) => ({ ...others, figures: [...others.figures, ...progressFigures(p).map((value) => ({ source: PROGRESS, kind: "number" as const, value }))] });
+  // Whole numbers nothing else in the run's data backs, so a pair the progress figures don't feed fails the check.
+  const free = Array.from({ length: 9900 }, (_, i) => i + 101).filter((n) => !checkNumbers(String(n), others).passed).slice(0, 6);
   const slideWith = (areas: Progress["areas"], unscoredMoves: string[]) => {
-    const report = { ...r, progress: { ...r.progress!, areas, unscoredMoves } };
+    const progress = { ...r.progress!, areas, unscoredMoves };
+    const report = { ...r, progress, dataset: fed(progress) };
     return { report, html: page(report), notes: notesOf(page(report)) };
   };
+  const traced = (html: string, set: typeof others) => checkNumbers(pageText(html), set).unmatched.map((u) => u.raw);
 
   test("decision 786: two qualifying areas give two notes, each naming its area, after the 'Biggest moves' line", () => {
+    const [a, b, c, d, e, f] = free as [number, number, number, number, number, number];
     const { report, html, notes } = slideWith(
-      [{ domain: "current_pipeline", before: 59, after: 63 }, { domain: "activity", before: 66, after: 74 }, { domain: "automation", before: 50, after: 52 }],
+      [{ domain: "current_pipeline", before: b, after: e }, { domain: "activity", before: a, after: f }, { domain: "automation", before: c, after: d }],
       ["activity", "current_pipeline"],
     );
     const at = notes.findIndex((n) => n.startsWith("Biggest moves:"));
-    assert.equal(notes[at], `Biggest moves: ${domainLabel("automation")} 50 to 52.`);
+    assert.equal(notes[at], `Biggest moves: ${domainLabel("automation")} ${c} to ${d}.`);
     // Largest move first, as the line orders them.
-    assert.equal(notes[at + 1], `${domainLabel("activity")} 66 to 74. ${SCORE_MOVED_UNSCORED}`);
-    assert.equal(notes[at + 2], `${domainLabel("current_pipeline")} 59 to 63. ${SCORE_MOVED_UNSCORED}`);
-    assert.deepEqual(checkNumbers(pageText(html), report.dataset).unmatched, [], "the number check passes on the slide");
+    assert.equal(notes[at + 1], `${domainLabel("activity")} ${a} to ${f}. ${SCORE_MOVED_UNSCORED}`);
+    assert.equal(notes[at + 2], `${domainLabel("current_pipeline")} ${b} to ${e}. ${SCORE_MOVED_UNSCORED}`);
+    assert.deepEqual(traced(html, report.dataset), [], "the number check passes on the slide");
+    assert.ok([a, b, e, f].every((n) => traced(html, others).includes(String(n))), "and fails without the progress figures");
   });
 
   test("decision 786: only one area moved and it qualifies: no 'Biggest moves' line, only its note", () => {
-    const { report, html, notes } = slideWith([{ domain: "current_pipeline", before: 59, after: 63 }], ["current_pipeline"]);
+    const [a, b] = free as [number, number];
+    const { report, html, notes } = slideWith([{ domain: "current_pipeline", before: a, after: b }], ["current_pipeline"]);
     assert.ok(!notes.some((n) => n.startsWith("Biggest moves")), notes.join(" | "));
-    assert.equal(notes.filter((n) => n === `${domainLabel("current_pipeline")} 59 to 63. ${SCORE_MOVED_UNSCORED}`).length, 1);
-    assert.deepEqual(checkNumbers(pageText(html), report.dataset).unmatched, [], "the number check passes on the slide");
+    assert.equal(notes.filter((n) => n === `${domainLabel("current_pipeline")} ${a} to ${b}. ${SCORE_MOVED_UNSCORED}`).length, 1);
+    assert.deepEqual(traced(html, report.dataset), [], "the number check passes on the slide");
+    assert.ok([a, b].every((n) => traced(html, others).includes(String(n))), "and fails without the progress figures");
+  });
+
+  // Review of 786: an area the note is true of but outside the four shown moves gets no note and takes no room.
+  test("decision 786: a qualifying area fifth among the moves has no note and no room counted", () => {
+    const stuck = (domain: string, ruleVersion: number, id: string) => ({ ...v2.findings.find((f) => f.ruleId === RULE)!, id, domain, ruleVersion });
+    const earlier = { findings: [stuck("current_pipeline", 2, "f-a")], scores: [{ status: "measured", domain: "current_pipeline", findingIds: ["f-a"] }] as unknown as Score[] };
+    const now = [stuck("current_pipeline", 4, "f-a")];
+    const areas = [
+      { domain: "activity", before: 20, after: 60 }, { domain: "automation", before: 20, after: 55 }, { domain: "security", before: 20, after: 50 },
+      { domain: "adoption", before: 20, after: 45 }, { domain: "current_pipeline", before: 20, after: 22 },
+    ];
+    const p = { ...r.progress!, areas, unscoredMoves: undefined };
+    const found = unscoredMovesOf(p, earlier, now);
+    assert.deepEqual(found, [], "not among the four shown");
+    const progress = { ...p, ...(found.length ? { unscoredMoves: found } : {}) };
+    assert.equal(progressNoteWeight(progress), progressNoteWeight(p), "no room for it");
+    assert.ok(!page({ ...r, progress }).includes(SCORE_MOVED_UNSCORED));
+    // Moved up among the four, it qualifies, so the test reads the rule and not an empty earlier run.
+    assert.deepEqual(unscoredMovesOf({ ...p, areas: areas.map((x) => (x.domain === "current_pipeline" ? { ...x, after: 90 } : x)) }, earlier, now), ["current_pipeline"]);
   });
 
   test("decision 786: unscoredMovesOf names every shown area the note is true of", () => {

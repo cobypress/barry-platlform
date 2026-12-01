@@ -11,6 +11,7 @@ import { progressPage } from "../../render/progress.ts";
 import { renderContext } from "../../render/html.ts";
 import { buildMicrositePages, micrositeMisses, pageText } from "../../microsite/pages.ts";
 import { checkNumbers } from "../../numbercheck/index.ts";
+import { money } from "../../render/format.ts";
 import type { Finding } from "../../schemas/index.ts";
 import { CHECKS_CHANGED, checksChangedOf, checksChangedSentence, progressListed, progressNoteWeight, type ChecksChanged, type Progress } from "../compare.ts";
 
@@ -20,6 +21,12 @@ import { CHECKS_CHANGED, checksChangedOf, checksChangedSentence, progressListed,
 // the raw notes and the microsite.
 
 const MONEY = "Some of the change in money can come from the business itself";
+/** Whether `first` is printed before `then` with only markup and space between (pageText turns tags into " | "). */
+const directlyAbove = (text: string, first: string, then: string): boolean => {
+  const i = text.indexOf(first);
+  const j = text.indexOf(then);
+  return i >= 0 && j > i + first.length - 1 && /^[\s|]*$/.test(text.slice(i + first.length, j));
+};
 const FULL = "We've changed some of our checks since your last health check, so part of the change in the score and in the money comes from that, not from your org.";
 
 describe("the sentence's forms (decision 786)", () => {
@@ -42,12 +49,30 @@ describe("the sentence's forms (decision 786)", () => {
     ["the money alone shown (no score then), moved", { score: pair(null, 66), worth: pair(100, 120) }, "money"],
     ["the money alone shown (no score now), not moved", { score: pair(60, null), worth: pair(100, 100) }, undefined],
     ["neither shown", { score: pair(null, null) }, undefined],
+    // Decision 791: money moves only at the whole units the raw notes print.
+    ["both shown, the money 40p apart, the score not moved", { score: pair(66, 66), worth: pair(828_879.08, 828_879.38) }, undefined],
+    ["both shown, the money 40p apart, the score moved", { score: pair(60, 66), worth: pair(828_879.08, 828_879.38) }, "score"],
+    ["both shown, the money across a whole unit, the score not moved", { score: pair(66, 66), worth: pair(100.4, 100.6) }, "money"],
   ];
   for (const [name, p, form] of cases) {
     test(`${name}: ${form ?? "nothing"}`, () => {
       assert.equal(checksChangedOf(p, "2026.11-m3", "2026.11-m4"), form);
     });
   }
+
+  test("the rule and the raw notes' formatter round alike: money has moved exactly where `money` prints two amounts (decision 791)", () => {
+    const pairs: Array<[number, number]> = [[828_879.08, 828_879.38], [100.49, 100.5], [100.5, 101.49], [2.5, 3.4999], [99.5, 100.4999], [0.49, 0.5], [1_234_567.5, 1_234_567.49], [7, 7]];
+    for (const [before, after] of pairs) {
+      const printedApart = money(before, "GBP") !== money(after, "GBP");
+      assert.equal(checksChangedOf({ score: pair(null, null), worth: { before, after } }, "2026.11-m3", "2026.11-m4") === "money", printedApart, `${before} to ${after}`);
+    }
+  });
+
+  test("the slide check of order fails where the sentence follows the money line", () => {
+    assert.ok(directlyAbove(`a | ${FULL} |  | ${MONEY}`, FULL, MONEY));
+    assert.ok(!directlyAbove(`a | ${MONEY} |  | ${FULL}`, FULL, MONEY), "reversed");
+    assert.ok(!directlyAbove(`a | ${FULL} | Other | ${MONEY}`, FULL, MONEY), "something between");
+  });
 
   test("versions equal: nothing, whatever moved", () => {
     assert.equal(checksChangedOf({ score: pair(60, 66), worth: pair(100, 120) }, "2026.11-m4", "2026.11-m4"), undefined);
@@ -74,6 +99,8 @@ describe("one value, printed on the slide, in the raw notes and on the microsite
   // Ninety days on: two rules with an amount fixed, so the score and the money both move.
   const valued = [...new Set(first.findings.filter((f) => f.status === "issue" && f.value.kind !== "not_sized").map((f) => f.ruleId))].slice(0, 2);
   const later = first.findings.map((f): Finding => (valued.includes(f.ruleId) && f.status === "issue" ? { ...f, status: "passed", value: { kind: "not_sized", reason: "Passed." } } : f));
+  const sized = first.findings.find((f) => f.status === "issue" && (f.value.kind === "revenue" || f.value.kind === "licence_cost"))!;
+  const pennies = first.findings.map((f): Finding => (f === sized && "amount" in f.value ? ({ ...f, value: { ...f.value, amount: (f.value as { amount: number }).amount + 0.4 } } as Finding) : f));
   const recheck = (baseline: ReportInput, findings: Finding[], version = run.ruleSetVersion) =>
     buildReport({ ...first, run: { ...run, ruleSetVersion: version, id: `${run.id}-recheck`, baselineRunId: run.id }, findings, scores: scoreDomains(run.modules, findings), baseline });
 
@@ -92,6 +119,8 @@ describe("one value, printed on the slide, in the raw notes and on the microsite
     ["the score alone shown (the earlier run's money in another currency) and moved", () => recheck({ ...first, calibration: { ...calibration, currency: calibration.currency === "USD" ? "EUR" : "USD" } }, later), "score"],
     ["the money alone shown (the earlier run not scored) and moved", () => recheck({ ...first, scores: [] }, later), "money"],
     ["nothing moved", () => recheck(first, first.findings), undefined],
+    // Decision 791, the review's case: one issue's amount 40p higher, which every page prints alike.
+    ["the money 40p apart and the score not moved", () => recheck(first, pennies), undefined],
     ["the versions equal", () => recheck({ ...first, run: { ...first.run, ruleSetVersion: run.ruleSetVersion } }, later), undefined],
     // A run folder's run.json has carried its version since milestone 1 (Run.parse refuses one without), so an empty one
     // stands for a run kept before versions were kept.
@@ -103,6 +132,10 @@ describe("one value, printed on the slide, in the raw notes and on the microsite
       const p = report.progress!;
       if (name.startsWith("the score alone")) assert.equal(p.worth, undefined, "no money pair");
       if (name.startsWith("the money alone")) assert.equal(p.score.before, null, "no score pair");
+      if (name.startsWith("the money 40p")) {
+        assert.equal(p.score.before, p.score.after, "the score not moved");
+        assert.ok(p.worth && p.worth.before !== p.worth.after && Math.abs(p.worth.after - p.worth.before) < 0.5, `held apart by pence: ${JSON.stringify(p.worth)}`);
+      }
       if (form && form !== "money") assert.notEqual(p.score.before, p.score.after, "the score moved");
       if (form && form !== "score") assert.notEqual(p.worth!.before, p.worth!.after, "the money moved");
       assert.equal(p.checksChanged, form);
@@ -113,9 +146,8 @@ describe("one value, printed on the slide, in the raw notes and on the microsite
       }
       if (form) {
         // On the slide and the microsite, directly above the line on money.
-        const above = (text: string) => /^[\s|]*$/.test(text.slice(text.indexOf(CHECKS_CHANGED[form]) + CHECKS_CHANGED[form].length, text.indexOf(MONEY)));
-        assert.ok(above(slide), "slide: directly above the money line");
-        if (p.worth) assert.ok(above(site), "microsite: directly above the money line");
+        assert.ok(directlyAbove(slide, CHECKS_CHANGED[form], MONEY), "slide: directly above the money line");
+        if (p.worth) assert.ok(directlyAbove(site, CHECKS_CHANGED[form], MONEY), "microsite: directly above the money line");
       }
       assert.deepEqual(checkNumbers(slide, report.dataset).unmatched, [], "the slide's figures trace");
       assert.deepEqual(notes.numberCheck.unmatched, [], "the raw notes' figures trace");
