@@ -204,30 +204,20 @@ function pipelinePage(r: Render, report: BuiltReport, body: string): string {
   return `<div class="eyebrow">Pipeline</div><h2>Your pipeline today</h2><div class="lead">${paragraphs(r, body)}</div>${stats ? `<div class="stat-row" style="margin-top:6px">${stats}</div>` : ""}${chart}${table}${overlap}`;
 }
 
-/**
- * The most characters the Verdict page's line naming each check may take: past it, the count and where to look, as
- * past three checks (found in the work of DECISIONS.md 781: three long titles pushed a drafted Verdict page past its foot).
- */
-const UNMEASURED_LINE_CHARS = 150;
-
-/** Which checks couldn't be measured, named, so the tile's count isn't left unexplained. Past three, or past the line's room, the count and where to look. */
+/** Which checks couldn't be measured, named, so the tile's count isn't left unexplained. Past three, the count and where to look. */
 function unmeasuredLine(r: Render, report: BuiltReport): string {
   const open = report.teamFindings.filter((f) => f.status === "not_measurable");
   if (open.length === 0) return "";
-  const named = !hasKinds(open)
-    ? `Not measurable: ${open.map((f) => f.title).join("; ")}. The full report's appendix says why for each.`
-    : `${byKind(open).map((g) => `${g.heading}: ${g.findings.map((f) => f.title).join("; ")}.`).join(" ")} The full report's appendix says why for each.`;
-  const fits = open.length <= 3 && named.length <= UNMEASURED_LINE_CHARS;
   // A thin org hears it once, here, rather than area by area (DECISIONS.md 450).
   const text = isThinData(report.teamFindings)
     ? thinDataLine(report.teamFindings, "The full report's appendix")
     : !hasKinds(open)
-      ? fits
-        ? named
+      ? open.length <= 3
+        ? `Not measurable: ${open.map((f) => f.title).join("; ")}. The full report's appendix says why for each.`
         : "The full report's appendix names each check we couldn't measure, and why."
       : // By kind (DECISIONS.md 627): named up to three, counted past that.
-        fits
-        ? named
+        open.length <= 3
+        ? `${byKind(open).map((g) => `${g.heading}: ${g.findings.map((f) => f.title).join("; ")}.`).join(" ")} The full report's appendix says why for each.`
         : `Of the ${open.length} checks we couldn't measure, ${kindCounts(open)}. The full report's appendix names each, and why.`;
   return `<p style="margin-top:8px;color:var(--muted);font-size:0.85em">${r.t(text)}</p>`;
 }
