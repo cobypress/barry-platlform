@@ -293,10 +293,11 @@ describe("the cases that stay new, or stay as they were (decision 754)", () => {
     });
   });
 
-  test("an issue that was an issue before is still open, and one not measured before is new, as today", async () => {
+  // Changed on purpose by decision 809: one not measured before was new; it is now found for the first time, never new.
+  test("an issue that was an issue before is still open, and one not measured before is found for the first time (809)", async () => {
     await withDeclared(tightened(unjudged()), () => {
       assert.deepEqual(where(report(plant(consultant, (f) => (f.ruleId === RULE ? { ...f, ruleVersion: 1 } : f))).built.progress!), ["remaining"]);
-      assert.deepEqual(where(report(plant(consultant, (f) => (f.ruleId === RULE ? { ...f, status: "not_measurable", notMeasurableReason: "The leads couldn't be read.", ruleVersion: 1 } : f))).built.progress!), ["added"]);
+      assert.deepEqual(where(report(plant(consultant, (f) => (f.ruleId === RULE ? { ...f, status: "not_measurable", notMeasurableReason: "The leads couldn't be read.", ruleVersion: 1 } : f))).built.progress!), ["newlyMeasured"]);
     });
   });
 
