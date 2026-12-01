@@ -190,6 +190,19 @@ describe("the record is the log lines: made from one summary (DECISIONS.md 812)"
     assert.equal(counts(keepStrictShadow(mkdtempSync(join(tmpdir(), "hc-shadow-row-")), "hc-run", { ok: true, shadow: { ...shadow, byKind: { readiness: { checked: 99, untraced: 99 }, paths: { checked: 9, untraced: 9 } } } }, () => {}, { masks: 2, held: null }, AT)!).wouldHold, false);
   });
 
+  test("under 100 owners too, one that isn't ours is counted under other, never named, in the line and the record alike", () => {
+    const figures = [
+      ...Array.from({ length: 5 }, () => ({ ruleId: "Acme Holdings 4,321", kind: "summary" as const, figure: "4,321" })),
+      { ruleId: "hist.q3", kind: "summary" as const, figure: "2" },
+      { ruleId: "dq.stale-leads", kind: "title" as const, figure: "7" },
+    ];
+    const shadow: StrictShadow = { version: 1, checked: 9, untraced: 7, byKind: { summary: { checked: 7, untraced: 6 }, title: { checked: 2, untraced: 1 } }, figures };
+    const lines: string[] = [];
+    const r = counts(keepStrictShadow(mkdtempSync(join(tmpdir(), "hc-shadow-row-")), "hc-run", { ok: true, shadow }, (l) => lines.push(l), { masks: 0, held: null }, AT)!);
+    assert.deepEqual(r.byOwner, [{ id: "other", untraced: 6 }, { id: "dq.stale-leads", untraced: 1 }]);
+    assert.equal(lines[1], "Run hc-run: strict trace untraced by rule: other 6, dq.stale-leads 1.");
+  });
+
   test("every owner id of ours is named as it is: the fold moves no line today", () => {
     const ours = [...ALL_MODULES.flatMap((m) => m.rules.map((r) => r.id)), ...hostileShadow.figures.map((f) => f.ruleId)];
     for (const id of new Set(ours)) assert.equal(shadowOwner(id), id, id);
