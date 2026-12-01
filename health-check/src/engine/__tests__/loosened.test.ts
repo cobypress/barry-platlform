@@ -16,7 +16,6 @@ import { join } from "node:path";
 // Rule versions that loosened a rule (DECISIONS.md 732): what the declarations may
 // say, the one rule that judges a pass, and what the digest carries for the console.
 
-// With the versions behind a switch (DECISIONS.md 777): cur.stuck-in-stage 3 runs only with HC_STUCK_EXPECTED on.
 const versions = LATEST_RULE_VERSIONS;
 
 describe("the declarations (decision 732)", () => {

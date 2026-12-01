@@ -54,7 +54,13 @@ export const INSIGHT_METRICS: ReadonlySet<string> = new Set(["historic.path_vari
  * never take away a score, or change the reason, an area has without it. Measured, each counts as any other check.
  */
 export const COUNTED_WHEN_MEASURED: ReadonlySet<string> = new Set(["lead.source-win-rate", "svc.reopened-time", "svc.closed-straight"]);
-const countedWhenMeasured = (f: Finding): boolean => COUNTED_WHEN_MEASURED.has(f.ruleId);
+/**
+ * The same for a rule from a version on (DECISIONS.md 777): cur.stuck-in-stage 3 says it can't tell where version 2
+ * measured, so a run holding one never lost an area's score by it. Version 3 no longer runs (781), but a stored
+ * finding at version 3 is still read so: by the area's reason in a digest or document of that run, as when it was made.
+ */
+export const COUNTED_WHEN_MEASURED_FROM: Readonly<Record<string, number>> = { "cur.stuck-in-stage": 3 };
+const countedWhenMeasured = (f: Finding): boolean => COUNTED_WHEN_MEASURED.has(f.ruleId) || (Object.hasOwn(COUNTED_WHEN_MEASURED_FROM, f.ruleId) && f.ruleVersion >= COUNTED_WHEN_MEASURED_FROM[f.ruleId]!);
 /** The rules of COUNTED_WHEN_MEASURED among these findings with no result at all. */
 const idleAdditions = (findings: Finding[]): Set<string> => {
   const idle = new Set(findings.filter(countedWhenMeasured).map((f) => f.ruleId));

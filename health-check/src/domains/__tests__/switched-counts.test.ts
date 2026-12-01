@@ -60,6 +60,8 @@ describe("version 4 in the counts (decision 779)", () => {
     const v4 = built(false).out.findings.find((f) => f.ruleId === RULE)!;
     assert.equal(v4.ruleVersion, 4);
     assert.deepEqual(ruleChangeOf(v4, { ownCalls: 0, carried: {} }), { ruleVersion: 4 });
+    const v3pass = { ...v4, ruleVersion: 3, facts: { ...v4.facts, wonLineRate: 0 } } as Finding;
+    assert.ok("issueUnder" in ruleChangeOf(v3pass, { ownCalls: 0, carried: {} }), "a stored version 3 pass still carries it");
   });
 });
 

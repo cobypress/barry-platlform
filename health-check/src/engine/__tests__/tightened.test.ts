@@ -28,11 +28,10 @@ import { withDeclared } from "../../testing/tightened.ts";
 import type { Finding } from "../../schemas/index.ts";
 
 // Rule versions that tightened a rule (DECISIONS.md 754), the mirror of 732. The one
-// rule tightened, cur.stuck-in-stage 3 (777), runs only behind HC_STUCK_EXPECTED, so
-// every test here that needs one declares its own for the test alone (withDeclared),
-// never in src/engine/loosened.ts; 777's own stories are in stuck-expected.test.ts.
+// rule tightened, cur.stuck-in-stage 3 (777), no longer runs (781), so every test here
+// that needs one declares its own for the test alone (withDeclared), never in
+// src/engine/loosened.ts; 777's stories, told with stored findings, are in stuck-stored.test.ts.
 
-// With the versions behind a switch (DECISIONS.md 777): cur.stuck-in-stage 3 runs only with HC_STUCK_EXPECTED on.
 const versions = LATEST_RULE_VERSIONS;
 /** Raised by the synthetic org at version 2 on a check, a pulse and an automatic check: 110 of 500 open leads, 22%. */
 const RULE = "dq.stale-leads";
@@ -75,11 +74,12 @@ const deck = (r: BuiltReport, loaded: ReturnType<typeof loadRun>): string => pro
 const consultant = (await runFromRecording({ answers: loadAnswers() })).dir;
 
 describe("the declarations (decision 754)", () => {
-  test("none is declared: the table is empty, rule-where.json carries no tightening, and no digest finding carries passedUnder", () => {
-    // cur.stuck-in-stage 3, the only one declared (DECISIONS.md 777), was removed unshipped (781).
-    assert.deepEqual(TIGHTENED, {});
+  test("one is declared, cur.stuck-in-stage 3 (decision 777): rule-where.json carries only it, and no digest finding of a run today carries passedUnder", () => {
+    // The lead journey's versions are declared as changed, never as tightened (DECISIONS.md 778): the stricter note
+    // is reachable only through a stored cur.stuck-in-stage 3 finding, since version 3 no longer runs (781).
+    assert.deepEqual(Object.keys(TIGHTENED), ["cur.stuck-in-stage"]);
     assert.deepEqual(tightenedProblems(TIGHTENED, versions), []);
-    assert.ok(Object.values(ruleWhere()).every((e) => !("tightenedFrom" in e) && !("tightenedOn" in e)));
+    assert.deepEqual(Object.entries(ruleWhere()).filter(([, e]) => "tightenedFrom" in e || "tightenedOn" in e).map(([id]) => id), ["cur.stuck-in-stage"]);
     const { built, loaded } = report(consultant);
     const digest = buildDigest({ report: built, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: built.input.run.asOf });
     assert.ok(digest.findings.every((f) => !("passedUnder" in f)));

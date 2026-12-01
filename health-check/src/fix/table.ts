@@ -902,9 +902,18 @@ export const FIX_TABLE: Readonly<Record<string, FixRule>> = {
 
 /**
  * A rule's fix declaration at a later version where it differs from FIX_TABLE's (DECISIONS.md 777), so a finding is
- * fixed by its own version's words. None since cur.stuck-in-stage 3 was removed (781).
+ * fixed by its own version's words. cur.stuck-in-stage 3: the hours and complexity are version 2's; the report is of
+ * the same deals, and its test is one that can be met, since a steady pipeline keeps some deals past the line however
+ * well it is run. Version 3 no longer runs (781), but a stored version 3 finding is still checked against its own words.
  */
-export const FIX_BY_VERSION: Readonly<Record<string, Readonly<Record<number, FixRule>>>> = {};
+export const FIX_BY_VERSION: Readonly<Record<string, Readonly<Record<number, FixRule>>>> = {
+  "cur.stuck-in-stage": {
+    3: {
+      ...FIX_TABLE["cur.stuck-in-stage"]!,
+      prompt: change("deals", ["Build a report of open deals in their stage longer than three quarters of stays in that stage last, by stage and owner.", "Add it to the pipeline review, where each owner decides on their own deals."], ["At each review, the share of open deals on the report falls towards the share your stage times would give."]),
+    },
+  },
+};
 
 /** The fix declaration for a rule at a version: its own where FIX_BY_VERSION has one, else FIX_TABLE's. */
 export function fixRuleOf(ruleId: string, version?: number): FixRule | undefined {

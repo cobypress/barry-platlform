@@ -79,15 +79,15 @@ describe("between runs (decision 778)", () => {
   const where = (p: Progress, ruleId = RULE): string[] => (["fixed", "remaining", "added", "unknown", "newlyMeasured", "ruleChanged", "stricter", "changedBack"] as const).filter((k) => (p[k] ?? []).some((c) => c.ruleId === ruleId));
 
   test("an issue under version 2 (or 3), then version 4: the check changed, said once, never fixed; the next run under 4 says nothing", () => {
-    for (const v of [1, 2]) {
+    for (const v of [1, 2, 3]) {
       const p = compareWithBaseline(side("a", [f(RULE, "issue", v)]), side("b", [f(RULE, "passed", 4, { wonLineRate: 0 })]));
       assert.deepEqual(where(p), ["ruleChanged"], `from ${v}`);
       assert.equal(p.carried, undefined);
     }
     assert.deepEqual(where(compareWithBaseline(side("b", [f(RULE, "passed", 4)]), side("c", [f(RULE, "passed", 4)]))), [], "version 4 then version 4: nothing");
     assert.deepEqual(where(compareWithBaseline(side("a", [f(RULE, "passed", 2)]), side("b", [f(RULE, "passed", 4)]))), [], "a pass under 2 then version 4: nothing");
-    assert.equal(LOOSENED[RULE], undefined, "declared as changed, not loosened");
-    assert.deepEqual(changedFrom(RULE), { "4": [1, 2] }, "version 3 never reached a stored run (781)");
+    assert.equal(LOOSENED[RULE]!.some((l) => l.version === 4), false, "declared as changed, not loosened");
+    assert.deepEqual(changedFrom(RULE), { "4": [1, 2, 3] }, "from 3 too: a stored run may hold version 3 (781)");
   });
 
   test("going back: version 4, then version 2 again, by the went-back rule", () => {
@@ -108,16 +108,17 @@ describe("between runs (decision 778)", () => {
     }
     assert.equal(LOOSENED["lead.response-time"], undefined, "neither looser");
     assert.equal(TIGHTENED["lead.response-time"], undefined, "nor stricter");
-    assert.deepEqual(Object.keys(TIGHTENED), [], "no tightening is declared, so the stricter note can't print (781)");
+    assert.deepEqual(Object.keys(TIGHTENED), [RULE], "the stricter note is reachable only through a stored version 3 finding (781: version 3 no longer runs)");
     assert.deepEqual(changedFrom("lead.no-first-response"), { "3": [1, 2] });
     assert.deepEqual(changedProblems(CHANGED, LATEST_RULE_VERSIONS), []);
     // With the journey off the versions are the earlier ones, and an issue then a pass under them is a fix, as before.
     assert.deepEqual(where(compareWithBaseline(side("a", [f("lead.response-time", "issue", 1)]), side("b", [f("lead.response-time", "passed", 1)])), "lead.response-time"), ["fixed"]);
   });
 
-  test("the digest gives version 4 no passedUnder or issueUnder: no loosening or tightening is declared for it", () => {
+  test("the digest gives version 4 no passedUnder: it is not across version 3's tightening", () => {
     assert.deepEqual(ruleChangeOf(f(RULE, "issue", 4, { wonLineRate: 30 }), { ownCalls: 0, carried: {} }), { ruleVersion: 4 }, "were it ever an issue");
     assert.deepEqual(ruleChangeOf(f(RULE, "passed", 4, { wonLineRate: 30 }), { ownCalls: 0, carried: {} }), { ruleVersion: 4 });
+    assert.ok("passedUnder" in ruleChangeOf(f(RULE, "issue", 3, { wonLineRate: 30 }), { ownCalls: 0, carried: {} }), "a stored version 3 issue still carries it");
   });
 
   test("the digest carries carriedFrom for any rule kept apart, and nothing new where nothing is kept apart", () => {
