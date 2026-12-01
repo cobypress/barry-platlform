@@ -1,4 +1,4 @@
-import { compareWithBaseline, limitsReadAt, NOT_CHECKED_HEADING, progressDays, progressFigures, progressTitles, storageSentences, stricterHeading, unscoredMoveOf, worthFigures, type Progress } from "../progress/compare.ts";
+import { compareWithBaseline, limitsReadAt, NOT_CHECKED_HEADING, progressDays, progressFigures, progressTitles, storageSentences, stricterHeading, unscoredMovesOf, worthFigures, checksChangedOf, checksChangedSentence, type Progress } from "../progress/compare.ts";
 import { passedOnMerit } from "../domains/scoring.ts";
 import { readFromNameNote } from "../connect/stage-outcomes.ts";
 import { factsText, type FactsSummary } from "../facts/summary.ts";
@@ -371,6 +371,8 @@ function progressText(p: Progress, currency: string): string {
   return lines(
     p.score.before !== null && p.score.after !== null ? `Your Barometer score has gone from ${p.score.before} to ${p.score.after} since your first health check.` : null,
     p.worth ? `What the open issues are worth has gone from ${m(p.worth.before)} to ${m(p.worth.after)}. Some of that change can come from the business itself, not only from fixes.` : null,
+    // That our checks changed between the two runs, in the form true of the pairs above (DECISIONS.md 786).
+    checksChangedSentence(p),
     list("Fixed since then", p.fixed),
     list("Still open", p.remaining),
     list("New since then", p.added),
@@ -965,9 +967,12 @@ export function buildReport(all: ReportInput): BuiltReport {
       { runId: first.input.run.id, asOf: first.input.run.asOf, findings: first.teamFindings, scores: first.input.scores ?? [], overall: first.overall, value: first.value, limitsReadAt: limitsReadAt(first.input.run, first.input.limitsReadAt), ...(input.baseline.carried ? { carried: input.baseline.carried } : {}), metrics: first.input.metrics, ...(first.input.rules ? { rulesRun: first.input.rules.rulesRun } : {}) },
       { runId: run.id, asOf: run.asOf, findings: team, scores, overall, value, limitsReadAt: limitsReadAt(run, input.limitsReadAt), ownCalls: run.budget.callsMade, asRead: effective.findings, checkedByCode: checkedByCode(run) },
     );
-    // Where the score-moved note prints, decided once, so the slide and the number check make the same room (DECISIONS.md 782).
-    const unscoredMove = unscoredMoveOf(progress, input.baseline, team);
-    if (unscoredMove) progress = { ...progress, unscoredMove };
+    // Where the score-moved notes print, decided once, so the slide and the number check make the same room (DECISIONS.md 782, 786).
+    const unscoredMoves = unscoredMovesOf(progress, input.baseline, team);
+    if (unscoredMoves.length) progress = { ...progress, unscoredMoves };
+    // Whether, and in which form, every page says our checks changed between the two runs (DECISIONS.md 786).
+    const checksChanged = checksChangedOf(progress, input.baseline.run.ruleSetVersion, run.ruleSetVersion);
+    if (checksChanged) progress = { ...progress, checksChanged };
   }
   // Every compared figure comes from deals, which a set-up review never reads.
   const comparisons = isSetupReview(run) ? [] : compareRun({

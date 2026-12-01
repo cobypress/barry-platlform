@@ -26,8 +26,11 @@ export function probingAmounts<T>(make: () => T): T {
 
 export const moneySymbol = (currency: string): string => (currency === NO_CURRENCY ? (probing > 0 ? AMOUNT_MARK : "") : (SYMBOL[currency] ?? `${currency} `));
 
+/** The whole units `money` prints: the precision at which a re-check says the money moved (DECISIONS.md 791). */
+export const moneyUnits = (amount: number): number => Math.round(amount);
+
 export function money(amount: number, currency: string): string {
-  return `${moneySymbol(currency)}${Math.round(amount).toLocaleString("en-GB")}`;
+  return `${moneySymbol(currency)}${moneyUnits(amount).toLocaleString("en-GB")}`;
 }
 
 /** Keeps three significant figures, so the rounding stays within what the number check allows. */

@@ -11,7 +11,9 @@ import { ALL_MODULES } from "../index.ts";
 import { runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers } from "../../testing/replay.ts";
 import type { Finding } from "../../schemas/index.ts";
-import { progressFigures, progressListed } from "../../progress/compare.ts";
+import { CHECKS_CHANGED, progressFigures, progressListed } from "../../progress/compare.ts";
+import { checkNumbers } from "../../numbercheck/index.ts";
+import { micrositePages, pageText } from "../../microsite/pages.ts";
 
 // A mixed chain (DECISIONS.md 781): a health check made before 781 with every switch off (rule set 2026.11-m3,
 // stuck-in-stage scored at version 2, the lead journey's two checks at their earlier versions, and neither the lead
@@ -59,8 +61,8 @@ describe("a run made before 781, switches off, then a re-check now (decision 781
   test("stuck-in-stage: passing since we changed the check, never fixed; its area carries the approved score-moved note", () => {
     assert.deepEqual(where(RULE), ["ruleChanged"]);
     const page = progressPage(renderContext(loaded.pseudonyms, "GBP", false), report).replace(/&#39;/g, "'");
-    const line = /<p class="note">(Biggest moves: [^<]*)<\/p>/.exec(page)?.[1] ?? "";
-    assert.match(line, new RegExp(`Current pipeline \\d+ to \\d+\\. ${SCORE_MOVED_UNSCORED.replace(/[.']/g, (c) => `\\${c}`)}$`));
+    const notes = [...page.matchAll(/<p class="note">([^<]*)<\/p>/g)].map((m) => m[1]!);
+    assert.ok(notes.some((n) => new RegExp(`^Current pipeline \\d+ to \\d+\\. ${SCORE_MOVED_UNSCORED.replace(/[.']/g, (c) => `\\${c}`)}$`).test(n)), notes.join("\n"));
   });
 
   test("the lead journey's and case paths' checks: an issue is checked for the first time, never new; the rest in no list", () => {
@@ -78,7 +80,7 @@ describe("a run made before 781, switches off, then a re-check now (decision 781
   // With 782's slide: the score-moved note on this chain is decided once, and the slide shows the titles the number
   // check's overflow figures leave out (DECISIONS.md 782, 785).
   test("the score-moved note's area is the one progressListed makes room for, and the slide shows the titles it counts", () => {
-    assert.equal(p.unscoredMove, "current_pipeline");
+    assert.deepEqual(p.unscoredMoves, ["current_pipeline"]);
     const listed = progressListed(p);
     assert.ok(p.remaining.length > listed, `a list longer than it shows: ${p.remaining.length} still open, ${listed} shown`);
     const html = progressPage(renderContext(loaded.pseudonyms, "GBP", false), report);
@@ -101,3 +103,57 @@ describe("a run made before 781, switches off, then a re-check now (decision 781
     }
   });
 });
+
+// Decision 786, on the chain 785 admitted: the earlier run made under 2026.11-m3 by an automatic run that couldn't read
+// which closed stages are lost (so its three checks that need them weren't measured, as the deployed engine's stored
+// run shows), then a re-check now, which reads them from the stages' names. Both pairs are shown and only the money moved, so
+// the money form prints (788); the score-moved note names Current pipeline in a paragraph of its own, after a "Biggest moves"
+// line that names Activity alone.
+const CLOSED_STAGES = ["act.deals-without-activity", "act.won-vs-lost-activity", "rev.win-backs"];
+const UNSPLIT = "Salesforce's setting can't tell lost from no decision for: Closed Lost, Closed No Decision. If you tell us which each is, your next health check can measure this.";
+const beforeStages = (): ReportInput => {
+  const earlier = before();
+  const older = earlier.findings.map((f): Finding => {
+    if (!CLOSED_STAGES.includes(f.ruleId)) return f;
+    const { orgWords: _, ...rest } = f;
+    return { ...rest, status: "not_measurable", severity: "info", summary: UNSPLIT, notMeasurableReason: UNSPLIT, notMeasurableKind: "needs_input", value: { kind: "not_sized", reason: "No finding to size." } };
+  });
+  return { ...earlier, findings: older, scores: scoreDomains(run.modules, older, "2026.11-m3") };
+};
+
+describe("decision 786: a re-check across the rule set change says our checks changed, and the score-moved note names its area", () => {
+  const report = buildReport({ ...loaded.input, findings, run: { ...run, baselineRunId: "hc-2026-09-30-earlier" }, baseline: beforeStages() });
+  const p = report.progress!;
+  const html = progressPage(renderContext(loaded.pseudonyms, "GBP", false), report);
+  const notes = [...html.replace(/&#39;/g, "'").matchAll(/<p class="note">([^<]*)<\/p>/g)].map((m) => m[1]!);
+
+  test("the money form, directly above the line on money, on the slide, in the raw notes and on the microsite", () => {
+    assert.equal(report.input.baseline!.run.ruleSetVersion, "2026.11-m3");
+    // Both pairs shown; only the money moved (the score reads 67 to 67), so the money form (DECISIONS.md 788).
+    assert.ok(p.score.before !== null && p.score.before === p.score.after, "the score pair shown, not moved");
+    assert.ok(p.worth && p.worth.before !== p.worth.after, "the money moved");
+    assert.equal(p.checksChanged, "money");
+    assert.equal(notes.at(-2), CHECKS_CHANGED.money);
+    assert.match(notes.at(-1)!, /^Some of the change in money/);
+    const section = report.outputs.raw_notes.sections.find((s) => s.key === "progress")!;
+    const body = report.outputs.raw_notes.versions.find((v) => v.id === section.currentVersionId)!;
+    assert.equal(body.body.split(CHECKS_CHANGED.money).length - 1, 1, "in the raw notes");
+    assert.deepEqual(body.numberCheck.unmatched, []);
+    assert.ok(micrositePages(report, loaded.pseudonyms).find((pg) => pg.slug === "progress")!.html.replace(/&#39;/g, "'").includes(CHECKS_CHANGED.money), "on the microsite");
+  });
+
+  test("Current pipeline's note is its own paragraph, directly after a 'Biggest moves' line naming Activity alone", () => {
+    assert.deepEqual(p.unscoredMoves, ["current_pipeline"]);
+    const at = notes.findIndex((n) => n.startsWith("Biggest moves:"));
+    const activity = p.areas.find((a) => a.domain === "activity")!;
+    assert.equal(notes[at], `Biggest moves: Activity ${activity.before} to ${activity.after}.`);
+    const area = p.areas.find((a) => a.domain === "current_pipeline")!;
+    assert.equal(notes[at + 1], `Current pipeline ${area.before} to ${area.after}. ${SCORE_MOVED_UNSCORED}`);
+    assert.equal(notes.filter((n) => n.includes(SCORE_MOVED_UNSCORED)).length, 1);
+  });
+
+  test("the number check passes on the slide", () => {
+    assert.deepEqual(checkNumbers(pageText(html), report.dataset).unmatched, []);
+  });
+});
+

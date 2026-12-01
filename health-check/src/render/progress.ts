@@ -1,6 +1,6 @@
 import type { BuiltReport } from "../narrative/sections.ts";
 import { domainLabel } from "../narrative/select.ts";
-import { BIGGEST_MOVES, movedAreas, noLongerScoredIn, NOT_CHECKED_HEADING, progressColumns, progressListed, storageSentences, stricterNote } from "../progress/compare.ts";
+import { BIGGEST_MOVES, checksChangedSentence, movedAreas, noLongerScoredIn, NOT_CHECKED_HEADING, progressColumns, progressListed, storageSentences, stricterNote } from "../progress/compare.ts";
 import { compactMoney } from "./format.ts";
 import type { Render } from "./html.ts";
 
@@ -43,14 +43,16 @@ export function progressPage(r: Render, report: BuiltReport): string {
           .map((c) => `<li>${r.t(c.title)}${r.ref(c.findingIds[0]!)}</li>`)
           .join("")}${items.length > shown ? `<li>${r.t(`And ${items.length - shown} more in the raw notes.`)}</li>` : ""}</ul></div>`
       : "";
-  const moved = movedAreas(p);
-  // An area that scored a check in the earlier run which this run shows and doesn't score (DECISIONS.md 780): listed
-  // last, so the approved sentence after it can only mean it. Never for a check that changed in any other way. Which
-  // area is the report's (unscoredMove), so the titles listed above make room for the sentence (782).
-  const shownMoves = moved.slice(0, BIGGEST_MOVES);
-  const unscoredHere = shownMoves.find((a) => a.domain === p.unscoredMove);
-  const ordered = unscoredHere ? [...shownMoves.filter((a) => a !== unscoredHere), unscoredHere] : shownMoves;
-  const areas = moved.length ? `<p class="note">${r.t(`Biggest moves: ${ordered.map((a) => `${domainLabel(a.domain)} ${a.before} to ${a.after}`).join(", ")}.${unscoredHere ? ` ${SCORE_MOVED_UNSCORED}` : ""}`)}</p>` : "";
+  // An area that scored a check in the earlier run which this run shows and doesn't score (DECISIONS.md 780) leaves the
+  // "Biggest moves" line for a note of its own that names it, so "this area" can only mean it (786). Never for a check
+  // that changed in any other way. Which areas are the report's (unscoredMoves), so the titles above make room (782).
+  const shownMoves = movedAreas(p).slice(0, BIGGEST_MOVES);
+  const pairOf = (a: (typeof shownMoves)[number]) => `${domainLabel(a.domain)} ${a.before} to ${a.after}`;
+  const others = shownMoves.filter((a) => !p.unscoredMoves?.includes(a.domain));
+  const areas = `${others.length ? `<p class="note">${r.t(`Biggest moves: ${others.map(pairOf).join(", ")}.`)}</p>` : ""}${shownMoves
+    .filter((a) => p.unscoredMoves?.includes(a.domain))
+    .map((a) => `<p class="note">${r.t(`${pairOf(a)}. ${SCORE_MOVED_UNSCORED}`)}</p>`)
+    .join("")}`;
   const unknown = p.unknown.length ? `<p class="note">${r.t(`We can't tell yet for ${p.unknown.length} more, because they couldn't be measured this time. The raw notes list them.`)}</p>` : "";
   // Checks the earlier health check didn't make aren't new problems (DECISIONS.md 673).
   const firstTime = p.newlyMeasured?.length ? `<p class="note">${r.t(`We checked ${p.newlyMeasured.length} more for the first time, so they aren't counted as new. The raw notes list them.`)}</p>` : "";
@@ -64,7 +66,10 @@ export function progressPage(r: Render, report: BuiltReport): string {
   // One paragraph for both kinds, so the slide keeps its room (DECISIONS.md 501).
   const sentences = storageSentences(p);
   const storage = sentences.length ? `<p class="note">${r.t(sentences.join(" "))}</p>` : "";
+  // That our checks changed between the two runs (DECISIONS.md 786): its own note, directly above the line on money.
+  const sentence = checksChangedSentence(p);
+  const changedChecks = sentence ? `<p class="note">${r.t(sentence)}</p>` : "";
   // The eyebrow and heading sit on the page itself, as on every other slide, so a
   // continued slide carries them (DECISIONS.md 505).
-  return `<div class="eyebrow">${r.t("Since your last health check")}</div><h2>${r.t("What has changed")}</h2><div class="progress">${pair}<div class="lists"${progressColumns(p) > 3 ? ` style="grid-template-columns: repeat(4, 1fr)"` : ""}>${list("Fixed", p.fixed)}${list("Still open", p.remaining)}${list("New since then", p.added)}${list(NOT_CHECKED_HEADING, p.notRunNow ?? [])}</div>${areas}${unknown}${firstTime}${changedCheck}${stricter}${storage}<p class="note">${r.t("Some of the change in money can come from the business itself, not only from fixes.")}</p></div>`;
+  return `<div class="eyebrow">${r.t("Since your last health check")}</div><h2>${r.t("What has changed")}</h2><div class="progress">${pair}<div class="lists"${progressColumns(p) > 3 ? ` style="grid-template-columns: repeat(4, 1fr)"` : ""}>${list("Fixed", p.fixed)}${list("Still open", p.remaining)}${list("New since then", p.added)}${list(NOT_CHECKED_HEADING, p.notRunNow ?? [])}</div>${areas}${unknown}${firstTime}${changedCheck}${stricter}${storage}${changedChecks}<p class="note">${r.t("Some of the change in money can come from the business itself, not only from fixes.")}</p></div>`;
 }
