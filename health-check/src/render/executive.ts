@@ -8,7 +8,7 @@ import type { CustomerWords, Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import { canRelease, type Finding, type Metric } from "../schemas/index.ts";
 import { deliveryOutlookChart, scorecardChart, scorecardOptions, winRateBySegment } from "./charts.ts";
 import { compactMoney, longDate, monthYear } from "./format.ts";
-import { chartSlot, coverScore, document, documentTitle, difficultySpan, estimateLines, paginate, inDocumentOrder, paragraphs, printed, renderContext, severityChip, textLines, valueFigure, valueText, type Render } from "./html.ts";
+import { chartSlot, coverScore, document, documentTitle, difficultySpan, estimateLines, ownerWithDifficulty, paginate, inDocumentOrder, paragraphs, printed, renderContext, severityChip, textLines, valueFigure, valueText, type Render } from "./html.ts";
 import { noteSections, referenceMap, valueItemId } from "./references.ts";
 import { withWholeNotes } from "./area-notes.ts";
 import { investmentPage, MONEY_CSS, moneyPage } from "./money.ts";
@@ -112,7 +112,7 @@ const planItemHeight =
     const unpriced = isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : "";
     // As printed: the title and recommendation the plan shows, a person's name in place of their token (DECISIONS.md 837).
     const said = r.named(f);
-    return 4 + PLAN_LINE * estimateLines(quick ? `${r.t(said.title)}.${refs}${unpriced} ${r.t(f.owner)}` : `${r.t(said.title)}.${refs} ${r.t(said.recommendation)}${unpriced} ${r.t(f.owner)}`, PLAN_CHARS);
+    return 4 + PLAN_LINE * estimateLines(quick ? `${r.t(said.title)}.${refs}${unpriced} ${r.t(ownerWithDifficulty(f))}` : `${r.t(said.title)}.${refs} ${r.t(said.recommendation)}${unpriced} ${r.t(ownerWithDifficulty(f))}`, PLAN_CHARS);
   };
 const phaseHeight = (itemHeight: ItemHeight, items: Finding[], more: boolean, quick = false): number => PHASE_HEAD + (quick ? 20 : 0) + (items.length ? items.reduce((sum, f) => sum + itemHeight(f, quick), 0) : 22) + (more ? 18 : 0);
 
@@ -167,7 +167,7 @@ function phaseBlock(r: Render, { phase, items }: PlanBlock, alsoFor: Record<stri
   // The title says what the action is about. A recommendation on its own often says "these deals".
   // The other issues the same action covers, by their references (DECISIONS.md 363).
   const quick = phase.key === "quick";
-  const rows = items.map((f) => `<li><strong>${r.t(r.named(f).title)}.</strong>${r.ref(f.id)}${(alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("")}${quick ? "" : ` ${r.t(r.named(f).recommendation)}`}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="owner">${r.t(f.owner)}</span></li>`);
+  const rows = items.map((f) => `<li><strong>${r.t(r.named(f).title)}.</strong>${r.ref(f.id)}${(alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("")}${quick ? "" : ` ${r.t(r.named(f).recommendation)}`}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="owner">${r.t(ownerWithDifficulty(f))}</span></li>`);
   const more = phase.findings.length > items.length ? `<p class="owner">${quick ? "The full report lists the rest, with what to do for each." : "The full report lists the rest of this phase."}</p>` : "";
   const body = rows.length ? `<ul>${rows.join("")}</ul>${more}` : "<p>Nothing planned for this phase.</p>";
   if (phase.key === "quick") return `<section class="phase quick"><h3>${r.t(QUICK_WINS_HEADING)}</h3>${body}</section>`;

@@ -160,6 +160,13 @@ export const difficultyText = (f: Finding): string => (f.difficulty ? DIFFICULTY
 /** The difficulty as a meta label, or nothing at all when there is none. */
 export const difficultySpan = (f: Finding): string => (f.difficulty ? `<span class="difficulty">${DIFFICULTY_WORDS[f.difficulty]}</span>` : "");
 
+/**
+ * The owner as a list of actions prints it, its difficulty first in the cards' words, so a list ranks work
+ * and says how hard each piece is (DECISIONS.md 841). Just the owner when there is none: no stray full stop.
+ * Every height estimate for such a line reads this, as printed (837).
+ */
+export const ownerWithDifficulty = (f: Finding): string => (f.difficulty ? `${DIFFICULTY_WORDS[f.difficulty]}. ${f.owner}` : f.owner);
+
 /** Lines of wrapped text, near enough to decide what fits on a page. */
 export const estimateLines = (text: string, charsPerLine: number): number => Math.max(1, Math.ceil(text.length / charsPerLine));
 

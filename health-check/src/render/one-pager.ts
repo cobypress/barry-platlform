@@ -9,7 +9,7 @@ import type { CustomerWords, Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import { canRelease } from "../schemas/index.ts";
 import { scoreLine } from "./executive.ts";
 import { compactMoney, longDate } from "./format.ts";
-import { document, documentTitle, inDocumentOrder, renderContext, type Render } from "./html.ts";
+import { document, documentTitle, inDocumentOrder, ownerWithDifficulty, renderContext, type Render } from "./html.ts";
 import { returnOnSpend } from "./money.ts";
 import { INVESTMENT } from "../money/investment.ts";
 import { noteSections, referenceMap } from "./references.ts";
@@ -138,7 +138,7 @@ function onePagerHtmlWith(report: BuiltReport, pseudonyms: Pseudonymiser, words:
 
   const actions = buildPlan(report.teamFindings, report.added).phases.flatMap((phase) => phase.findings.map((f) => ({ f, phase }))).slice(0, ONE_PAGER_ACTIONS);
   const todo = actions.length
-    ? `<h2>The three things to do first</h2><ol class="do">${actions.map(({ f, phase }) => `<li><strong>${r.t(r.named(f).title)}.</strong> ${r.t(firstSentence(r.named(f).recommendation))}${r.ref(f.id)}<span class="owner">${r.t(`${f.owner}, days ${phase.from} to ${phase.to}`)}</span></li>`).join("")}</ol>`
+    ? `<h2>The three things to do first</h2><ol class="do">${actions.map(({ f, phase }) => `<li><strong>${r.t(r.named(f).title)}.</strong> ${r.t(firstSentence(r.named(f).recommendation))}${r.ref(f.id)}<span class="owner">${r.t(`${ownerWithDifficulty(f)}, days ${phase.from} to ${phase.to}`)}</span></li>`).join("")}</ol>`
     : "";
   const progress = report.progress && report.progress.score.before !== null && report.progress.score.after !== null ? `<p style="margin:-6px 0 12px">${r.t(`Since your last health check, your Barometer score has gone from ${report.progress.score.before} to ${report.progress.score.after}.`)}</p>` : "";
   const line = scoreLine(report, true);
