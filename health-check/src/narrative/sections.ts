@@ -89,8 +89,17 @@ export type BuiltReport = {
   /** The run's data less the insights, as the documents read it. */
   input: ReportInput;
   dataset: FigureSet;
-  /** Findings as an executive reader sees them: overrides applied, at team level. */
+  /**
+   * Findings at team level, overrides applied: what ranks, picks and counts them, the section prose, everything sent
+   * to Claude, the digest and what is stored by us read these, so a person is "one person" or a role in all of them.
+   */
   teamFindings: Finding[];
+  /**
+   * The same findings as stored, in the same order and with the same overrides: what a customer's document prints as
+   * a finding's own words, its tokens put back as names at render (DECISIONS.md 830). Never ranked, picked or counted
+   * by their words: a document picks from teamFindings and prints the one with the same id (`namedOf`).
+   */
+  namedFindings: Finding[];
   /** Metrics with overrides applied. */
   metrics: Metric[];
   /** Each corrected figure that couldn't be carried into its finding's wording, which then stays as read. Any at all holds the documents (DECISIONS.md 511, 512). */
@@ -937,6 +946,16 @@ function record(run: Run, output: ReportOutputKey, specs: Spec[], dataset: Figur
   return { output, sections, versions };
 }
 
+/**
+ * The finding a customer's document prints for one it picked from teamFindings: the same finding as stored, by id,
+ * whose tokens the render puts back as names (DECISIONS.md 830). What picks and orders stays team-level, so a
+ * document shows the same findings in the same order, and only their words name people.
+ */
+export function namedOf(report: Pick<BuiltReport, "namedFindings">): (f: Finding) => Finding {
+  const byId = new Map(report.namedFindings.map((f) => [f.id, f]));
+  return (f) => byId.get(f.id) ?? f;
+}
+
 export function buildReport(all: ReportInput): BuiltReport {
   // The one place the documents choose their findings from a run's files (DECISIONS.md 703): the path insights and
   // their table are a comparison of how deals went, not a fault, and nothing has a place for them yet, so everything
@@ -1068,11 +1087,14 @@ export function buildReport(all: ReportInput): BuiltReport {
   }
   const briefs = new Map<string, SectionBrief>();
   const scopes = new Map<string, string[]>();
+  const ranked = team.slice().sort(rankBy(added));
+  const asStored = new Map(effective.findings.map((f) => [f.id, f]));
   const build = (output: ReportOutputKey, specs: Spec[]): BuiltOutput => record(run, output, specs, dataset, now, briefs, scopes);
   return {
     input,
     dataset,
-    teamFindings: team.slice().sort(rankBy(added)),
+    teamFindings: ranked,
+    namedFindings: ranked.map((f) => asStored.get(f.id)!),
     added,
     metrics: effective.metrics,
     refused: effective.refused,

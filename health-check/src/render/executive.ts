@@ -2,7 +2,7 @@ import { yearlyByFinding } from "../value/model.ts";
 import { scoreCaveatLine, withAmountNotes, withEditionNote } from "./amount-notes.ts";
 import { readinessLine } from "../narrative/readiness.ts";
 import { byKind, hasKinds, kindCounts } from "../narrative/unmeasured.ts";
-import { currentBody, POTENTIAL_REVENUE_RULES, TOP_ISSUE_COUNT, type BuiltReport } from "../narrative/sections.ts";
+import { currentBody, namedOf, POTENTIAL_REVENUE_RULES, TOP_ISSUE_COUNT, type BuiltReport } from "../narrative/sections.ts";
 import { areasOf, buildPlan, isSetupReview, isThinData, isUnpricedSaving, QUICK_WINS_HEADING, QUICK_WINS_NAME, scorecard, thinDataLine, topIssues, UNPRICED, verdictOf, type PlanPhase } from "../narrative/select.ts";
 import type { CustomerWords, Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import { canRelease, type Finding, type Metric } from "../schemas/index.ts";
@@ -64,7 +64,7 @@ function issueHeight(f: Finding): number {
 
 function issueCard(r: Render, f: Finding, rank: number): string {
   const value = valueText(r, f);
-  return `<article class="issue"><div class="meta"><span>${rank}</span>${severityChip(f)}<span>Confidence ${f.confidence}</span>${difficultySpan(f)}<span>Owner: ${r.t(f.owner)}</span>${r.ref(f.id)}</div><h3>${r.t(f.title)}</h3><p>${r.t(f.summary)}</p><p class="action"><strong>What to do:</strong> ${r.t(f.recommendation)}</p><p class="value">${value.amount}<small>${value.note}</small></p></article>`;
+  return `<article class="issue"><div class="meta"><span>${rank}</span>${severityChip(f)}<span>Confidence ${f.confidence}</span>${difficultySpan(f)}<span>Owner: ${r.t(f.owner)}</span>${r.ref(f.id)}</div><h3>${r.t(r.named(f).title)}</h3><p>${r.t(r.named(f).summary)}</p><p class="action"><strong>What to do:</strong> ${r.t(r.named(f).recommendation)}</p><p class="value">${value.amount}<small>${value.note}</small></p></article>`;
 }
 
 /** A summary page holds about a dozen actions. The full report has each phase in full. */
@@ -165,7 +165,7 @@ function phaseBlock(r: Render, { phase, items }: PlanBlock, alsoFor: Record<stri
   // The title says what the action is about. A recommendation on its own often says "these deals".
   // The other issues the same action covers, by their references (DECISIONS.md 363).
   const quick = phase.key === "quick";
-  const rows = items.map((f) => `<li><strong>${r.t(f.title)}.</strong>${r.ref(f.id)}${(alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("")}${quick ? "" : ` ${r.t(f.recommendation)}`}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="owner">${r.t(f.owner)}</span></li>`);
+  const rows = items.map((f) => `<li><strong>${r.t(r.named(f).title)}.</strong>${r.ref(f.id)}${(alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("")}${quick ? "" : ` ${r.t(r.named(f).recommendation)}`}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="owner">${r.t(f.owner)}</span></li>`);
   const more = phase.findings.length > items.length ? `<p class="owner">${quick ? "The full report lists the rest, with what to do for each." : "The full report lists the rest of this phase."}</p>` : "";
   const body = rows.length ? `<ul>${rows.join("")}</ul>${more}` : "<p>Nothing planned for this phase.</p>";
   if (phase.key === "quick") return `<section class="phase quick"><h3>${r.t(QUICK_WINS_HEADING)}</h3>${body}</section>`;
@@ -194,7 +194,7 @@ function pipelinePage(r: Render, report: BuiltReport, body: string): string {
   // One line per rule, in the order the rules are listed, so the page has a fixed ceiling.
   const potential = POTENTIAL_REVENUE_RULES.flatMap((id) => teamFindings.find((f) => f.ruleId === id && f.status === "issue") ?? []);
   const table = potential.length
-    ? `<h3 class="sub">Potential revenue in open deals</h3><table class="grid"><thead><tr><th>Deals</th><th style="width:30%">Potential revenue</th></tr></thead><tbody>${potential.map((f) => `<tr><td>${r.t(f.title)}${r.ref(f.id)}</td><td>${valueFigure(r, f)}</td></tr>`).join("")}</tbody></table>`
+    ? `<h3 class="sub">Potential revenue in open deals</h3><table class="grid"><thead><tr><th>Deals</th><th style="width:30%">Potential revenue</th></tr></thead><tbody>${potential.map((f) => `<tr><td>${r.t(r.named(f).title)}${r.ref(f.id)}</td><td>${valueFigure(r, f)}</td></tr>`).join("")}</tbody></table>`
     : "";
   // Said beside the lines it's about, not only in the text above the chart (night 3 reading pass).
   const overlap = potential.length > 1 ? `<p style="margin-top:6px;color:var(--muted);font-size:0.85em">${r.t("These lines overlap, so they aren't added together. What fixing this is worth counts only the largest.")}</p>` : "";
@@ -214,10 +214,13 @@ const UNMEASURED_LINE_CHARS = 150;
 function unmeasuredLine(r: Render, report: BuiltReport): string {
   const open = report.teamFindings.filter((f) => f.status === "not_measurable");
   if (open.length === 0) return "";
-  const named = !hasKinds(open)
-    ? `Not measurable: ${open.map((f) => f.title).join("; ")}. The full report's appendix says why for each.`
-    : `${byKind(open).map((g) => `${g.heading}: ${g.findings.map((f) => f.title).join("; ")}.`).join(" ")} The full report's appendix says why for each.`;
-  const fits = open.length <= 3 && named.length <= UNMEASURED_LINE_CHARS;
+  const line = (title: (f: Finding) => string): string =>
+    !hasKinds(open)
+      ? `Not measurable: ${open.map(title).join("; ")}. The full report's appendix says why for each.`
+      : `${byKind(open).map((g) => `${g.heading}: ${g.findings.map(title).join("; ")}.`).join(" ")} The full report's appendix says why for each.`;
+  // Whether the titles fit is judged on the team-level line, so the choice is as it was; the titles printed are as stored (DECISIONS.md 830).
+  const fits = open.length <= 3 && line((f) => f.title).length <= UNMEASURED_LINE_CHARS;
+  const named = line((f) => r.named(f).title);
   // A thin org hears it once, here, rather than area by area (DECISIONS.md 450).
   const text = isThinData(report.teamFindings)
     ? thinDataLine(report.teamFindings, "The full report's appendix")
@@ -259,7 +262,7 @@ function executiveHtmlWith(report: BuiltReport, pseudonyms: Pseudonymiser, words
   const { run, intake, calibration, scores = [], preparedBy } = report.input;
   const built = report.outputs.executive_summary;
   const refs = referenceMap(noteSections(report));
-  const base = renderContext(pseudonyms, calibration.currency, !canRelease(built.sections, run.reviewMode).ok, refs, yearlyByFinding(report.value), words);
+  const base = renderContext(pseudonyms, calibration.currency, !canRelease(built.sections, run.reviewMode).ok, refs, yearlyByFinding(report.value), words, namedOf(report));
   // The last page lists every reference the summary used, so each tag is noted as it's printed.
   const used = new Set<string>();
   const r: Render = { ...base, ref: (id) => (used.add(id), base.ref(id)) };
@@ -301,7 +304,7 @@ function executiveHtmlWith(report: BuiltReport, pseudonyms: Pseudonymiser, words
     <div class="stat-row" style="margin-top:18px">${report.overall.status === "measured" ? `<div class="stat"><b>${report.overall.score}</b><span>Barometer score</span></div>` : ""}<div class="stat"><b>${verdict.issues}</b><span>Issues</span></div><div class="stat"><b>${verdict.critical}</b><span>Critical</span></div><div class="stat"><b>${verdict.high}</b><span>High</span></div><div class="stat"><b>${notMeasurable}</b><span>Not measurable</span></div></div>${scoreCaveatLine(r, report)}${unmeasuredLine(r, report)}
     ${aiLine ? `<p class="small-note" style="margin-top:10px">${r.t(aiLine)}</p>` : ""}
     <h3 class="sub">What matters most</h3>
-    <table class="grid"><thead><tr><th>Issue</th><th style="width:34%">Impact</th></tr></thead><tbody>${top.map((f) => `<tr><td>${r.t(f.title)}${r.ref(f.id)}</td><td>${valueText(r, f).amount}</td></tr>`).join("")}</tbody></table>
+    <table class="grid"><thead><tr><th>Issue</th><th style="width:34%">Impact</th></tr></thead><tbody>${top.map((f) => `<tr><td>${r.t(r.named(f).title)}${r.ref(f.id)}</td><td>${valueText(r, f).amount}</td></tr>`).join("")}</tbody></table>
     ${top.some((f) => f.value.kind !== "not_sized") && report.value.total.expected > 0 ? `<p style="margin-top:6px;color:var(--muted);font-size:0.85em">${r.t("Each figure here is the issue's own, at its full size, and some are at risk rather than money to win. \"What fixing this is worth\" counts a share of the money ones, each sum only once.")}</p>` : ""}
     ${voicesApart ? "" : teamSays}
     ${voicesApart ? "" : peopleToldBesideVerdict}
@@ -364,8 +367,9 @@ function executiveHtmlWith(report: BuiltReport, pseudonyms: Pseudonymiser, words
 
   const referenced = [...used].flatMap((id) => {
     const ref = refs.get(id);
+    const found = team.find((x) => x.id === id);
     const title =
-      team.find((x) => x.id === id)?.title ??
+      (found && r.named(found).title) ??
       report.value.groups.find((g) => valueItemId(g.id) === id)?.label ??
       report.metrics.find((x) => x.id === id)?.label ??
       report.comparisons.find((c) => comparisonId(c.metric.key) === id)?.metric.label;

@@ -3,7 +3,7 @@ import { DIFFICULTY_WORDS } from "../fix/difficulty.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BuiltReport } from "../narrative/sections.ts";
-import { domainLabel, issuesOf, teamLevelFinding, teamLevelText } from "../narrative/select.ts";
+import { domainLabel, issuesOf } from "../narrative/select.ts";
 import type { Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import { noteSections, referenceMap } from "../render/references.ts";
 import type { Finding } from "../schemas/index.ts";
@@ -13,9 +13,10 @@ import { writeXlsx, type Cell, type Sheet } from "./xlsx.ts";
 // The action lists (roadmap Stage 4): a workbook with every record to fix, one
 // sheet an issue, and a ticket file with one row an issue, for Jira and tools
 // like it. Exports are where named records belong (roadmap decision 10). People
-// are named only with the consent recorded at intake (roadmap decision 11):
-// without it, a record's owner is given by role, and a user who is the record
-// by profile and role (DECISIONS.md 194).
+// are named too, a record's owner and a user who is the record, on every run:
+// the reader is the customer's own admin, who can open every user in Salesforce
+// (DECISIONS.md 830, which replaces 194's consent switch; the intake's
+// namedRepConsent is no longer read).
 
 export const ACTION_FILES = { workbook: "action-lists.xlsx", tickets: "tickets.csv" } as const;
 
@@ -49,20 +50,19 @@ export function recordCounts(lists: ActionLists | null): Record<string, { rows: 
   return Object.fromEntries((lists?.lists ?? []).map((l) => [l.findingId, { rows: l.rows.length, total: l.part?.total ?? l.rows.length }]));
 }
 
-type Context = { consent: boolean; lists: ActionLists | null; words: (text: string) => string; refOf: (f: Finding) => string };
+type Context = { lists: ActionLists | null; words: (text: string) => string; refOf: (f: Finding) => string };
+
+/** A user the lists name, or say they couldn't. */
+const userName = (lists: ActionLists, id: string): string => lists.users[id]?.name ?? "A user we couldn't name";
 
 function context(report: BuiltReport, pseudonyms: Pseudonymiser, lists: ActionLists | null): Context & { issues: Finding[] } {
-  const consent = report.input.intake?.namedRepConsent === true;
   const refs = referenceMap(noteSections(report));
   const refOf = (f: Finding): string => refs.get(f.id) ?? "";
   // With the consultant's approved overrides, as the decks have them: a customer never sees a corrected figure.
   const { findings } = applyOverrides(report.input.findings, report.input.metrics, report.input.overrides ?? []);
-  // In reference order, so the front sheet and the tickets read as the raw notes do.
-  const issues = issuesOf(findings)
-    .map((f) => (consent ? f : teamLevelFinding(f)))
-    .sort((a, b) => refOf(a).localeCompare(refOf(b), "en", { numeric: true }) || SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity));
-  // Every other token, such as an account's, is a named record, which an export may hold.
-  return { consent, lists, issues, refOf, words: (text) => pseudonyms.restore(consent ? text : teamLevelText(text)) };
+  // In reference order, so the front sheet and the tickets read as the raw notes do. Each as stored: its people are named.
+  const issues = issuesOf(findings).sort((a, b) => refOf(a).localeCompare(refOf(b), "en", { numeric: true }) || SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity));
+  return { lists, issues, refOf, words: (text) => pseudonyms.restore(text) };
 }
 
 const sentence = (text: string): string => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
@@ -77,30 +77,20 @@ function listSheet(c: Context, f: Finding, list: ActionList, name: string): Shee
   const link = (id: string): Cell => ({ text: "Open in Salesforce", url: `${lists.instanceUrl.replace(/\/+$/, "")}/${id}` });
   const notes = [`${c.refOf(f)} ${c.words(f.title)}. ${sentence(c.words(list.fix))}`, ...(partNote(list) ? [partNote(list)!] : [])];
   if (list.object === "User") {
-    const person = (id: string): string => {
-      const u = lists.users[id];
-      if (c.consent) return u?.name ?? "A user we couldn't name";
-      return `${u?.profile ?? "No profile"}, ${u?.role ? `role ${u.role}` : "no role"}`;
-    };
     return {
       name,
       notes,
       columns: [
         { header: "Salesforce id", width: 21 },
         { header: "Link", width: 20 },
-        { header: c.consent ? "User" : "User's profile and role", width: 34 },
+        { header: "User", width: 34 },
         { header: "What's wrong", width: 60 },
         { header: "Fix", width: 50 },
       ],
-      rows: list.rows.map((r) => [r.id, link(r.id), person(r.id), c.words(r.problem), c.words(list.fix)]),
+      rows: list.rows.map((r) => [r.id, link(r.id), userName(lists, r.id), c.words(r.problem), c.words(list.fix)]),
     };
   }
-  const owner = (id: string | null): string => {
-    if (!id) return "";
-    const u = lists.users[id];
-    if (c.consent) return u?.name ?? "A user we couldn't name";
-    return u?.role ?? "No role";
-  };
+  const owner = (id: string | null): string => (id ? userName(lists, id) : "");
   return {
     name,
     notes,
@@ -108,7 +98,7 @@ function listSheet(c: Context, f: Finding, list: ActionList, name: string): Shee
       { header: "Salesforce id", width: 21 },
       { header: "Link", width: 20 },
       { header: `${OBJECT_LABELS[list.object]} name`, width: 36 },
-      { header: c.consent ? "Owner" : "Owner's role", width: 24 },
+      { header: "Owner", width: 24 },
       { header: "What's wrong", width: 60 },
       { header: "Fix", width: 50 },
     ],
@@ -119,12 +109,7 @@ function listSheet(c: Context, f: Finding, list: ActionList, name: string): Shee
 function reviewSheet(c: Context, list: ReviewList, name: string): Sheet {
   const lists = c.lists!;
   const link = (id: string): Cell => ({ text: "Open in Salesforce", url: `${lists.instanceUrl.replace(/\/+$/, "")}/${id}` });
-  const owner = (id: string | null): string => {
-    if (!id) return "";
-    const u = lists.users[id];
-    if (c.consent) return u?.name ?? "A user we couldn't name";
-    return u?.role ?? "No role";
-  };
+  const owner = (id: string | null): string => (id ? userName(lists, id) : "");
   return {
     name,
     notes: [FOR_REVIEW_NOTE],
@@ -132,7 +117,7 @@ function reviewSheet(c: Context, list: ReviewList, name: string): Sheet {
       { header: "Salesforce id", width: 21 },
       { header: "Link", width: 20 },
       { header: `${OBJECT_LABELS[list.object]} name`, width: 36 },
-      { header: c.consent ? "Owner" : "Owner's role", width: 24 },
+      { header: "Owner", width: 24 },
       // No heading has been approved for the line (DECISIONS.md 780), so none is given.
       { header: "", width: 70 },
     ],
@@ -161,7 +146,7 @@ export function buildWorkbook(report: BuiltReport, pseudonyms: Pseudonymiser, li
   });
   const notes = [
     "Every issue in the health check, with what to do. Where an issue is about records, its sheet lists each one, with a link to it in Salesforce. The reference is the item in the raw notes with the working.",
-    c.consent ? "People are named, as agreed at intake." : "People aren't named, as agreed at intake: owners are given by role, and users by profile and role. Each record's link opens it in Salesforce.",
+    "Each record's owner, and each user a sheet lists, is named. Each record's link opens it in Salesforce.",
   ];
   const all: Sheet[] = [
     {

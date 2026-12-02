@@ -43,7 +43,7 @@ function blockerList(r: Render, view: SurveyView): string {
 export function pairingTable(r: Render, view: SurveyView): string {
   return `<table class="grid"><thead><tr><th style="width:32%">Your team says</th><th style="width:40%">We found</th><th>Together</th></tr></thead><tbody>${view.pairings
     .map((p) => {
-      const top = p.issues.slice(0, 2).map((f) => `<br><span style="font-size:13.5px;color:var(--muted)">${r.t(f.title)}${r.ref(f.id)}</span>`).join("");
+      const top = p.issues.slice(0, 2).map((f) => `<br><span style="font-size:13.5px;color:var(--muted)">${r.t(r.named(f).title)}${r.ref(f.id)}</span>`).join("");
       return `<tr><td>${r.t(p.said)}</td><td>${r.t(p.found)}${top}</td><td>${r.t(p.reading)}</td></tr>`;
     })
     .join("")}</tbody></table>`;

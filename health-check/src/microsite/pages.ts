@@ -5,7 +5,7 @@ import type { BuiltReport } from "../narrative/sections.ts";
 import { buildPlan, bySeverity, domainLabel, issuesOf, isUnpricedSaving, QUICK_WINS_HEADING, scorecard, UNPRICED, verdictOf } from "../narrative/select.ts";
 import type { CustomerWords, Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import { compactMoney, longDate, percent } from "../render/format.ts";
-import { currentBody } from "../narrative/sections.ts";
+import { currentBody, namedOf } from "../narrative/sections.ts";
 import { SURVEY } from "../survey/summary.ts";
 import { READING_LABELS } from "../interviews/readings.ts";
 import { byRole } from "../render/interviews.ts";
@@ -171,7 +171,7 @@ function issues(r: Render, report: BuiltReport): string {
       const cards = own
         .map((f) => {
           const value = valueText(r, f);
-          return `<div class="issue"><div class="meta">${chip(f.severity)}${difficultyText(f) ? `<span>${r.t(difficultyText(f))}</span>` : ""}<span>${r.t(`Owner: ${f.owner}`)}</span>${r.ref(f.id)}</div><h3>${r.t(f.title)}</h3><p>${r.t(f.summary)}</p>${f.recommendation ? `<p><strong>What to do:</strong> ${r.t(f.recommendation)}</p>` : ""}<p class="muted"><strong>${value.amount}</strong> ${value.note}</p></div>`;
+          return `<div class="issue"><div class="meta">${chip(f.severity)}${difficultyText(f) ? `<span>${r.t(difficultyText(f))}</span>` : ""}<span>${r.t(`Owner: ${f.owner}`)}</span>${r.ref(f.id)}</div><h3>${r.t(r.named(f).title)}</h3><p>${r.t(r.named(f).summary)}</p>${f.recommendation ? `<p><strong>What to do:</strong> ${r.t(r.named(f).recommendation)}</p>` : ""}<p class="muted"><strong>${value.amount}</strong> ${value.note}</p></div>`;
         })
         .join("");
       const good = practiceFor(domain);
@@ -187,12 +187,12 @@ function plan(r: Render, report: BuiltReport): string {
   const { phases, later, alsoFor, quickWins } = buildPlan(report.teamFindings, report.added);
   // The other issues the same action covers, by their references (DECISIONS.md 363).
   const also = (f: { id: string }): string => (alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("");
-  const item = (f: (typeof quickWins)[number]): string => `<li><strong>${r.t(f.title)}.</strong> ${r.t(f.recommendation)}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="muted">${r.t(f.owner)}</span>${r.ref(f.id)}${also(f)}</li>`;
+  const item = (f: (typeof quickWins)[number]): string => `<li><strong>${r.t(r.named(f).title)}.</strong> ${r.t(r.named(f).recommendation)}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="muted">${r.t(f.owner)}</span>${r.ref(f.id)}${also(f)}</li>`;
   // Quick wins are their own box beside "Stabilise", not part of it (DECISIONS.md 366).
   const quick = quickWins.length ? `<div class="good"><h2 style="margin-top:4px">${r.t(QUICK_WINS_HEADING)}</h2><ul>${quickWins.map(item).join("")}</ul></div>` : "";
   const block = (p: (typeof phases)[number]): string => (p.findings.length ? `<h2>${r.t(`Days ${p.from} to ${p.to}: ${p.title}`)}</h2><ul>${p.findings.map(item).join("")}</ul>` : "");
   const blocks = `${block(phases[0]!)}${quick}${phases.slice(1).map(block).join("")}`;
-  const after = later.length ? `<h2>After 90 days</h2><ul>${later.map((f) => `<li>${r.t(f.title)}${r.ref(f.id)}${also(f)}</li>`).join("")}</ul>` : "";
+  const after = later.length ? `<h2>After 90 days</h2><ul>${later.map((f) => `<li>${r.t(r.named(f).title)}${r.ref(f.id)}${also(f)}</li>`).join("")}</ul>` : "";
   return page(`<h1>The plan</h1><p class="muted">${r.t("Urgent fixes come first, with a short list of small jobs beside them, and each month holds only what a team can take on.")}</p>${blocks}${after}`);
 }
 
@@ -251,7 +251,8 @@ export function micrositePages(report: BuiltReport, pseudonyms: Pseudonymiser): 
 }
 
 function micrositePagesWith(report: BuiltReport, pseudonyms: Pseudonymiser, words: CustomerWords): MicrositePage[] {
-  const r = renderContext(pseudonyms, report.input.calibration.currency, false, referenceMap(noteSections(report)), yearlyByFinding(report.value), words);
+  // A finding's own words as stored, its people named, as the PDFs print them (DECISIONS.md 830); what picks and orders stays team-level.
+  const r = renderContext(pseudonyms, report.input.calibration.currency, false, referenceMap(noteSections(report)), yearlyByFinding(report.value), words, namedOf(report));
   const changed = progress(r, report);
   const pages: MicrositePage[] = [
     { slug: "overview", title: "Overview", html: overview(r, report) },

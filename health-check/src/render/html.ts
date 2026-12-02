@@ -25,6 +25,12 @@ export type Render = {
   yearly(findingId: string): number | undefined;
   /** The run's map, for the name and id guard an area's own reason passes before it's printed (DECISIONS.md 769). */
   pseudonyms?: Pseudonymiser;
+  /**
+   * The finding whose words a page prints for one it picked (DECISIONS.md 830): the same finding as stored, so its
+   * title, summary, recommendation and subjects name a person where the team-level one says "one person". Picking,
+   * ordering and measuring for the layout stay on the finding given.
+   */
+  named(f: Finding): Finding;
 };
 
 /** A reference is a place in the raw notes, not a figure, so the number check passes over it. */
@@ -44,10 +50,11 @@ export function inDocumentOrder<T>(pseudonyms: Pseudonymiser, make: (words: Cust
 }
 
 /** `words` is the document's own, from inDocumentOrder: every document made here is the customer's, so an account we have no name for is never its id (DECISIONS.md 684). */
-export function renderContext(pseudonyms: Pseudonymiser, currency: string, draft: boolean, refs: Map<string, string> = new Map(), yearly: Map<string, number> = new Map(), words: CustomerWords = pseudonyms.customerWords()): Render {
+export function renderContext(pseudonyms: Pseudonymiser, currency: string, draft: boolean, refs: Map<string, string> = new Map(), yearly: Map<string, number> = new Map(), words: CustomerWords = pseudonyms.customerWords(), named: (f: Finding) => Finding = (f) => f): Render {
   const say = words;
   return {
     pseudonyms,
+    named,
     yearly: (findingId) => yearly.get(findingId),
     t: (text) => escapeXml(plainWords(ukDates(say(text)))),
     currency,
