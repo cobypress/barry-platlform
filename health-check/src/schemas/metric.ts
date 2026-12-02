@@ -28,6 +28,9 @@ export const MetricSegment = z.object({
   value: z.number().nullable(),
   // Thin segments stay listed, with the reason, so a gap in a chart is explained.
   notMeasurableReason: z.string().nullable(),
+  // A duration's average beside the segment's median, from the same values and only from five (DECISIONS.md 844).
+  // Optional, so a metric stored before it reads as before.
+  mean: z.number().optional(),
 });
 export type MetricSegment = z.infer<typeof MetricSegment>;
 
@@ -36,6 +39,8 @@ export const SeriesPoint = z.object({
   value: z.number().nullable(),
   n: z.number().int().nonnegative(),
   notMeasurableReason: z.string().nullable(),
+  // As a segment's (DECISIONS.md 844).
+  mean: z.number().optional(),
 });
 export type SeriesPoint = z.infer<typeof SeriesPoint>;
 

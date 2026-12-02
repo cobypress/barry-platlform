@@ -76,9 +76,10 @@ export function openStageMetrics(ctx: Ctx, data: Ready, deals: Deal[], evidence:
     { ...definitions.noAmount, ...shared, status: "measured", value: deals.filter((d) => !hasAmount(d)).length, n: deals.length, ...rest, segments: segment(deals, dims, 1, (group) => group.filter((d) => !hasAmount(d)).length) },
     { ...definitions.pastClose, ...shared, status: "measured", value: deals.filter((d) => d.CloseDate < today).length, n: deals.length, ...rest, segments: segment(deals, dims, 1, (group) => group.filter((d) => d.CloseDate < today).length) },
   ];
-  const age = (group: Deal[]): number => round1(median(group.map((d) => ageDays(d, ctx.now))));
+  const ages = (group: Deal[]): number[] => group.map((d) => ageDays(d, ctx.now));
+  const age = (group: Deal[]): number => round1(median(ages(group)));
   if (deals.length < minSample) metrics.push({ ...definitions.age, ...shared, status: "not_measurable", reason: named(said`${deals.length} open deals is below the calibrated minimum of ${minSample}.`, { deals: deals.length, minSample }) });
-  else metrics.push({ ...definitions.age, ...shared, status: "measured", value: age(deals), n: deals.length, ...rest, segments: segment(deals, dims, MIN_STAGE_DEALS, age), stats: meanStat(deals.map((d) => ageDays(d, ctx.now))) });
+  else metrics.push({ ...definitions.age, ...shared, status: "measured", value: age(deals), n: deals.length, ...rest, segments: segment(deals, dims, MIN_STAGE_DEALS, age, { id: definitions.age.id, values: ages }), stats: meanStat(ages(deals)) });
 
   const rates = stageWinRates(ctx, data);
   if (data.multiCurrency) metrics.push({ ...definitions.weighted, ...shared, status: "not_measurable", reason: MULTI_CURRENCY });

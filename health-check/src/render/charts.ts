@@ -5,6 +5,7 @@ import { compactMoney, escapeXml, monthYear, percent, plainWords, ukDates } from
 import { FELL_MOST } from "../domains/adoption/index.ts";
 import { HEADLINE_KINDS, KIND_LABELS, type ValueModel } from "../value/model.ts";
 import { areaWeight } from "../domains/scoring.ts";
+import { partBracket } from "../domains/average.ts";
 import type { Progress } from "../progress/compare.ts";
 
 // Server-rendered SVG, with no browser and no chart library. Every chart sits on
@@ -309,15 +310,21 @@ export function columnChart(id: string, title: string, columns: Column[], option
 }
 
 type Side = { value: number | null; text: string };
+// The least a paired chart's bar track can be: half the 192 points it has at half width with the usual room for
+// text. Below that the bars stop being comparable at a glance, and a long label (an average beside a median,
+// DECISIONS.md 844) would otherwise shrink the track to nothing or turn it negative (DECISIONS.md 847). A label
+// longer than the room left runs on to the right instead. Every chart's track is wider than this unless an average
+// lengthens its labels, so no other chart moves.
+export const MIN_TRACK = 96;
 type PairedRow = { label: string; a: Side; b: Side };
 
 /** Two bars per row, each written with its series name, so colour is never the only key. */
-export function pairedBarChart(id: string, title: string, rows: PairedRow[], legend: [string, string], options: { alt: string; width?: number }): Chart {
+export function pairedBarChart(id: string, title: string, rows: PairedRow[], legend: [string, string], options: { alt: string; width?: number; textWidth?: number }): Chart {
   if (rows.length === 0) return gap(id, title, "There's nothing to show.");
   const width = options.width ?? WIDTH;
   const labelWidth = 130;
   const left = PAD + labelWidth;
-  const trackWidth = width - left - PAD - 190;
+  const trackWidth = Math.max(MIN_TRACK, width - left - PAD - (options.textWidth ?? 190));
   const largest = Math.max(...rows.flatMap((r) => [r.a.value ?? 0, r.b.value ?? 0]), 0);
   const top = 40;
   const thin = 12;
@@ -426,10 +433,14 @@ export function stageVelocityChart(won: Metric | undefined, lost: Metric | undef
   if (isChart(w)) return w;
   const l = lost?.status === "measured" ? lost : null;
   const find = (m: Measured | null, stage: string): MetricSegment | undefined => (m ? segmentsOf(m, "stage").find((s) => s.key === stage) : undefined);
-  const side = (s: MetricSegment | undefined): Side => (s && s.value !== null ? { value: s.value, text: `${s.value} days` } : { value: null, text: s ? `too few to measure (${s.n})` : "none" });
+  // A stage's average follows its median in the label where 709's rule shows one (DECISIONS.md 844).
+  const side = (s: MetricSegment | undefined): Side => (s && s.value !== null ? { value: s.value, text: `${s.value} days${partBracket(s)}` } : { value: null, text: s ? `too few to measure (${s.n})` : "none" });
   const stages = order.filter((stage) => (find(w, stage)?.n ?? 0) > 0 || (find(l, stage)?.n ?? 0) > 0);
   const rows = stages.map((stage) => ({ label: stage, a: side(find(w, stage)), b: side(find(l, stage)) }));
-  return pairedBarChart(id, title, rows, ["Won", "Lost or no decision"], { alt: "Median days in each open stage for won deals against lost and no decision deals.", width: HALF_WIDTH });
+  // Room for the longest label once an average lengthens it; without one, the chart is drawn as before.
+  const averaged = stages.some((stage) => partBracket(find(w, stage)) || partBracket(find(l, stage)));
+  const longest = Math.max(...rows.flatMap((r) => [`Won: ${r.a.text}`, `Lost or no decision: ${r.b.text}`].map((t) => t.length)));
+  return pairedBarChart(id, title, rows, ["Won", "Lost or no decision"], { alt: "Median days in each open stage for won deals against lost and no decision deals.", width: HALF_WIDTH, ...(averaged ? { textWidth: Math.max(190, Math.ceil(longest * 11 * CHAR_WIDTH) + 6) } : {}) });
 }
 
 // Adoption (roadmap 3.4). Every figure is the adoption metrics' own: a month's

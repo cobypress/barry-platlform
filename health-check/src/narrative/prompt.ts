@@ -2,7 +2,7 @@ import type { Calibration, Finding, Metric, Run } from "../schemas/index.ts";
 import { DIFFICULTY_WORDS } from "../fix/difficulty.ts";
 import type { StatedProblem } from "./intake.ts";
 import type { Plan } from "./select.ts";
-import { averageBeside } from "../domains/average.ts";
+import { averageBeside, partAverage } from "../domains/average.ts";
 
 // Claude sees aggregates, metadata names and tokens, and nothing else. Evidence
 // isn't sent: it isn't needed for wording, and a query can quote record values.
@@ -146,7 +146,9 @@ export function metricSource(m: Metric): PromptSource {
   // A duration's average goes only where the documents show it beside the median (DECISIONS.md 709), so a
   // draft never quotes an average the tables hold back.
   const { mean: _mean, ...stats } = m.stats;
-  return { ...shared, status: m.status, value: m.value, n: m.n, dateRange: m.dateRange, stats: averageBeside(m) === null ? stats : m.stats, segments: m.segments };
+  // A segment's likewise (DECISIONS.md 844).
+  const segments = m.segments.map(({ mean, ...s }) => (mean === undefined || partAverage({ ...s, mean }) === null ? s : { ...s, mean }));
+  return { ...shared, status: m.status, value: m.value, n: m.n, dateRange: m.dateRange, stats: averageBeside(m) === null ? stats : m.stats, segments };
 }
 
 /**

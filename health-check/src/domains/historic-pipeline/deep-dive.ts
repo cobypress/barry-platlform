@@ -5,7 +5,7 @@ import { priorWinsExtractor, type PriorWinRow } from "../../extract/prior-wins.t
 import type { Sourced } from "../../extract/types.ts";
 import type { DateRange, Metric, MetricSegment, SeriesPoint } from "../../schemas/index.ts";
 import { quarterBounds, stageRuns } from "../current-pipeline/stages.ts";
-import { meanStat } from "../average.ts";
+import { meanStat, partMean } from "../average.ts";
 import { localDay, todayIn, zoneOf } from "../time-zone.ts";
 import { loadPipeline, unsplitLostReason, type Deal, type PipelineData } from "./cohort.ts";
 import { base, closedInWindow, dimensions, fiscalQuarter, fiscalStartOf, groupBy, hasOpenStage, MAX_MISSING_AMOUNT_PCT, measured, median, notMeasurable, quantile, round1, segment, SEGMENT_NOTE, unmappedReason, type Base } from "./metrics.ts";
@@ -89,14 +89,14 @@ function quarterlyTrends(ctx: Ctx, data: Ready): Metric[] {
   const usableCycle = (d: Deal): boolean => (d.history.length === 0 || hasOpenStage(d, data)) && (d.closedAt.getTime() - new Date(d.CreatedDate).getTime()) / DAY >= -1;
   const cycleDays = (d: Deal): number => Math.max(0, (d.closedAt.getTime() - new Date(d.CreatedDate).getTime()) / DAY);
 
-  type Point = { value: number | null; n: number; reason: string | null };
+  type Point = { value: number | null; n: number; reason: string | null; mean?: number };
   const build = (definition: Base, point: (q: DateRange) => Point, gate: string | null): Metric => {
     if (gate) return notMeasurable(definition, gate);
     const series: SeriesPoint[] = quarters.map((q) => {
       const early = before(q);
       if (early) return { date: q.from, value: null, n: 0, notMeasurableReason: early };
       const p = point(q);
-      return { date: q.from, value: p.value, n: p.n, notMeasurableReason: p.value === null ? p.reason : null };
+      return { date: q.from, value: p.value, n: p.n, notMeasurableReason: p.value === null ? p.reason : null, ...(p.value !== null && p.mean !== undefined ? { mean: p.mean } : {}) };
     });
     // The current quarter is still running, so the headline is the last whole one.
     const latest = series.slice(0, -1).filter((p) => p.value !== null).at(-1);
@@ -133,7 +133,10 @@ function quarterlyTrends(ctx: Ctx, data: Ready): Metric[] {
     }, unmapped ?? (data.multiCurrency ? MULTI_CURRENCY : null)),
     build(cycle, (q) => {
       const rows = won(q).filter(usableCycle);
-      return rows.length < minSample ? thin(rows.length, "won deals") : { value: round1(median(rows.map(cycleDays))), n: rows.length, reason: null };
+      if (rows.length < minSample) return thin(rows.length, "won deals");
+      // The quarter's average beside its median, from the same deals, where the table shows it (DECISIONS.md 844, 847).
+      const value = round1(median(rows.map(cycleDays)));
+      return { value, n: rows.length, reason: null, ...partMean(cycle.id, "series", value, rows.map(cycleDays)) };
     }, unmapped),
   ];
 }
@@ -317,7 +320,9 @@ function stageVelocity(ctx: Ctx, data: Ready): Metric[] {
     const segments: MetricSegment[] = data.stages.openStages.map((stage) => {
       const days = deals.flatMap((d) => (timings.get(d.Id)!.has(stage) ? [timings.get(d.Id)!.get(stage)!] : []));
       const thin = days.length < minSample;
-      return { dimension: "stage", key: stage, n: days.length, value: thin ? null : round1(median(days)), notMeasurableReason: thin ? `${SEGMENT_NOTE} (${days.length} of ${minSample})` : null };
+      const value = thin ? null : round1(median(days));
+      // Each stage's average beside its median, from the same stays, where the chart shows it (DECISIONS.md 844, 847).
+      return { dimension: "stage", key: stage, n: days.length, value, notMeasurableReason: thin ? `${SEGMENT_NOTE} (${days.length} of ${minSample})` : null, ...(thin ? {} : partMean(id, "stage", value, days)) };
     });
     return measured(definition, { value: round1(median(deals.map(totalDays))), n: deals.length, dateRange: ctx.window, segments, stats: meanStat(deals.map(totalDays)) });
   };

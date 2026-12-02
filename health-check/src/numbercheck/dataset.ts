@@ -258,11 +258,14 @@ function addMetric(set: FigureSet, m: Metric, currency: string | undefined, name
     c.words(segment.dimension);
     c.number(segment.n);
     add(segment.value);
+    // A duration's average beside a segment's or a point's median (DECISIONS.md 844), traced as the stat `mean` is.
+    add(segment.mean ?? null);
     c.text(segment.notMeasurableReason);
   }
   for (const point of m.series) {
     c.number(point.n);
     add(point.value);
+    add(point.mean ?? null);
     c.date(point.date);
     c.text(point.notMeasurableReason);
   }
