@@ -41,7 +41,7 @@ import {
   type PortalDocumentsSwitch,
 } from "../portal-documents.ts";
 import { gatedProcessor, lostRecorder, portalDocumentsJobId, type QueueJob } from "../bullmq.ts";
-import { FAILURE_FLAG_SQL, FLAG_CONFLICT, HELD_REASON_SQL, HOLD_RUN_SQL, PORTAL_DOCUMENT_SQL, PORTAL_EXPIRED_SQL, PORTAL_SWEEP_LOCK_TIMEOUT_SQL, PORTAL_SWEEP_STATEMENT_TIMEOUT_SQL, PostgresWorkerStore, RAISE_FLAG_SQL, type SqlClient, type SqlPool, type SqlResult } from "../postgres-store.ts";
+import { FAILURE_FLAG_SQL, FLAG_CONFLICT, HELD_REASON_SQL, HOLD_RUN_SQL, PORTAL_DOCUMENT_SQL, PORTAL_EXPIRED_SQL, PORTAL_WORDING_EXPIRED_SQL, PORTAL_SWEEP_LOCK_TIMEOUT_SQL, PORTAL_SWEEP_STATEMENT_TIMEOUT_SQL, PostgresWorkerStore, RAISE_FLAG_SQL, type SqlClient, type SqlPool, type SqlResult } from "../postgres-store.ts";
 import { CONSOLE_CHECKS, passesCheck } from "../console-checks.ts";
 import { baseDeps, consoleRun, RUN_ID, runInput, syntheticConnection } from "./helpers.ts";
 import type { MemoryWorkerStore } from "../memory-store.ts";
@@ -737,7 +737,7 @@ describe("the expired-row clean-up (DECISIONS.md 698)", () => {
   test("the Postgres store's clean-up runs under its own short limits, in one transaction", async () => {
     const pool = new FakePool();
     await new PostgresWorkerStore(pool).deleteExpiredPortalDocuments("2026-11-24T09:00:00.000Z");
-    assert.deepEqual(pool.statements.map((s) => s.text), ["BEGIN", PORTAL_SWEEP_LOCK_TIMEOUT_SQL, PORTAL_SWEEP_STATEMENT_TIMEOUT_SQL, PORTAL_EXPIRED_SQL, "COMMIT"]);
+    assert.deepEqual(pool.statements.map((s) => s.text), ["BEGIN", PORTAL_SWEEP_LOCK_TIMEOUT_SQL, PORTAL_SWEEP_STATEMENT_TIMEOUT_SQL, PORTAL_EXPIRED_SQL, "SAVEPOINT portal_wording_sweep", PORTAL_WORDING_EXPIRED_SQL, "RELEASE SAVEPOINT portal_wording_sweep", "COMMIT"]);
     assert.equal(PORTAL_SWEEP_LOCK_TIMEOUT_SQL, "SET LOCAL lock_timeout = '2s'");
     assert.equal(PORTAL_SWEEP_STATEMENT_TIMEOUT_SQL, "SET LOCAL statement_timeout = '5s'");
   });

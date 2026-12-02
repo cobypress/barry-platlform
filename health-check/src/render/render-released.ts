@@ -13,6 +13,7 @@ import { inDocumentOrder } from "./html.ts";
 import { checkNumbers, extractFigures, type FigureSet } from "../numbercheck/index.ts";
 import { escapeXml, plainWords, ukDates } from "./format.ts";
 import type { Pseudonymiser } from "../privacy/pseudonymiser.ts";
+import type { SealedWording } from "../worker/portal-wording.ts";
 import { assertSectionsFitRun, canRelease, type Metric, type NumberOverride, type ReportSection, type SectionVersion } from "../schemas/index.ts";
 import type { LayoutProblem, LayoutReport } from "./layout.ts";
 import { renderCaseStudyDocx } from "./case-study.ts";
@@ -45,7 +46,16 @@ export type ApprovedRun = {
    * same approved report the documents print: the inventory as the console's
    * row holds it, for the names it withholds, and when it was made.
    */
-  digest?: { inventory: Inventory | null; madeAt: string };
+  digest?: {
+    inventory: Inventory | null;
+    madeAt: string;
+    /**
+     * The portal's named wording of that digest, made and sealed by the caller
+     * (DECISIONS.md 840) from the same masked report, given only with a key to
+     * seal it under. What comes back is sealed: no plaintext leaves it.
+     */
+    wording?: (report: BuiltReport, digest: RunDigest, pseudonyms: Pseudonymiser) => SealedWording | null;
+  };
   /**
    * Only the portal's documents of a released automatic run (DECISIONS.md
    * 698): with it, an automatic run's checked sections print, as canRelease
@@ -76,7 +86,7 @@ export type ReleasedDocuments = {
   /** The run folder gives an earlier health check and the approved sections hold no comparison with it, so the documents have none, for the log (DECISIONS.md 535). */
   baselineUnapproved?: boolean;
   /** The run's digest, or the class of the error that stopped it, only when asked for. Left out by renderers that don't make one. */
-  digest?: { ok: true; digest: RunDigest } | { ok: false; error: string };
+  digest?: { ok: true; digest: RunDigest; namedWording?: SealedWording | null } | { ok: false; error: string };
   /** The team survey's metrics as the printed report made them, for the run's stored metrics (DECISIONS.md 645). Left out by renderers that don't say. */
   surveyMetrics?: Metric[];
   /** Sections printed in the engine's own wording because a figure in their approved text couldn't be traced (DECISIONS.md 682). Left out by renderers that don't repair. */
@@ -534,6 +544,8 @@ export async function renderReleased(dir: string, approved: ApprovedRun, outDir:
     } catch (err) {
       digest = { ok: false, error: err instanceof Error ? err.name : "Error" };
     }
+    // Apart, and after: the wording never decides whether the digest is made (840). The caller's maker catches its own faults.
+    if (digest.ok && approved.digest.wording) digest = { ...digest, namedWording: approved.digest.wording(report, digest.digest, pseudonyms) };
   }
 
   // The final check (decision 682, item 1). The PDFs are checked whole: anything still held fails the make, named.

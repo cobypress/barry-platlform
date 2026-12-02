@@ -28,7 +28,9 @@ import { atRunRow } from "./at-run.ts";
 import { recalibrateForRunAgain, type Recalibrated } from "./connect-job.ts";
 import { CalibrationUnsettled, nameCurrencyBeforeRun } from "./name-currency.ts";
 import { setStagesBeforeRun } from "./stage-answer.ts";
-import { checkedDigest, type CheckedDigest } from "../digest/checked.ts";
+import { checkedDigest, digestDataset, type CheckedDigest } from "../digest/checked.ts";
+import { buildNamedWording } from "../digest/named.ts";
+import { sealedWording } from "./portal-wording.ts";
 import { linesOf, shadowSummary, STRICT_SHADOW_FILE } from "../digest/strict.ts";
 import { shadowFailedWord } from "../digest/strict-ids.ts";
 import { StrictShadowAtRun } from "./strict-at-run.ts";
@@ -715,15 +717,21 @@ async function runLocked(runId: string, deps: WorkerDeps, attempt: Attempt, seen
     // An automatic run's, checked, masked or held, written with its release (DECISIONS.md 693): its portal has nothing else to show.
     const named = automatic || gatedPulse ? namedValuesOf(dir) : {};
     const notFigures = automatic || gatedPulse ? notFiguresOf(dir) : {};
-    const checkedOne = automatic ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures }) : null;
+    // The portal's named wording only with a key to seal it under (DECISIONS.md 840): it never changes the digest or the decision.
+    const wording = Boolean(deps.micrositeKey);
+    const checkedOne = automatic ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures, wording }) : null;
     // An automatic customer's pulse: its digest checked, marked and masked as an automatic check's, and released or held by the same checks (746).
-    const checkedPulse = gatedPulse ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures }) : null;
+    const checkedPulse = gatedPulse ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures, wording }) : null;
     // What the strict check would have masked, in shadow (DECISIONS.md 768): counts in the log, the figures in the run folder, nothing else.
     const shadowFor = checkedOne ?? checkedPulse;
     const shadowRecord = keepStrictShadow(dir, runId, shadowFor?.strictShadow, log, shadowFor ? { masks: shadowFor.masks, held: shadowFor.held } : undefined, now().toISOString());
     // And its ids and counts on the run's row, for staff (DECISIONS.md 812): after the file, never on a consultant-led run.
     await noteStrictShadow(runId, shadowRecord, deps);
     const digest = input.run.product === "pulse" ? (checkedPulse ? checkedPulse.digest : digestOf(runId, () => buildDigest({ report, pseudonyms, inventory, madeAt: now().toISOString() }), log)) : (checkedOne?.digest ?? null);
+    // Sealed here and nowhere else; an ungated pulse's made beside its digest, with marks as its digest has them (840).
+    const namedWording = sealedWording(runId, digest, deps.micrositeKey, () => (checkedOne ?? checkedPulse)?.named ?? (checkedOne || checkedPulse || !digest ? null : buildNamedWording({ report, digest, pseudonyms, set: digestDataset(report, pseudonyms), marksRequired: false })), log);
+    // The plaintext goes once sealed: nothing after this reads it.
+    for (const c of [checkedOne, checkedPulse]) if (c) delete c.named;
     const sections = outputs.flatMap((o) => o.sections);
     // The engine's own, without any survey metric: those go apart, in a savepoint of their own.
     const metrics = allMetrics(result.output!).filter((m) => !SURVEY_METRIC_IDS.includes(m.id));
@@ -772,7 +780,7 @@ async function runLocked(runId: string, deps: WorkerDeps, attempt: Attempt, seen
       // The score and grade the report gives, pulses' and scans' too, for the portal (DECISIONS.md 626).
       overall,
       // A pulse's whatever it is: null takes away an earlier delivery's, so a stale digest is never served. An automatic run's likewise.
-      ...(input.run.product === "pulse" || decision ? { digest } : {}),
+      ...(input.run.product === "pulse" || decision ? { digest, namedWording } : {}),
       ...(decision && losses ? { readsLost: losses } : {}),
       // Held: its flags in the same transaction, and no result, so the portal never lists it (746).
       ...(pulseDecision?.kind === "hold" ? { pulseHold: { reason: pulseDecision.reason, counts: pulseDecision.counts, also: pulseDecision.also, at: heldAt, ...keptFor(pulseDecision, dir, runId, log, now().toISOString()) } } : {}),
