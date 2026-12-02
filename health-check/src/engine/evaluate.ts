@@ -4,7 +4,7 @@ import { stagesExtractor } from "../extract/opportunities.ts";
 import { guardPassedOn, marksOfMetric, orgValuesOf, rewordFinding, rewordMetric, rewrittenNotFigures } from "./automatic-words.ts";
 import type { DomainModule } from "../domains/types.ts";
 import type { Extractor } from "../extract/types.ts";
-import { Pseudonymiser, UNKNOWN_USER } from "../privacy/pseudonymiser.ts";
+import { FINDING_IDENTIFIERS, METRIC_IDENTIFIERS, oursIn, Pseudonymiser, UNKNOWN_USER } from "../privacy/pseudonymiser.ts";
 import { DESTRUCTIVE_RECOMMENDATIONS, Finding, Metric, type Calibration, type DateRange, type Evidence, type ManualAnswer, type ManualStep, type RunScope } from "../schemas/index.ts";
 import { fixFields } from "../fix/index.ts";
 import { scrubMarked } from "../fix/marked.ts";
@@ -185,8 +185,9 @@ function toFinding(rule: Rule, result: RuleResult, pseudonyms: Pseudonymiser, as
         : { status: "not_measurable", summary: result.reason, notMeasurableReason: result.reason, notMeasurableKind: notMeasurableKind(result.reason) }),
     };
   }
-  // A last pass over the text, in case a rule let a name through.
-  const cleaned = pseudonyms.scrubDeep(draft) as Finding;
+  // A last pass over the text, in case a rule let a name through: a name joined
+  // in an API name too, though never in an identifier of ours (DECISIONS.md 824).
+  const cleaned = pseudonyms.scrubDeep(draft, oursIn(FINDING_IDENTIFIERS)) as Finding;
   const scrubbed = { ...cleaned, ...orgWordsFor(rule, draft as Finding, cleaned, pseudonyms) };
   if (result.outcome !== "issue") return Finding.parse(scrubbed);
   // Hours to fix and a fix prompt (DECISIONS.md 628), from the scrubbed text, so a
@@ -528,7 +529,7 @@ function analyseWithin(input: AnalysisInput): AnalysisOutput {
     }))
     // Every metric that couldn't be measured says which kind of reason it is (DECISIONS.md 627).
     .map((m) => (m.status === "not_measurable" && m.notMeasurableKind === undefined ? { ...m, notMeasurableKind: notMeasurableKind(m.reason) } : m))
-    .map((m) => Metric.parse(pseudonyms.scrubDeep(m)));
+    .map((m) => Metric.parse(pseudonyms.scrubDeep(m, oursIn(METRIC_IDENTIFIERS))));
   assumed = new Set();
   // The values each metric's own texts were named with (DECISIONS.md 768), before any is reworded.
   const namedValues: Record<string, Record<string, number>> = {};

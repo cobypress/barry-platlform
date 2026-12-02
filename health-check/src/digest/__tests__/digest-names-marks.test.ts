@@ -337,9 +337,8 @@ describe("the guard is not weakened: a real person's name in an org value is nev
     const d = JSON.stringify(s.checked.digest);
     assert.doesNotMatch(d, /Jane|Doe/);
     assert.doesNotMatch(d, /\[\[/);
-    // The built report, findings and metrics whole, but for one text this decision doesn't touch: a guard's
-    // detail names the report file it read ("reports/Marketing/Jane_Doe_Report.report"), which the scrub
-    // doesn't take apart. Only the raw notes print it, never the digest; it is listed apart so it is seen.
+    // The built report, findings and metrics whole. A guard's detail names the report file it read, which
+    // held her name joined ("reports/Marketing/Jane_Doe_Report.report") until decision 824 scrubbed that too.
     const guardDetails: string[] = [];
     const report = JSON.stringify({ findings: s.report.teamFindings, metrics: s.report.metrics }, (k, v) => {
       if (k === "detail" && typeof v === "string" && /Jane|Doe/.test(v)) return void guardDetails.push(v);
@@ -347,6 +346,6 @@ describe("the guard is not weakened: a real person's name in an org value is nev
     });
     // Tokens are there by design (rule 7): the stage's name in an evidence query reads "[[user:U0016]] Review".
     assert.doesNotMatch(report, /Jane|Doe/);
-    assert.deepEqual(guardDetails, ["Used in 1 report: reports/Marketing/Jane_Doe_Report.report."]);
+    assert.deepEqual(guardDetails, []);
   });
 });

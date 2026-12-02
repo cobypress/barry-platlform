@@ -87,14 +87,102 @@ function isScrubbable(alias: string): boolean {
   return alias.includes("@") || /\S\s+\S/.test(alias.trim()) || /^[A-Za-z0-9]{15,18}$/.test(alias);
 }
 
+// A name of two or more words joined in an API name, a path or a URL
+// (DECISIONS.md 824): Jane_Doe, Jane-Doe, Jane.Doe, Jane+Doe, Jane%20Doe,
+// "Doe, Jane" or JaneDoe. Spaces are the whole-name step's.
+const JOIN = String.raw`(?:[_\-.+]|%20|, |)`;
+// Where a joined name may start or end: next to anything but a letter, so
+// Jane_Doe_Sync and x_Jane_Doe, or where the case turns from lower to upper, so
+// xJaneDoe and JaneDoeSync, but never Jane_Doering or Janet_Doe. Never inside a
+// token, so a user whose joined name spells a token's kind or code can't break it.
+const CAMEL = String.raw`(?<=(?-i:\p{Ll}))(?=(?-i:\p{Lu}))`;
+const JOINED_START = String.raw`(?<!\[\[(?:[a-z]+:)?)(?:(?<!\p{L})|${CAMEL})`;
+const JOINED_END = String.raw`(?:(?!\p{L})|${CAMEL})`;
+
+/** A multi-word name's joined forms, each its words in order, lower-cased: as written, and a two-word name's the other way round too. */
+function joinedForms(alias: string): string[][] {
+  const words = alias.trim().toLowerCase().split(/\s+/);
+  if (words.length < 2) return [];
+  return words.length === 2 ? [words, [words[1]!, words[0]!]] : [words];
+}
+
+/** Each name's forms as a tree of characters, a join between words, and where a name ends (its token). */
+type Trie = { next: Map<string, Trie>; joined?: Trie; ends?: string };
+
+/**
+ * The tree as a regex source. One tree, not a list of names: a list of
+ * thousands made the scrub of a big org's action lists hundreds of times
+ * slower, since every name was tried at every place. A longer name is tried
+ * before one it starts with ("Alex Morgan-Smith" before "Alex Morgan").
+ */
+function trieSource(node: Trie): string {
+  const ways = [...node.next].map(([ch, child]) => escapeRegex(ch) + trieSource(child));
+  if (node.joined) ways.push(JOIN + trieSource(node.joined));
+  if (node.ends !== undefined) ways.push("");
+  return ways.length === 1 ? ways[0]! : `(?:${ways.join("|")})`;
+}
+
+const SEPARATORS = ["%20", ", ", "_", "-", ".", "+", ""];
+
+/** The token at the end of the path a match took through the tree: its characters, in any case, and its joins. */
+function tokenOf(node: Trie, text: string, at: number): string | undefined {
+  if (at === text.length && node.ends !== undefined) return node.ends;
+  const ch = String.fromCodePoint(text.codePointAt(at) ?? 0);
+  for (const key of new Set([ch.toLowerCase(), ch.toUpperCase().toLowerCase()])) {
+    const child = at < text.length ? node.next.get(key) : undefined;
+    const found = child && tokenOf(child, text, at + ch.length);
+    if (found) return found;
+  }
+  if (!node.joined) return undefined;
+  for (const sep of SEPARATORS) {
+    if (!text.startsWith(sep, at)) continue;
+    const found = tokenOf(node.joined, text, at + sep.length);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * Where a key a JSON value is scrubbed under holds an identifier of ours, such as
+ * a rule id: scrubbed as before, by the whole-name step, never by the joined one,
+ * which would read a user called "Lead Source" in a rule id's "lead-source"
+ * (DECISIONS.md 824). `path` is the key's place, "[]" for each item of a list, as
+ * src/render/repair.ts names fields; `parent` is the object holding it.
+ */
+export type OursAt = (path: string, parent: Readonly<Record<string, unknown>>) => boolean;
+
+const evidenceIds = (at: string): string[] => ["kind", "api", "manualStepId", "status", "capturedAt", "dateRange.from", "dateRange.to"].map((k) => `${at}.${k}`);
+
+/**
+ * A finding's identifiers of ours (DECISIONS.md 824): its own and its rule's id,
+ * the enums, the guards' ids and the evidence's kind, ids and dates, and an
+ * engine evidence's path, which is the rule's id. Everything else a finding holds
+ * can carry the org's words and is scrubbed in full: evidence paths and queries,
+ * who answered a manual step, the subjects' types and labels.
+ */
+export const FINDING_IDENTIFIERS: ReadonlySet<string> = new Set([
+  "id", "ruleId", "domain", "status", "recommendationType", "severity", "confidence", "notMeasurableKind", "manualStepIds[]",
+  "timeBand", "fixComplexity", "difficulty", "effort.size", "value.kind", "value.unit", "guards[].guardId", "guards[].status",
+  ...evidenceIds("evidence[]"), ...evidenceIds("guards[].evidence[]"),
+]);
+/** A metric's identifiers of ours: its id, enums, and its evidence's and series' ids and dates. */
+export const METRIC_IDENTIFIERS: ReadonlySet<string> = new Set(["id", "domain", "status", "unit", "notMeasurableKind", "dateRange.from", "dateRange.to", "series[].date", ...evidenceIds("evidence[]")]);
+
+/** Whether a path is one of `ids`, or an engine evidence's path, which holds a rule's id (engineEvidence in src/engine/evaluate.ts). */
+export const oursIn =
+  (ids: ReadonlySet<string>): OursAt =>
+  (path, parent) =>
+    ids.has(path) || (path.endsWith("evidence[].path") && parent.kind === "engine");
+
 export class Pseudonymiser {
   #byId = new Map<string, PseudonymEntry>();
   #counters = new Map<string, number>();
   #matcher: RegExp | null = null;
   /** Each alias, lower-cased, to its token. Built with the matcher, and dropped with it when a name is added. */
   #lookup: Map<string, string> | null = null;
-  /** scrub()'s steps, built with the lookup and dropped with it. */
+  /** scrub()'s steps, built with the lookup and dropped with it: all of them, and those without the joined names. */
   #steps: ReadonlyArray<readonly [RegExp, (match: string) => string]> | null = null;
+  #wholeSteps: ReadonlyArray<readonly [RegExp, (match: string) => string]> | null = null;
 
   constructor(entries: PseudonymEntry[] = []) {
     for (const entry of entries) {
@@ -115,6 +203,7 @@ export class Pseudonymiser {
     this.#matcher = null;
     this.#lookup = null;
     this.#steps = null;
+    this.#wholeSteps = null;
     return token;
   }
 
@@ -131,6 +220,42 @@ export class Pseudonymiser {
     return this.#matcher;
   }
 
+  /**
+   * The joined forms of every multi-word name the whole-name step scrubs
+   * (DECISIONS.md 824), and the token for a match, found by following it back
+   * through the same tree. A match the tree can't follow (a letter whose case
+   * folds unusually) is tried against each name's own pattern, so it is never
+   * left as it was.
+   */
+  #compileJoined(): readonly [RegExp, (match: string) => string] | null {
+    const root: Trie = { next: new Map() };
+    const forms: Array<{ words: string[]; token: string }> = [];
+    for (const entry of this.#byId.values()) {
+      for (const alias of entry.aliases) {
+        if (!isScrubbable(alias) || alias.includes("@")) continue;
+        for (const words of joinedForms(alias)) {
+          let node = root;
+          words.forEach((word, i) => {
+            if (i > 0) node = node.joined ??= { next: new Map() };
+            for (const ch of word) {
+              let child = node.next.get(ch);
+              if (!child) node.next.set(ch, (child = { next: new Map() }));
+              node = child;
+            }
+          });
+          // The same words for two people: the first labelled keeps them.
+          node.ends ??= entry.token;
+          forms.push({ words, token: entry.token });
+        }
+      }
+    }
+    if (forms.length === 0) return null;
+    const pattern = new RegExp(`${JOINED_START}${trieSource(root)}${JOINED_END}`, "giu");
+    const slow = (match: string): string | undefined => forms.find((f) => new RegExp(`^${f.words.map(escapeRegex).join(JOIN)}$`, "iu").test(match))?.token;
+    // Neither can fail on a match the pattern made; the last resort is a token too, never the name.
+    return [pattern, (match) => tokenOf(root, match, 0) ?? slow(match) ?? forms[0]!.token] as const;
+  }
+
   /** Replaces every known name, username, email and id in free text, and any other email. */
   scrub(text: string): string {
     return this.scrubSteps().reduce((out, [pattern, by]) => out.replace(pattern, by), text);
@@ -139,10 +264,12 @@ export class Pseudonymiser {
   /**
    * scrub()'s replacements, in order, each a global pattern and what a match
    * becomes: scrub() is exactly these, so a caller can carry a sentence's
-   * org-word marks through the same replacements (DECISIONS.md 822).
+   * org-word marks through the same replacements (DECISIONS.md 822). With
+   * `joined` false, the steps an identifier of ours is scrubbed by: all but the
+   * joined names (DECISIONS.md 824).
    */
-  scrubSteps(): ReadonlyArray<readonly [RegExp, (match: string) => string]> {
-    if (this.#steps) return this.#steps;
+  scrubSteps(joined = true): ReadonlyArray<readonly [RegExp, (match: string) => string]> {
+    if (this.#steps && this.#wholeSteps) return joined ? this.#steps : this.#wholeSteps;
     // Built once, not on every call: a big org scrubs hundreds of thousands of action list lines.
     if (!this.#lookup) {
       this.#lookup = new Map();
@@ -150,18 +277,29 @@ export class Pseudonymiser {
     }
     const lookup = this.#lookup;
     const matcher = this.#compile();
-    this.#steps = [...(matcher ? [[matcher, (m: string) => lookup.get(m.toLowerCase()) ?? m] as const] : []), [EMAIL, () => "[[email]]"] as const];
-    return this.#steps;
+    this.#wholeSteps = [...(matcher ? [[matcher, (m: string) => lookup.get(m.toLowerCase()) ?? m] as const] : []), [EMAIL, () => "[[email]]"] as const];
+    // Last, so an email is already gone and a joined name is never read inside one.
+    const joinedStep = this.#compileJoined();
+    this.#steps = [...this.#wholeSteps, ...(joinedStep ? [joinedStep as readonly [RegExp, (match: string) => string]] : [])];
+    return joined ? this.#steps : this.#wholeSteps;
   }
 
-  /** scrub() over every string in a JSON-shaped value. Keys are left alone. */
-  scrubDeep<T>(value: T): T {
-    if (typeof value === "string") return this.scrub(value) as T;
-    if (Array.isArray(value)) return value.map((v) => this.scrubDeep(v)) as T;
-    if (value && typeof value === "object") {
-      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, this.scrubDeep(v)])) as T;
-    }
-    return value;
+  /**
+   * scrub() over every string in a JSON-shaped value. Keys are left alone. A
+   * string where `ours` says an identifier of ours sits is scrubbed without the
+   * joined names (DECISIONS.md 824).
+   */
+  scrubDeep<T>(value: T, ours: OursAt = () => false): T {
+    const walk = (v: unknown, path: string, parent: Readonly<Record<string, unknown>>): unknown => {
+      if (typeof v === "string") return ours(path, parent) ? this.scrubSteps(false).reduce((out, [pattern, by]) => out.replace(pattern, by), v) : this.scrub(v);
+      if (Array.isArray(v)) return v.map((item) => walk(item, `${path}[]`, parent));
+      if (v && typeof v === "object") {
+        const object = v as Record<string, unknown>;
+        return Object.fromEntries(Object.entries(object).map(([k, x]) => [k, walk(x, path ? `${path}.${k}` : k, object)]));
+      }
+      return v;
+    };
+    return walk(value, "", {}) as T;
   }
 
   /** Report rendering only. An unknown token stays visible rather than vanishing. */
