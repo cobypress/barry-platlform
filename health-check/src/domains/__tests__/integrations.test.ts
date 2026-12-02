@@ -190,3 +190,59 @@ describe("callouts to addresses written into code", () => {
     assert.equal(one(findings, "int.hardcoded-endpoints").status, "passed");
   });
 });
+
+// An org with no API Only User permission, and background jobs refused on Professional Edition (DECISIONS.md 827).
+describe("an org with no API Only User permission (decision 827)", () => {
+  const NO_PERMISSION = "This org has no API Only User permission, so an integration account can't be limited to the API here.";
+  const marked = (d: ApiOnlyData): void => {
+    (d.sets as { data: unknown[] }).data = [];
+    (d.assignments as { data: unknown[] }).data = [];
+    d.noApiOnlyPermission = true;
+  };
+  const noAccounts = { calibration: { ...loadCalibration(), users: [] } };
+
+  test("an integration account to judge is not measurable with our own reason, and nothing is recommended", () => {
+    const f = one(edited<ApiOnlyData>("api-only", marked), "int.integration-users-interactive");
+    assert.equal(f.status, "not_measurable");
+    assert.equal(f.notMeasurableReason, NO_PERMISSION);
+    assert.doesNotMatch(JSON.stringify(f), /Give each integration account the API Only User permission/);
+  });
+
+  test("with no account to judge it answers as it does for none", () => {
+    const today = one(analyseExtracts(clone(extracts), noAccounts).findings, "int.integration-users-interactive");
+    const f = one(edited<ApiOnlyData>("api-only", marked, noAccounts), "int.integration-users-interactive");
+    assert.equal(f.status, "not_measurable");
+    assert.equal(f.notMeasurableReason, today.notMeasurableReason);
+    assert.notEqual(f.notMeasurableReason, NO_PERMISSION);
+  });
+
+  test("the licences check with no integration account passes with its existing sentence", () => {
+    const f = one(edited<ApiOnlyData>("api-only", marked, noAccounts), "int.integration-user-licences");
+    assert.equal(f.status, "passed");
+    assert.equal(f.summary, "No account is calibrated as an integration account or set to API only, so none holds a licence it doesn't need.");
+  });
+});
+
+describe("background jobs refused on Professional Edition (decision 827)", () => {
+  const PE = "Salesforce doesn't let us read background Apex jobs in this org. Professional Edition has no Apex of its own, so there is usually nothing to find.";
+  const refused = (reason: string, edition: string): Finding => {
+    const changed = clone(extracts);
+    (changed.get("org") as { data: Array<{ OrganizationType: string }> }).data[0]!.OrganizationType = edition;
+    const jobs = changed.get("async-jobs") as Record<string, unknown>;
+    changed.set("async-jobs", { status: "unavailable", reason, source: jobs.source });
+    return one(analyseExtracts(changed).findings, "int.failed-async-jobs");
+  };
+  const NOT_THERE = "AsyncApexJob isn't available in this org, or to the connected user.";
+
+  test("refused as not available on Professional Edition says why in our words", () => {
+    const f = refused(NOT_THERE, "Professional Edition");
+    assert.equal(f.status, "not_measurable");
+    assert.equal(f.notMeasurableReason, PE);
+  });
+
+  test("the same refusal on Enterprise Edition, and any other refusal on Professional, keep today's sentence", () => {
+    assert.equal(refused(NOT_THERE, "Enterprise Edition").notMeasurableReason, `Asynchronous Apex jobs couldn't be read: ${NOT_THERE}`);
+    const other = "AsyncApexJob couldn't be read, because the connected user doesn't have permission to read it.";
+    assert.equal(refused(other, "Professional Edition").notMeasurableReason, `Asynchronous Apex jobs couldn't be read: ${other}`);
+  });
+});

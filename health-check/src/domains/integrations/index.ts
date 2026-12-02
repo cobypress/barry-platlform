@@ -1,4 +1,4 @@
-import { apexExtractor } from "../../extract/automation.ts";
+import { apexExtractor, apexRefusedByEdition } from "../../extract/automation.ts";
 import { named as valued } from "../../engine/named.ts";
 import { userKinds } from "../user-kinds.ts";
 import { customObjectsExtractor, orgExtractor, recordCountsExtractor } from "../../extract/configuration.ts";
@@ -313,7 +313,7 @@ const interactiveIntegrations: Rule = {
   title: "Integration accounts that can log in like a person",
   evaluate(ctx): RuleResult | RuleResult[] {
     const users = ctx.data(usersExtractor);
-    const { sets, assignments } = ctx.data(apiOnlyExtractor);
+    const { sets, assignments, noApiOnlyPermission } = ctx.data(apiOnlyExtractor);
     if (users.status !== "ok") return { outcome: "not_measurable", reason: `Users couldn't be read: ${users.reason}`, evidence: [ctx.ev(users.source, { count: null })] };
     if (sets.status !== "ok") return { outcome: "not_measurable", reason: `Who is API only couldn't be read: ${sets.reason}`, evidence: [ctx.ev(sets.source, { count: null })] };
     if (assignments.status !== "ok") return { outcome: "not_measurable", reason: `Who is API only couldn't be read: ${assignments.reason}`, evidence: [ctx.ev(assignments.source, { count: null })] };
@@ -325,6 +325,8 @@ const interactiveIntegrations: Rule = {
       ctx.ev(sets.source, { count: sets.data.length, note: API_ONLY_SETS }),
     ];
     if (accounts.length === 0) return { outcome: "not_measurable", reason: said`No account is calibrated as an integration account, so we can't tell which accounts integrations run on.`, evidence };
+    // The org has no API Only User permission: we never recommend one it can't give (DECISIONS.md 827).
+    if (noApiOnlyPermission) return { outcome: "not_measurable", reason: said`This org has no API Only User permission, so an integration account can't be limited to the API here.`, evidence };
     const open = accounts.filter((u) => !apiOnly!(u));
     const logins = ctx.data(loginsExtractor);
     const uiLogins = (u: UserRow): number => (logins.status === "ok" ? (logins.data.byUser[u.Id]?.successes ?? 0) - (logins.data.apiByUser[u.Id]?.logins ?? 0) : 0);
@@ -433,7 +435,16 @@ const failedJobs: Rule = {
   where: WHERE.apexJobs,
   evaluate(ctx): RuleResult | RuleResult[] {
     const jobs = ctx.data(asyncJobsExtractor);
-    if (jobs.status !== "ok") return { outcome: "not_measurable", reason: `Asynchronous Apex jobs couldn't be read: ${jobs.reason}`, evidence: [ctx.ev(jobs.source, { count: null })] };
+    if (jobs.status !== "ok") {
+      // Refused as not available on Professional Edition, by the Apex step's own test (DECISIONS.md 710, 823, 827).
+      const orgRead = ctx.data(orgExtractor);
+      const edition = orgRead.status === "ok" ? orgRead.data[0]?.OrganizationType : undefined;
+      const unread = `Asynchronous Apex jobs couldn't be read: ${jobs.reason}`;
+      const reason = apexRefusedByEdition(edition, jobs)
+        ? said`Salesforce doesn't let us read background Apex jobs in this org. Professional Edition has no Apex of its own, so there is usually nothing to find.`
+        : unread;
+      return { outcome: "not_measurable", reason, evidence: [ctx.ev(jobs.source, { count: null })] };
+    }
     const started = jobs.data.filter((j) => JOB_TYPES.has(j.JobType));
     const failed = started.filter((j) => j.Status === "Failed");
     const withErrors = started.filter((j) => j.JobType === "BatchApex" && j.Status === "Completed" && (j.NumberOfErrors ?? 0) > 0);

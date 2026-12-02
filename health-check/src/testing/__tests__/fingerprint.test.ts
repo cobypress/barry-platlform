@@ -31,9 +31,12 @@ import { DURATION_MEDIANS } from "../../domains/average.ts";
 // Decision 781 moved both runs' findings.json, metrics.json, scores.json, action-lists.json and raw-notes.md: the
 // lead journey, the case status paths, the areas' own reasons and stuck-in-stage version 4 with its list for review
 // are the engine now, not switches. Every hash below, the earlier decisions' too, was taken again from this run.
+// Decision 827 moved both runs' raw-notes.md, and only that: the API-only step describes PermissionSet before its two
+// queries, so each run makes one more API call (178 to 179 on the recorded run), which the notes count. No finding,
+// metric, score or other file moved.
 const GOLDEN: Record<string, Record<string, string>> = {
-  recorded: { "findings.json": "199072eda91c62b2", "metrics.json": "87676a86874e3782", "scores.json": "40b8f071a87dab6c", "manual-steps.json": "c4daf1ca86584a33", "action-lists.json": "6106519e281c82ce", "raw-notes.md": "142897e2a5981510", "handbook.json": "64dcafcf493eef42" },
-  generated: { "findings.json": "a6e76700b523e5aa", "metrics.json": "62f60ac3038fa4b5", "scores.json": "c9421c594040f3de", "manual-steps.json": "15ae87c4fd76d7b6", "action-lists.json": "e125ff977e0093bc", "raw-notes.md": "52e9f2139029bfb7", "handbook.json": "23c075e2337e23a8" },
+  recorded: { "findings.json": "199072eda91c62b2", "metrics.json": "87676a86874e3782", "scores.json": "40b8f071a87dab6c", "manual-steps.json": "c4daf1ca86584a33", "action-lists.json": "6106519e281c82ce", "raw-notes.md": "082c75fad02a07df", "handbook.json": "64dcafcf493eef42" },
+  generated: { "findings.json": "a6e76700b523e5aa", "metrics.json": "62f60ac3038fa4b5", "scores.json": "c9421c594040f3de", "manual-steps.json": "15ae87c4fd76d7b6", "action-lists.json": "e125ff977e0093bc", "raw-notes.md": "78a536402484baec", "handbook.json": "23c075e2337e23a8" },
 };
 
 // findings.json before decision 714 put a difficulty on each issue: that key is all that moved it, and nothing else moved.
