@@ -824,6 +824,8 @@ const SIGNED_OFF: string[] = [
   "src/domains/integrations/index.ts: INTEGRATION_LICENCE",
   "src/domains/integrations/index.ts: INTEGRATION_LICENCE",
   "src/domains/integrations/index.ts: INTEGRATION_LICENCE",
+  // Decision 828: the licences recommendation's second form, without the API-only profile, names the licence too.
+  "src/domains/integrations/index.ts: INTEGRATION_LICENCE",
   "src/domains/integrations/index.ts: label",
   "src/domains/integrations/index.ts: listed(absent)",
   "src/domains/integrations/index.ts: listed(absent)",

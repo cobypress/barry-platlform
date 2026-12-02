@@ -81,13 +81,13 @@ const personalIntegrations: Rule = {
     const range = { from: logins.data.from, to: ctx.window.to };
     const exclusions = [
       "Accounts calibrated as shared, system, integration or test",
-      apiOnly ? `Accounts ${API_ONLY_ACCOUNT}` : "Who is API only couldn't be read, so an account set to API only may be counted as a person's",
+      noApiOnlyPermission(ctx) ? NO_API_ONLY : apiOnly ? `Accounts ${API_ONLY_ACCOUNT}` : "Who is API only couldn't be read, so an account set to API only may be counted as a person's",
       `People with fewer than ${MIN_API_LOGINS} API logins, which is normal for an occasional data load`,
     ];
     const { sets } = ctx.data(apiOnlyExtractor);
     const evidence = [
       ctx.ev(logins.source, { count: hits.length, dateRange: range, exclusions, note: "Salesforce only returns everyone's logins to a user with Manage Users or Monitor Login History" }),
-      ctx.ev(sets.source, { count: sets.status === "ok" ? sets.data.length : null, note: API_ONLY_SETS }),
+      apiOnlySetsEvidence(ctx, sets.status === "ok" ? sets.data.length : null),
     ];
     const segments = [{ dimension: "user kind", segments: new Set(people.map((u) => kindOf(ctx, u.Id) ?? "Not calibrated")).size }, { dimension: "role", segments: new Set(people.map((u) => u.UserRole?.Name ?? "No role")).size }];
     if (hits.length === 0) {
@@ -101,7 +101,8 @@ const personalIntegrations: Rule = {
       title: said`Integrations look to be running on personal logins`,
       // A cut-off log holds only some of the logins, so its counts are floors (DECISIONS.md 325).
       summary: valued(said`${logins.truncated ? "At least " : ""}${plural(hits.length, "personal account")} made ${logins.truncated ? "at least " : ""}${total} API logins since ${org(logins.data.from)}, through ${applications.join(", ") ? joinSaid(applications.map((a) => said`${org(a)}`), ", ") : "an unnamed application"}.${logins.truncated ? " The login log was too long to read in full, so there may be more." : ""} If that person leaves and the account is deactivated, the integration stops.`, { hits: hits.length, total }),
-      recommendation: said`Move each integration to its own integration account, with an API-only profile and only the access it needs.`,
+      // An org with no API Only User permission isn't told to set it (DECISIONS.md 828).
+      recommendation: noApiOnlyPermission(ctx) ? said`Move each integration to its own integration account, with only the access it needs.` : said`Move each integration to its own integration account, with an API-only profile and only the access it needs.`,
       recommendationType: "investigate",
       severity: "medium",
       // API logins are a sign, not proof: someone can run a tool by hand under their own login.
@@ -218,6 +219,20 @@ const insecureRemoteSites: Rule = {
  */
 export const API_ONLY_ACCOUNT = "set to API only (API Only User on its profile or a permission set)";
 const API_ONLY_SETS = "Profiles and permission sets with API Only User";
+/**
+ * Said in place of the exclusion and the count of sets where the org has no API Only User permission
+ * (DECISIONS.md 827, 828): there is nothing to set, so no check speaks of API only as something to set.
+ */
+const NO_API_ONLY = "This org has no API Only User permission, so no account is set to API only";
+
+/** Whether the API-only step found no API Only User permission in the org (DECISIONS.md 827). Absent in a step kept before it. */
+const noApiOnlyPermission = (ctx: RuleContext): boolean => ctx.data(apiOnlyExtractor).noApiOnlyPermission === true;
+
+/** The evidence for the API-only read: the count of sets, or, with no such permission, why there is none. */
+const apiOnlySetsEvidence = (ctx: RuleContext, count: number | null) => {
+  const { sets } = ctx.data(apiOnlyExtractor);
+  return noApiOnlyPermission(ctx) ? ctx.ev(sets.source, { count: null, note: NO_API_ONLY }) : ctx.ev(sets.source, { count, note: API_ONLY_SETS });
+};
 
 type ApiOnly = ((u: UserRow) => boolean) | null;
 const apiOnlyRead = new WeakMap<object, ApiOnly>();
@@ -249,9 +264,10 @@ const integrationLicences: Rule = {
     if (userLicenses.status !== "ok") return { outcome: "not_measurable", reason: `Licences couldn't be read: ${userLicenses.reason}`, evidence: [ctx.ev(userLicenses.source, { count: null })] };
     const { sets } = ctx.data(apiOnlyExtractor);
     const { accounts, apiOnly } = integrationAccounts(ctx, users.data);
+    const noApiOnly = noApiOnlyPermission(ctx);
     const evidence = [
-      ctx.ev(users.source, { count: accounts.length, exclusions: ["Inactive users"], note: `Integration accounts: calibrated as one, or ${API_ONLY_ACCOUNT}` }),
-      ctx.ev(sets.source, { count: sets.status === "ok" ? sets.data.length : null, note: API_ONLY_SETS }),
+      ctx.ev(users.source, { count: accounts.length, exclusions: ["Inactive users"], note: noApiOnly ? "Integration accounts: calibrated as one" : `Integration accounts: calibrated as one, or ${API_ONLY_ACCOUNT}` }),
+      apiOnlySetsEvidence(ctx, sets.status === "ok" ? sets.data.length : null),
       ctx.ev(userLicenses.source, { count: userLicenses.data.length }),
     ];
     if (accounts.length === 0) {
@@ -289,8 +305,10 @@ const integrationLicences: Rule = {
     return {
       outcome: "issue",
       title: said`Integration accounts are using full Salesforce licences`,
-      summary: valued(said`${onFull.length} of ${plural(accounts.length, "integration account")} ${onFull.length === 1 ? "holds" : "hold"} a full ${andList(licences.map((l) => said`${org(l)}`))} licence. ${spare ? said`The org has ${plural(spare, `${INTEGRATION_LICENCE} licence`)} unassigned, so ${movable === onFull.length ? (movable === 1 ? "it" : "all of them") : movable} could move now and free the full ${movable === 1 ? "seat" : "seats"}.` : said`The org has no unassigned ${INTEGRATION_LICENCE} licence.`} Salesforce's guidance for new integrations is an API-only profile on the ${INTEGRATION_LICENCE} licence.`, { onFull: onFull.length, accounts: accounts.length }),
-      recommendation: said`Move each integration account to the ${INTEGRATION_LICENCE} licence with an API-only profile, give it a permission set with only the access it needs, then reduce the full seats at renewal.`,
+      summary: valued(said`${onFull.length} of ${plural(accounts.length, "integration account")} ${onFull.length === 1 ? "holds" : "hold"} a full ${andList(licences.map((l) => said`${org(l)}`))} licence. ${spare ? said`The org has ${plural(spare, `${INTEGRATION_LICENCE} licence`)} unassigned, so ${movable === onFull.length ? (movable === 1 ? "it" : "all of them") : movable} could move now and free the full ${movable === 1 ? "seat" : "seats"}.` : said`The org has no unassigned ${INTEGRATION_LICENCE} licence.`}${noApiOnly ? "" : said` Salesforce's guidance for new integrations is an API-only profile on the ${INTEGRATION_LICENCE} licence.`}`, { onFull: onFull.length, accounts: accounts.length }),
+      recommendation: noApiOnly
+        ? said`Move each integration account to the ${INTEGRATION_LICENCE} licence, give it a permission set with only the access it needs, then reduce the full seats at renewal.`
+        : said`Move each integration account to the ${INTEGRATION_LICENCE} licence with an API-only profile, give it a permission set with only the access it needs, then reduce the full seats at renewal.`,
       recommendationType: "change",
       severity: movable > 0 ? "medium" : "low",
       confidence: "high",
@@ -322,7 +340,7 @@ const interactiveIntegrations: Rule = {
     const accounts = users.data.filter((u) => u.IsActive && kindOf(ctx, u.Id) === "integration" && !isIntegrationLicence(licenceOf(u)));
     const evidence = [
       ctx.ev(users.source, { count: accounts.length, exclusions: ["Inactive users", `Users on the ${INTEGRATION_LICENCE} licence`], note: "Accounts calibrated as integration accounts" }),
-      ctx.ev(sets.source, { count: sets.data.length, note: API_ONLY_SETS }),
+      apiOnlySetsEvidence(ctx, sets.data.length),
     ];
     if (accounts.length === 0) return { outcome: "not_measurable", reason: said`No account is calibrated as an integration account, so we can't tell which accounts integrations run on.`, evidence };
     // The org has no API Only User permission: we never recommend one it can't give (DECISIONS.md 827).

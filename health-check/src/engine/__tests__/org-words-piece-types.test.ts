@@ -36,6 +36,8 @@ const LITERAL_PIECES: string[] = [
   "src/domains/integrations/index.ts: INTEGRATION_LICENCE :: \"Salesforce Integration\"",
   "src/domains/integrations/index.ts: INTEGRATION_LICENCE :: \"Salesforce Integration\"",
   "src/domains/integrations/index.ts: INTEGRATION_LICENCE :: \"Salesforce Integration\"",
+  // Decision 828: the licences recommendation's second form, without the API-only profile, names the licence too.
+  "src/domains/integrations/index.ts: INTEGRATION_LICENCE :: \"Salesforce Integration\"",
   "src/domains/technical-health/index.ts: o.label === null ? UNNAMED : org(o.label) :: OrgWords | \"a custom object we couldn't name\"",
   // Fixed lists of standard objects, as const: the objects a rule checks, not read from the org.
   "src/domains/configuration/index.ts: o :: \"Account\" | \"Contact\" | \"Lead\" | \"Opportunity\"",

@@ -246,3 +246,54 @@ describe("background jobs refused on Professional Edition (decision 827)", () =>
     assert.equal(refused(other, "Professional Edition").notMeasurableReason, `Asynchronous Apex jobs couldn't be read: ${other}`);
   });
 });
+
+// No check speaks of API only as something to set in an org that has no such permission (DECISIONS.md 828).
+describe("with no API Only User permission, nothing tells the org to set it (decision 828)", () => {
+  const IDS = ["sec.personal-integration-accounts", "int.integration-user-licences", "int.integration-users-interactive"];
+  const NO_API_ONLY = "This org has no API Only User permission, so no account is set to API only";
+  const marked = (d: ApiOnlyData): void => {
+    (d.sets as { data: unknown[] }).data = [];
+    (d.assignments as { data: unknown[] }).data = [];
+    d.noApiOnlyPermission = true;
+  };
+  const printed = (f: Finding): string[] => [
+    f.title,
+    f.summary,
+    f.recommendation,
+    f.notMeasurableReason ?? "",
+    ...f.evidence.flatMap((e) => [e.note ?? "", ...e.exclusions]),
+  ];
+
+  test("the three checks print API only nowhere but in the two allowed phrases, and say the new sentences", () => {
+    const findings = edited<ApiOnlyData>("api-only", marked);
+    const byId = Object.fromEntries(IDS.map((id) => [id, one(findings, id)]));
+    for (const [id, f] of Object.entries(byId)) {
+      for (const text of printed(f)) {
+        const left = text.replaceAll("no API Only User permission", "").replaceAll("set to API only", "");
+        assert.doesNotMatch(left, /API[- ]only/i, `${id}: ${text}`);
+      }
+    }
+    const personal = byId["sec.personal-integration-accounts"]!;
+    assert.equal(personal.status, "issue");
+    assert.equal(personal.recommendation, "Move each integration to its own integration account, with only the access it needs.");
+    assert.ok(personal.evidence.some((e) => e.exclusions.includes(NO_API_ONLY)));
+    const licences = byId["int.integration-user-licences"]!;
+    assert.equal(licences.status, "issue");
+    assert.equal(licences.recommendation, "Move each integration account to the Salesforce Integration licence, give it a permission set with only the access it needs, then reduce the full seats at renewal.");
+    assert.doesNotMatch(licences.summary, /guidance/);
+    // The describe's evidence says why there is no set, in place of a measured count.
+    for (const f of Object.values(byId)) {
+      const sets = f.evidence.filter((e) => e.note === NO_API_ONLY);
+      assert.equal(sets.length, 1, f.ruleId);
+      assert.equal(sets[0]!.count, null, f.ruleId);
+      assert.ok(!f.evidence.some((e) => e.note === "Profiles and permission sets with API Only User"), f.ruleId);
+    }
+  });
+
+  test("with the mark unset the recorded run's sentences are as before", () => {
+    assert.equal(one(output!.findings, "sec.personal-integration-accounts").recommendation, "Move each integration to its own integration account, with an API-only profile and only the access it needs.");
+    const licences = one(output!.findings, "int.integration-user-licences");
+    assert.match(licences.summary, / Salesforce's guidance for new integrations is an API-only profile on the Salesforce Integration licence\.$/);
+    assert.equal(licences.recommendation, "Move each integration account to the Salesforce Integration licence with an API-only profile, give it a permission set with only the access it needs, then reduce the full seats at renewal.");
+  });
+});
