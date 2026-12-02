@@ -100,8 +100,9 @@ describe("the summary route", () => {
   });
 
   test("a prompt the guard refuses is counted as refused, never sent another way", async () => {
-    // The guard's own email pattern takes letters any script has; scrub()'s doesn't, so this survives the scrub and is refused.
-    const dir = folder([item("Mailer", "public class Mailer { String to = 'josé@example.com'; }"), item("Fine")]);
+    // The guard reads the text folded, so a full-width "＠" is an "@" to it; scrub() reads it as it is, so this
+    // survives the scrub and is refused. (An address in accented letters no longer does: scrub() hides it, DECISIONS.md 854.)
+    const dir = folder([item("Mailer", "public class Mailer { String to = 'josé＠example.com'; }"), item("Fine")]);
     const client = stub();
     await summariseApex(phase(dir, client));
     assert.equal(client.asked.length, 1);
