@@ -53,6 +53,8 @@ Known noise: `next build` stops locally at `/api/csat` page-data collection, whi
 
 A console lane is not gated by the e2e specs its builder names. On the merge, before the push, the orchestrator runs every e2e spec of each page area the diff touches: all `e2e/health-check/portal*` specs for a portal change, the console's run and automatic specs for a staff-page change, and a lane that adds an import to a module a page uses counts as touching that page (tsc and the unit suite do not build the browser bundle). A browser run counts only when its "N passed" line has been read; no summary line means it did not run. After a browser run that ends by its time limit, check `lsof -i :3100 -sTCP:LISTEN` and stop what it left. The phone project is never run in an invocation of its own: desktop and phone go in one (`--project=desktop --project=phone --workers=1`), because some specs have desktop give the first answer and phone change it on the one dev server. A worktree that must start the dev server needs a real copy of `node_modules` (`cp -cR`, a copy-on-write clone), not a symlink: Turbopack refuses one that points outside the tree.
 
+Every lane's branch has the repo's full suite run on it before it is merged, whatever its risk: a builder's or a reviewer's subset is not a gate, because the suite holds guard tests (sign-offs, pins, lists kept level) that no touched suite names. And nothing is committed into a tree while a gate is running on it: a docs commit too waits for the run to end.
+
 A change to a query or the synthetic org runs `npm run fixtures` first. A change to anything printed runs the sample layout checks in `src/render/__tests__/pdf.test.ts`.
 
 ## Review by risk
