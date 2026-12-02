@@ -73,14 +73,25 @@ export type ToolRun =
       /** Anything else the reader should know: a part of the code that couldn't be read, and why. */
       limits: string[];
     }
-  | { status: "not_run"; tool: LintTool; reason: string };
+  | { status: "not_run"; tool: LintTool; reason: string; cause?: NotRunCause };
+
+/**
+ * Why PMD had nothing to read, where the step itself knows it (DECISIONS.md 823),
+ * so a check never works it out from the wording of the reason. Without one,
+ * as in a step kept from before 823, it is any other cause.
+ */
+export type NotRunCause =
+  /** Both reads answered whole, and the org has no class or trigger outside an installed package's namespace. */
+  | "no_own_apex"
+  /** Both reads refused as not available, on an org read as Professional Edition (the Apex step's own test). */
+  | "edition";
 
 export const MAX_FINDINGS_PER_COMPONENT = 50;
 export const MAX_FINDINGS_PER_RUN = 2000;
 /** A body or file longer than this isn't handed to a tool. Salesforce's own limit on a class is 1,000,000 characters. */
 export const MAX_SOURCE_CHARS = 200_000;
 
-export const notRun = (tool: LintTool, reason: string): ToolRun => ({ status: "not_run", tool, reason });
+export const notRun = (tool: LintTool, reason: string, cause?: NotRunCause): ToolRun => ({ status: "not_run", tool, reason, ...(cause ? { cause } : {}) });
 
 /**
  * Worst first, so a bound keeps what matters most: PMD's priority 1 is its

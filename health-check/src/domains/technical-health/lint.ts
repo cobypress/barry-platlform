@@ -5,6 +5,7 @@ import type { LintFinding, LintKind, RuleTally } from "../../extract/lint/findin
 import { notSized, plural, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { joinSaid, org, said, type Said } from "../../engine/org-words.ts";
 import { andList } from "../../engine/said-forms.ts";
+import { APEX_POINTER } from "../../salesforce/refusal-words.ts";
 import { judgedTests, liveCode, loopsOverLimits } from "./code.ts";
 
 // A chosen few of PMD's findings, shown in technical health (DECISIONS.md 673).
@@ -183,8 +184,14 @@ function evaluateGroup(group: Group, ctx: RuleContext): RuleResult | RuleResult[
   if (!ctx.ran?.(codeLintExtractor)) return [];
   const { pmd } = ctx.data(codeLintExtractor);
   // The customer reads our words; the tool's own reason is for the consultant, on the evidence (fix round 1).
-  const cannot = (reason: Said, why: string): RuleResult => ({ outcome: "not_measurable", reason, evidence: [ctx.ev(LINT_SOURCES.classes, { count: null, note: `PMD: ${why}` })] });
-  if (pmd.status !== "ran") return cannot(said`We couldn't check this, because our code checker didn't run in this health check.`, pmd.reason);
+  const cannot = (reason: Said | typeof APEX_POINTER, why: string): RuleResult => ({ outcome: "not_measurable", reason, evidence: [ctx.ev(LINT_SOURCES.classes, { count: null, note: `PMD: ${why}` })] });
+  if (pmd.status !== "ran") {
+    // Why there was nothing to check, as the step recorded it, never read from its note (DECISIONS.md 823).
+    if (pmd.cause === "no_own_apex") return cannot(said`There was nothing for us to check, because the org has no Apex classes or triggers of its own. We don't check code that comes with installed packages.`, pmd.reason);
+    // Word for word what the automation checks say on the same org.
+    if (pmd.cause === "edition") return cannot(APEX_POINTER, pmd.reason);
+    return cannot(said`We couldn't check this, because our code checker didn't run in this health check.`, pmd.reason);
+  }
   if (!pmd.tally || !pmd.read) return cannot(said`We couldn't check this, because our code checker's counts weren't kept in this health check.`, "The step's results are from before its counts were kept.");
   // Read nothing is not found nothing: every file can fail to parse (fix round 1).
   if (pmd.read.classes + pmd.read.triggers === 0) return cannot(said`We couldn't check this, because our code checker ran but couldn't read any of the code.`, "It read no class or trigger.");
