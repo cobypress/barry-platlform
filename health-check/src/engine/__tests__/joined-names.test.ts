@@ -16,6 +16,7 @@ import { markSentence, textSha256 } from "../org-words.ts";
 import { rescrubFinding } from "../rescrub.ts";
 import { loadRun } from "../../render/render-run.ts";
 import { writeFileSync } from "node:fs";
+import { promptIsSafe } from "../../fix/prompt.ts";
 
 // Decision 824 (and 825's whitespace): a user's full name is scrubbed however its
 // words are joined, and nothing else changes: not text with no joined name, not
@@ -43,6 +44,11 @@ describe("done when 1: the joined forms of a name scrub to its token, the rest o
     ["Jane-Doe", JANE],
     ["Jane.Doe", JANE],
     ["JaneDoe", JANE],
+    // Run together only where the text's capitals say so (DECISIONS.md 826).
+    ["xJaneDoeSync", `x${JANE}Sync`],
+    ["JaneDoeSync", `${JANE}Sync`],
+    ["DoeJane", JANE],
+    ["janeDoe", JANE],
     ["jane_doe", JANE],
     ["JANE_DOE", JANE],
     ["Doe_Jane", JANE],
@@ -64,8 +70,17 @@ describe("done when 1: the joined forms of a name scrub to its token, the rest o
   ];
   for (const [text, want] of scrubbed) test(`${JSON.stringify(text)} becomes ${JSON.stringify(want)}`, () => assert.equal(p.scrub(text), want));
 
-  const kept = ["Jane_Report", "Janet_Doering", "Jane_Doering", "Doe", "Janet Doering", "Jane Doering", "Jane Doester", "Doe Jane", "the doe, said jane", "Smith_Mary_Ann", "Jane_Doer"];
+  // 826: all lower or all upper case run together, and "doe, jane", are left: in any case they read people in "make" and "like".
+  const kept = ["janedoe", "JANEDOE", "Janedoe", "doe, jane", "Jane_Report", "Janet_Doering", "Jane_Doering", "Doe", "Janet Doering", "Jane Doering", "Jane Doester", "Doe Jane", "the doe, said jane", "Smith_Mary_Ann", "Jane_Doer"];
   for (const text of kept) test(`${JSON.stringify(text)} is not changed`, () => assert.equal(p.scrub(text), text));
+
+  test("\"Doe, Jane\" is a name, but \"the field, will be\" is not a user Will Field (826)", () => {
+    const q = withUsers(["Jane Doe", "Will Field"]);
+    assert.equal(q.scrub("Doe, Jane"), "[[user:U0001]]");
+    assert.equal(q.scrub("Field, Will"), "[[user:U0002]]");
+    assert.equal(q.scrub("the field, will be"), "the field, will be");
+    assert.equal(q.scrub("the Field, will be"), "the Field, will be");
+  });
 
   test("an email and an id behave exactly as before", () => {
     const q = withUsers(["Jane Doe"]);
@@ -174,6 +189,34 @@ describe("done when 3: identifiers of ours never change", () => {
     const ordinary = withUsers(ORDINARY);
     const changed = texts.filter((t) => ordinary.scrub(t) !== before(ordinary, t));
     assert.ok(changed.length > 0 && changed.every((t) => t.includes("CloseDate")), changed.join("\n"));
+  });
+});
+
+describe("826: two short names never read a person in our own words or the run's", () => {
+  const USERS_826 = ["Ma Ke", "Ke Ma", "Li Ke", "Ed Mark", "Al So", "An Other", "To Tal", "Su Re", "In Put", "Re Port", "Work Flow", "Hu Man", "For Mat"];
+
+  test("each user changes nothing in the engine's texts or the synthetic run's finding texts", async () => {
+    const src = fileURLToPath(new URL("../../", import.meta.url));
+    const engine = [...scanEngineTextsByDir(src).values()].flatMap((t) => [...t]);
+    const { dir } = await runFromRecording();
+    const findings = JSON.parse(readFileSync(join(dir, "findings.json"), "utf8")) as Finding[];
+    const run = findings.flatMap((f) => [f.title, f.summary, f.recommendation, f.fixPrompt, f.notMeasurableReason].filter((t): t is string => typeof t === "string"));
+    assert.ok(engine.length > 2000 && run.length > 300, `${engine.length} and ${run.length}`);
+    const counts = USERS_826.map((u) => {
+      const p = withUsers([u]);
+      return [u, engine.filter((t) => p.scrub(t) !== before(p, t)).length, run.filter((t) => p.scrub(t) !== before(p, t)).length];
+    });
+    assert.deepEqual(counts, USERS_826.map((u) => [u, 0, 0]));
+  });
+
+  test("with a user Ma Ke, every fix prompt of the synthetic run is still safe to give", async () => {
+    const { dir } = await runFromRecording();
+    const map = JSON.parse(readFileSync(join(dir, "pseudonym-map.json"), "utf8"));
+    const p = new Pseudonymiser(map);
+    p.label("user", id(98), "Ma Ke");
+    const findings = (JSON.parse(readFileSync(join(dir, "findings.json"), "utf8")) as Finding[]).filter((f) => f.fixPrompt);
+    assert.ok(findings.length > 50, `${findings.length}`);
+    assert.deepEqual(findings.filter((f) => !promptIsSafe(f.fixPrompt!, f, p)).map((f) => f.ruleId), []);
   });
 });
 

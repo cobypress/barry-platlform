@@ -93,13 +93,17 @@ function isScrubbable(alias: string): boolean {
 // (DECISIONS.md 825): "Jane Doe_Report", which the whole-name step leaves
 // because an underscore follows. Never the other way round with a space, which
 // would read a user called "Will Field" in "the field will".
-const JOIN = String.raw`(?:[_\-.+]|%20|, |)`;
-const JOIN_IN_ORDER = String.raw`(?:[_\-.+]|%20|, |\s+|)`;
-// Where a joined name may start or end: next to anything but a letter, so
-// Jane_Doe_Sync and x_Jane_Doe, or where the case turns from lower to upper, so
-// xJaneDoe and JaneDoeSync, but never Jane_Doering or Janet_Doe. Never inside a
-// token, so a user whose joined name spells a token's kind or code can't break it.
+//
+// Where the case turns from lower to upper, so xJaneDoe and JaneDoeSync, but
+// never Jane_Doering or Janet_Doe. Never inside a token, so a user whose joined
+// name spells a token's kind or code can't break it.
 const CAMEL = String.raw`(?<=(?-i:\p{Ll}))(?=(?-i:\p{Lu}))`;
+// Words run together, and "Doe, Jane", only where the text's own capitals say
+// so (DECISIONS.md 826): in any case they read a user "Ma Ke" in "make sure" and
+// a user "Will Field" in "the field, will be". The other joins hold in any case.
+const COMMA = String.raw`(?<=(?<!\p{L})(?-i:\p{Lu})\p{L}*), (?=(?-i:\p{Lu}))`;
+const JOIN = String.raw`(?:[_\-.+]|%20|${COMMA}|${CAMEL})`;
+const JOIN_IN_ORDER = String.raw`(?:[_\-.+]|%20|${COMMA}|\s+|${CAMEL})`;
 const JOINED_START = String.raw`(?<!\[\[(?:[a-z]+:)?)(?:(?<!\p{L})|${CAMEL})`;
 const JOINED_END = String.raw`(?:(?!\p{L})|${CAMEL})`;
 
@@ -127,7 +131,10 @@ function trieSource(node: Trie): string {
   return ways.length === 1 ? ways[0]! : `(?:${ways.join("|")})`;
 }
 
-const SEPARATORS = ["%20", ", ", "_", "-", ".", "+", ""];
+// The joins as the pattern has them, each tried where it stands in the match, so
+// the path followed back is one the pattern could take (DECISIONS.md 826).
+const SEPARATORS = ["%20", String.raw`[_\-.+]`, COMMA, CAMEL].map((source) => new RegExp(source, "uy"));
+const IN_ORDER_SEPARATORS = [/\s+/uy, ...SEPARATORS];
 
 /** The token at the end of the path a match took through the tree: its characters, in any case, and its joins. */
 function tokenOf(node: Trie, text: string, at: number): string | undefined {
@@ -138,11 +145,13 @@ function tokenOf(node: Trie, text: string, at: number): string | undefined {
     const found = child && tokenOf(child, text, at + ch.length);
     if (found) return found;
   }
-  for (const [edge, seps] of [[node.inOrder, [/^\s+/.exec(text.slice(at))?.[0] ?? "", ...SEPARATORS]], [node.joined, SEPARATORS]] as const) {
+  for (const [edge, seps] of [[node.inOrder, IN_ORDER_SEPARATORS], [node.joined, SEPARATORS]] as const) {
     if (!edge) continue;
     for (const sep of seps) {
-      if (!text.startsWith(sep, at)) continue;
-      const found = tokenOf(edge, text, at + sep.length);
+      sep.lastIndex = at;
+      const m = sep.exec(text);
+      if (!m) continue;
+      const found = tokenOf(edge, text, at + m[0].length);
       if (found) return found;
     }
   }
