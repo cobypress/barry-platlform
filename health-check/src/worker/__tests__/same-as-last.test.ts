@@ -18,7 +18,7 @@ import type { Transport, TransportRequest, TransportResponse } from "../../sales
 // released on it. Each run below goes through the real worker handler over the
 // synthetic org, on its last delivery, with Salesforce failing chosen reads.
 
-const ON = { on: true, orgs: new Set([ORG_ID.slice(0, 15)]) };
+const ON = { on: true };
 const ORG15 = ORG_ID.slice(0, 15);
 const PREV = "hc-2026-10-01-00000001";
 const LATER = "hc-2026-11-30-00000001";

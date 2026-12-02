@@ -14,7 +14,7 @@ import { loadRun } from "../../render/render-run.ts";
 import { CHECKED_OUTSIDE_AUTOMATIC, ReportSection, Run, SectionsOfRun, type SectionVersion } from "../../schemas/index.ts";
 import { runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers, loadRecording, ReplayTransport } from "../../testing/replay.ts";
-import { AUTOMATIC_ORG_NOT_LISTED, AUTOMATIC_SWITCHED_OFF, automaticRefusal, automaticStartLine, readAutomaticOrgs } from "../automatic.ts";
+import { AUTOMATIC_SWITCHED_OFF, automaticRefusal, automaticStartLine } from "../automatic.ts";
 import { processDocumentsJob } from "../documents-job.ts";
 import { readWorkerEnv } from "../env.ts";
 import { runFromRows, runSql, RUN, RUN_DOCUMENTS } from "../postgres-store.ts";
@@ -71,27 +71,39 @@ describe("the worker's switch", () => {
     ...extra,
   });
 
-  test("on only for exactly on; the orgs are 15-character ids, and anything else stops the start", () => {
+  test("on only for exactly on", () => {
     const read = (extra: Record<string, string>) => {
       const r = readWorkerEnv(env(extra));
       return r.ok ? r.config.automatic : r.problems.join("; ");
     };
-    assert.deepEqual(read({}), { on: false, orgs: new Set() });
+    assert.deepEqual(read({}), { on: false });
     for (const value of ["", "ON", " on", "on ", "1", "true"]) assert.equal((read({ HC_AUTOMATIC: value }) as { on: boolean }).on, false, JSON.stringify(value));
-    assert.deepEqual(read({ HC_AUTOMATIC: "on", HC_AUTOMATIC_ORGS: ` ${ORG15}, 00D000000000002 ,` }), { on: true, orgs: new Set([ORG15, "00D000000000002"]) });
-    assert.match(String(read({ HC_AUTOMATIC_ORGS: `${ORG15}AAA` })), /HC_AUTOMATIC_ORGS must be 15-character org ids separated by commas: 1 entry isn't/);
-    assert.deepEqual(readAutomaticOrgs("00D00000000000!,x"), { ok: false, bad: 2 });
+    assert.deepEqual(read({ HC_AUTOMATIC: "on" }), { on: true });
+  });
+
+  test("HC_AUTOMATIC_ORGS is accepted whatever it holds, malformed included, and ignored (DECISIONS.md 821)", () => {
+    const cases: Array<[string, Record<string, string>, boolean]> = [
+      ["unset", {}, false],
+      ["a valid list", { HC_AUTOMATIC_ORGS: `${ORG15},00D000000000002` }, true],
+      ["malformed", { HC_AUTOMATIC_ORGS: "x,!" }, true],
+    ];
+    for (const sw of [{}, { HC_AUTOMATIC: "on" }] as Array<Record<string, string>>) {
+      for (const [name, extra, ignored] of cases) {
+        const r = readWorkerEnv(env({ ...sw, ...extra }));
+        assert.ok(r.ok, `${name}: ${r.ok ? "" : r.problems.join("; ")}`);
+        assert.deepEqual(r.config.automatic, { on: sw.HC_AUTOMATIC === "on" }, name);
+        assert.equal(r.config.automaticOrgsIgnored, ignored, name);
+      }
+    }
   });
 
   test("decides nothing for a consultant-led run, whatever the switch", () => {
-    for (const sw of [undefined, { on: false, orgs: new Set<string>() }, { on: true, orgs: new Set([ORG15]) }]) assert.equal(automaticRefusal(consoleRun(), sw), null);
+    for (const sw of [undefined, { on: false }, { on: true }]) assert.equal(automaticRefusal(consoleRun(), sw), null);
   });
 
-  test("says at start which state the worker is in, with no org id", () => {
-    assert.equal(automaticStartLine({ on: false, orgs: new Set([ORG15]) }), "Automatic runs are off: HC_AUTOMATIC isn't on, so an automatic run's connect is refused and its run fails at its claim.");
-    const on = automaticStartLine({ on: true, orgs: new Set([ORG15, "00D000000000002"]) });
-    assert.equal(on, "Automatic runs are switched on for 2 orgs: one connects, is calibrated and queued, and its run is checked and released or held by code.");
-    assert.ok(!on.includes(ORG15));
+  test("says at start which state the worker is in, with no count and no org id", () => {
+    assert.equal(automaticStartLine({ on: false }), "Automatic runs are off: HC_AUTOMATIC isn't on, so an automatic run's connect is refused and its run fails at its claim.");
+    assert.equal(automaticStartLine({ on: true }), "Automatic runs are switched on: one connects, is calibrated and queued, and its run is checked and released or held by code.");
   });
 
   test("the worker logs that line once at start", { timeout: 10_000 }, async () => {
@@ -121,10 +133,18 @@ describe("the worker's switch", () => {
       const lines: string[] = [];
       const code = await workerCommand(env(extra), { load: async () => modules, until: Promise.resolve(), log: (l) => lines.push(l), sweep: async () => [], scanSweep: (async () => {}) as never });
       assert.equal(code, 0);
-      return lines.filter((l) => l.startsWith("Automatic runs"));
+      assert.ok(!lines.some((l) => l.includes(ORG15) || l.includes("x,!")), "never the list's value");
+      return lines.filter((l) => l.startsWith("Automatic runs") || l.includes("HC_AUTOMATIC_ORGS"));
     };
-    assert.deepEqual(await startLines({}), ["Automatic runs are off: HC_AUTOMATIC isn't on, so an automatic run's connect is refused and its run fails at its claim."]);
-    assert.deepEqual(await startLines({ HC_AUTOMATIC: "on", HC_AUTOMATIC_ORGS: ORG15 }), ["Automatic runs are switched on for 1 org: one connects, is calibrated and queued, and its run is checked and released or held by code."]);
+    const OFF_LINE = "Automatic runs are off: HC_AUTOMATIC isn't on, so an automatic run's connect is refused and its run fails at its claim.";
+    const ON_LINE = "Automatic runs are switched on: one connects, is calibrated and queued, and its run is checked and released or held by code.";
+    const IGNORED = "HC_AUTOMATIC_ORGS is set but no longer used (DECISIONS.md 821): with HC_AUTOMATIC on, an automatic run goes ahead for any org. It can be removed from the service.";
+    assert.deepEqual(await startLines({}), [OFF_LINE]);
+    assert.deepEqual(await startLines({ HC_AUTOMATIC: "on" }), [ON_LINE]);
+    // The list left on the service (821): the worker starts, and says once that it's ignored, valid or not.
+    assert.deepEqual(await startLines({ HC_AUTOMATIC: "on", HC_AUTOMATIC_ORGS: ORG15 }), [ON_LINE, IGNORED]);
+    assert.deepEqual(await startLines({ HC_AUTOMATIC: "on", HC_AUTOMATIC_ORGS: "x,!" }), [ON_LINE, IGNORED]);
+    assert.deepEqual(await startLines({ HC_AUTOMATIC_ORGS: "x,!" }), [OFF_LINE, IGNORED]);
     // The retired feature variables (DECISIONS.md 781): never refused, and named once, names only, whatever they hold.
     const all = async (extra: Record<string, string>) => {
       const lines: string[] = [];
@@ -143,8 +163,7 @@ describe("an automatic run job", () => {
   const job = { kind: "run" as const, runId: RUN_ID };
   const cases: Array<[string, Parameters<typeof baseDeps>[0], string]> = [
     ["with the switch absent", {}, AUTOMATIC_SWITCHED_OFF],
-    ["with the switch off and the org listed", { automatic: { on: false, orgs: new Set([ORG15]) } }, AUTOMATIC_SWITCHED_OFF],
-    ["with the switch on and the org not listed", { automatic: { on: true, orgs: new Set(["00D000000000002"]) } }, AUTOMATIC_ORG_NOT_LISTED],
+    ["with the switch off", { automatic: { on: false } }, AUTOMATIC_SWITCHED_OFF],
   ];
   for (const [name, overrides, reason] of cases) {
     test(`fails at its claim ${name}, with one plain reason and nothing read`, async () => {
@@ -161,8 +180,19 @@ describe("an automatic run job", () => {
     });
   }
 
+  test("with the switch on, goes past its claim for any org, with no list anywhere (DECISIONS.md 821)", async () => {
+    const transport = new ReplayTransport(loadRecording());
+    const deps = baseDeps({ dataTransport: transport, automatic: { on: true } });
+    deps.store.addRun(runInput({ run: consoleRun({ reviewMode: "automatic" }) }));
+    await deps.tokens.save(syntheticConnection());
+    const outcome = await createJobHandler(deps)(job, { final: false });
+    assert.notEqual(outcome.detail, AUTOMATIC_SWITCHED_OFF);
+    assert.notEqual(deps.store.runs.get(RUN_ID)!.run.status, "failed", outcome.detail);
+    assert.ok(transport.requests.length > 0, "the org is read");
+  });
+
   test("a consultant-led run with the switch on is untouched by it", async () => {
-    const deps = baseDeps({ dataTransport: new ReplayTransport(loadRecording()), automatic: { on: true, orgs: new Set() } });
+    const deps = baseDeps({ dataTransport: new ReplayTransport(loadRecording()), automatic: { on: true } });
     deps.store.addRun(runInput());
     await deps.tokens.save(syntheticConnection());
     const outcome = await createJobHandler(deps)(job, { final: false });

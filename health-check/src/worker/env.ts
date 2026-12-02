@@ -3,7 +3,7 @@ import { BUDGET_DEFAULTS } from "../config.ts";
 import type { OAuthClient } from "../salesforce/oauth.ts";
 import type { DriveConfig } from "./drive.ts";
 import { MicrositeKeyError, micrositeKey } from "../microsite/seal.ts";
-import { readAutomaticOrgs, type AutomaticSwitch } from "./automatic.ts";
+import type { AutomaticSwitch } from "./automatic.ts";
 import { BUILD_COMMIT } from "./at-run.ts";
 import { DocumentsKeyError, documentsKey, type PortalDocumentsSwitch } from "./portal-documents.ts";
 
@@ -46,7 +46,7 @@ export const WORKER_ENV = {
     HC_PMD_HOME: "Absolute path of the unpacked PMD 7.29.0 (the pmd-bin-7.29.0 folder): PMD then checks each health check's Apex code, and its findings are stored beside our own scan's (DECISIONS.md 670). Unset: PMD doesn't run, and each run says so",
     HC_JAVA_HOME: "Absolute path of the Java PMD runs on (the folder holding bin/java). Needed with HC_PMD_HOME",
     HC_AUTOMATIC: "on, exactly, to let the worker take automatic runs, which no person reviews (DECISIONS.md 688). Anything else, or unset, is off: an automatic run's connect is refused and its run fails at its claim with nothing read. With it on, an automatic run connects, is calibrated from the org's settings and queued (DECISIONS.md 692), then fails before reading the org for analysis, until lane E3",
-    HC_AUTOMATIC_ORGS: "Comma-separated 15-character org ids automatic runs are allowed for while they're proved. An automatic run for any other org is refused at connect, and fails at its claim, with nothing read",
+    HC_AUTOMATIC_ORGS: "No longer used (DECISIONS.md 821): with HC_AUTOMATIC on, an automatic run goes ahead for any org, since only staff create one. Accepted, whatever its value, and ignored, with a line at start saying so; it can be removed from the service",
     HC_MICROSITE_KEY: "The customer microsite: 32 bytes, base64 (openssl rand -base64 32), the same value as the console's, and different from HC_CONNECT_KEY and HC_TOKEN_KEY. Without it, released runs get documents but no microsite",
     HC_DOCUMENTS_ON_DEMAND: "on, exactly, to make a released automatic run's three PDFs when the portal asks, sealed into the console's database and put nowhere else (DECISIONS.md 698). Anything else, or unset, is off: every such request is refused",
     RENDER_GIT_COMMIT: "Set by Render, not by hand: the commit the worker was built from. Each run records it, and which of the switches above were on, for staff on the run's page (DECISIONS.md 774). Anything that isn't 7 to 40 hex characters is taken as not given",
@@ -93,10 +93,12 @@ export type WorkerConfig = {
   apexSummaries: boolean;
   /** Whether HC_WORKER_RECYCLE_AT is set: it is ignored (DECISIONS.md 749), and the start says so. */
   recycleAtIgnored: boolean;
+  /** Whether HC_AUTOMATIC_ORGS is set: it is ignored (DECISIONS.md 821), and the start says so. */
+  automaticOrgsIgnored: boolean;
   /** HC_PMD_HOME and HC_JAVA_HOME, or null: where PMD and its Java are, checked when the worker starts (DECISIONS.md 670). */
   pmdHome: string | null;
   javaHome: string | null;
-  /** HC_AUTOMATIC=on, exactly, and HC_AUTOMATIC_ORGS: whether an automatic run may go past its claim, and for which orgs (DECISIONS.md 688). */
+  /** HC_AUTOMATIC=on, exactly: whether an automatic run may go past its claim, for any org (DECISIONS.md 688, 821). */
   automatic: AutomaticSwitch;
   /** HC_DOCUMENTS_ON_DEMAND=on, exactly, and HC_DOCUMENTS_KEY (DECISIONS.md 698). A bad key never stops the worker: it's kept as the reason every portal make is refused. */
   portalDocuments: PortalDocumentsSwitch;
@@ -145,8 +147,6 @@ export function readWorkerEnv(env: NodeJS.ProcessEnv): { ok: true; config: Worke
   const federationSet = FEDERATION_VARS.filter((name) => get(name));
   if (federationSet.length > 0 && federationSet.length < FEDERATION_VARS.length) problems.push(`Set all of ${FEDERATION_VARS.join(", ")} or none: ${FEDERATION_VARS.filter((n) => !get(n)).join(", ")} missing`);
   for (const name of ["HC_PMD_HOME", "HC_JAVA_HOME"]) if (get(name) && !isAbsolute(get(name))) problems.push(`${name} must be an absolute path, or unset`);
-  const automaticOrgs = readAutomaticOrgs(get("HC_AUTOMATIC_ORGS"));
-  if (!automaticOrgs.ok) problems.push(`HC_AUTOMATIC_ORGS must be 15-character org ids separated by commas: ${automaticOrgs.bad} ${automaticOrgs.bad === 1 ? "entry isn't" : "entries aren't"}`);
   if (!["", "0", "1"].includes(get("HC_CLEANUP_DRY_RUN"))) problems.push("HC_CLEANUP_DRY_RUN must be 1, 0 or unset");
   let siteKey: Buffer | null = null;
   try {
@@ -213,7 +213,9 @@ export function readWorkerEnv(env: NodeJS.ProcessEnv): { ok: true; config: Worke
       pmdHome: get("HC_PMD_HOME") || null,
       javaHome: get("HC_JAVA_HOME") || null,
       // Exactly "on", untrimmed, as the summaries' switch: a switch that lets a run skip a person doesn't guess.
-      automatic: { on: env.HC_AUTOMATIC === "on", orgs: automaticOrgs.ok ? automaticOrgs.orgs : new Set() },
+      automatic: { on: env.HC_AUTOMATIC === "on" },
+      // Set on the service before 821, so never a reason not to start, even malformed: accepted and ignored. Never its value.
+      automaticOrgsIgnored: Boolean(get("HC_AUTOMATIC_ORGS")),
       // Exactly "on", untrimmed, as the other switches that put something before a customer with no person reading it.
       portalDocuments: { on: env.HC_DOCUMENTS_ON_DEMAND === "on", key: docsKey, keyProblem: docsKeyProblem },
       // Set at all, empty included: whatever it holds, it is still on the service to be taken off. Never its value.

@@ -14,7 +14,7 @@ import { FAKE, FakeTokenEndpoint } from "../../testing/fake-oauth.ts";
 import { runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers, loadCalibration, loadRecording, ReplayTransport } from "../../testing/replay.ts";
 import type { AutomaticSwitch } from "../automatic.ts";
-import { AUTOMATIC_OFF_AT_CONNECT, AUTOMATIC_ORG_AT_CONNECT } from "../connect-job.ts";
+import { AUTOMATIC_OFF_AT_CONNECT } from "../connect-job.ts";
 import { sealConnectSecret } from "../connect-crypto.ts";
 import { CALIBRATION_WRITE, calibrationFromRow, calibrationRow, HOLD_RUN_SQL, PostgresWorkerStore, REVIEW_MODE_SQL, type SqlClient, type SqlPool, type SqlResult } from "../postgres-store.ts";
 import { ORG_SETTINGS_ON_CONSULTANT_RUN } from "../run-job.ts";
@@ -31,7 +31,7 @@ const NAME = "acme";
 const once = { final: false };
 const NOW = new Date("2026-11-23T12:00:00.000Z");
 const ORG15 = FAKE.orgId.slice(0, 15);
-const ON: AutomaticSwitch = { on: true, orgs: new Set([ORG15]) };
+const ON: AutomaticSwitch = { on: true };
 
 const stage = (ApiName: string, SortOrder: number | null, flags: Partial<{ IsActive: boolean; IsClosed: boolean; IsWon: boolean }> = {}) => ({
   attributes: { type: "OpportunityStage" },
@@ -117,7 +117,7 @@ const noStageNames = (f: Flow, text: string) => {
   for (const line of f.deps.lines) for (const s of STAGES) assert.ok(!line.includes(s.ApiName), line);
 };
 
-describe("an automatic full check's connect, with the switch on and the org listed", () => {
+describe("an automatic full check's connect, with the switch on, for any org (DECISIONS.md 821)", () => {
   test("saves a calibration read from the org's settings, then queues the run", async () => {
     const f = await flow();
     const outcome = await f.handle(f.job, once);
@@ -224,7 +224,7 @@ describe("an automatic full check's connect, with the switch on and the org list
 
 describe("the switch at connect", () => {
   test("off: refused before anything is exchanged, with nothing saved, read or queued", async () => {
-    for (const automatic of [{ on: false, orgs: new Set([ORG15]) }, { on: false, orgs: new Set<string>() }]) {
+    for (const automatic of [{ on: false }]) {
       const f = await flow({ automatic });
       const outcome = await f.handle(f.job, once);
       assert.deepEqual(outcome, { outcome: "refused", detail: AUTOMATIC_OFF_AT_CONNECT });
@@ -237,11 +237,22 @@ describe("the switch at connect", () => {
     }
   });
 
-  test("on, with the org not listed: the tokens are revoked and nothing is read, saved or queued", async () => {
-    const f = await flow({ automatic: { on: true, orgs: new Set(["00D000000000002"]) } });
+  test("on, for an org no list ever named: connected, kept, calibrated and queued (DECISIONS.md 821)", async () => {
+    const f = await flow({ automatic: { on: true } });
     const outcome = await f.handle(f.job, once);
-    assert.deepEqual(outcome, { outcome: "refused", detail: AUTOMATIC_ORG_AT_CONNECT });
+    assert.equal(outcome.outcome, "connected", outcome.detail);
     assert.equal(exchanges(f), 1);
+    assert.equal(f.deps.tokens.has(NAME), true);
+    assert.equal(f.deps.store.runs.get(RUN_ID)!.calibration!.source, "org_settings");
+    assert.deepEqual(f.queued, [RUN_ID]);
+  });
+
+  test("on, signed in to a different org from the run's: still refused, revoked, nothing read, saved or queued", async () => {
+    const f = await flow({ automatic: { on: true } });
+    f.deps.store.runs.get(RUN_ID)!.run.orgId = "00D000000000999AAA";
+    const outcome = await f.handle(f.job, once);
+    assert.equal(outcome.outcome, "refused");
+    assert.match(outcome.detail, new RegExp(`You signed in to a different Salesforce org \\(${ORG15}\\) from the one this health check is for \\(00D000000000999\\)`));
     assert.equal(f.fake.liveRefreshTokens(), 0, "revoked");
     assert.equal(f.org.requests.length, 0);
     assert.equal(f.deps.store.runs.get(RUN_ID)!.calibration, null);
@@ -256,7 +267,7 @@ describe("the switch at connect", () => {
       return { outcome, writes: f.deps.store.writes.map((w) => w.method), queued: f.queued, calibration: f.deps.store.runs.get(RUN_ID)!.calibration };
     };
     for (const product of ["barometer", "scan"] as const) {
-      const off = await trace(product, { on: false, orgs: new Set() });
+      const off = await trace(product, { on: false });
       const on = await trace(product, ON);
       assert.deepEqual(on, off, product);
       assert.ok(!on.writes.includes("saveCalibration") && !on.writes.includes("holdRun"), product);
@@ -351,7 +362,7 @@ describe("lane E2's review, closed (DECISIONS.md 693)", () => {
   });
 
   test("the connect refusals an automatic run's customer can meet name no consultant", () => {
-    for (const text of [AUTOMATIC_OFF_AT_CONNECT, AUTOMATIC_ORG_AT_CONNECT]) assert.ok(!/consultant/i.test(text), text);
+    for (const text of [AUTOMATIC_OFF_AT_CONNECT]) assert.ok(!/consultant/i.test(text), text);
   });
 });
 
@@ -371,7 +382,7 @@ describe("fix round 1: a connect never holds, reads or starts what it shouldn't 
     assert.deepEqual(f.queued, [RUN_ID]);
   });
 
-  for (const [name, sw] of [["switched off", { on: false, orgs: new Set<string>() }], ["the org no longer listed", { on: true, orgs: new Set(["00D000000000009"]) }]] as const) {
+  for (const [name, sw] of [["switched off", { on: false }]] as const) {
     test(`probe B: a redelivered used link with automatic runs ${name} reads nothing, saves nothing and queues nothing`, async () => {
       const f = await flow();
       await f.handle(f.job, once);

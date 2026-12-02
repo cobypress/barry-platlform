@@ -20,7 +20,7 @@ import { baseDeps, consoleRun, RUN_ID, runInput, syntheticConnection } from "./h
 // only, never on a person's calibration, and reading no Salesforce.
 
 const ORG15 = ORG_ID.slice(0, 15);
-const ON = { on: true, orgs: new Set([ORG15]) };
+const ON = { on: true };
 const ALL = { "Closed Lost": "lost", "Closed Lost - No Budget": "lost", "Closed No Decision": "no_decision" };
 const AT = "2026-10-31T09:00:00.000Z";
 const first = await runFromRecording();

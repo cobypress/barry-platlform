@@ -12,7 +12,7 @@ import { ORG_ID } from "../../testing/synthetic-org.ts";
 // words true of it, and by its stopped_budget flag (DECISIONS.md 710, 715).
 
 const run = async (reviewMode: "automatic" | "consultant") => {
-  const deps = baseDeps({ dataTransport: new Simulator({ dailyLimit: 1_500 }), automatic: { on: true, orgs: new Set([ORG_ID.slice(0, 15)]) } });
+  const deps = baseDeps({ dataTransport: new Simulator({ dailyLimit: 1_500 }), automatic: { on: true } });
   deps.store.addRun(runInput({ run: consoleRun({ reviewMode }), calibration: await automaticSyntheticCalibration(), ...(reviewMode === "automatic" ? { intake: null, answers: [] } : {}) }));
   await deps.tokens.save(syntheticConnection());
   const outcome = await createJobHandler(deps)({ kind: "run", runId: RUN_ID }, { final: false } as never);

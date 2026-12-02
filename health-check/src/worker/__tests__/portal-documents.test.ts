@@ -82,7 +82,7 @@ const CLAIM = "A consultant reviewed it, and will walk you through it.";
  * are made from.
  */
 async function releasedAutomaticRun(modules: string[] = consoleRun().modules) {
-  const deps = baseDeps({ dataTransport: new AutomaticReplay(), automatic: { on: true, orgs: new Set([ORG15]) }, narrative: claiming(CLAIM) });
+  const deps = baseDeps({ dataTransport: new AutomaticReplay(), automatic: { on: true }, narrative: claiming(CLAIM) });
   deps.store.addRun(runInput({ run: consoleRun({ reviewMode: "automatic", modules }), calibration: await automaticSyntheticCalibration(), intake: null, answers: [] }));
   await deps.tokens.save(syntheticConnection());
   const outcome = await createJobHandler(deps)({ kind: "run", runId: RUN_ID }, { final: false });

@@ -19,7 +19,7 @@ import type { MemoryWorkerStore } from "../memory-store.ts";
 // code, the digest is written with the release, and the release names nobody.
 
 const ORG15 = ORG_ID.slice(0, 15);
-const ON = { on: true, orgs: new Set([ORG15]) };
+const ON = { on: true };
 const job = { kind: "run" as const, runId: RUN_ID };
 const PREVIOUS = "hc-2026-09-30-00000001";
 

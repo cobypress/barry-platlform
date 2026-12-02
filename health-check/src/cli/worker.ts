@@ -191,6 +191,8 @@ export async function workerCommand(
   );
   // Said at every start, so a deploy that turns it on or off shows in the log (DECISIONS.md 688).
   log(automaticStartLine(config.automatic));
+  // The list of orgs automatic runs were allowed for is gone (DECISIONS.md 821): a value left on the service is said, never shown.
+  if (config.automaticOrgsIgnored) log("HC_AUTOMATIC_ORGS is set but no longer used (DECISIONS.md 821): with HC_AUTOMATIC on, an automatic run goes ahead for any org. It can be removed from the service.");
   // The same for the portal's documents (DECISIONS.md 698): never the key, only whether it reads.
   log(
     !config.portalDocuments.on

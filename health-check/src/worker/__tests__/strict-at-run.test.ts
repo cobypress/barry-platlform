@@ -330,7 +330,7 @@ describe("the Postgres store's write (DECISIONS.md 812)", () => {
 
 describe("the worker writes it on an automatic run and a gated pulse, never on a consultant-led one (DECISIONS.md 812)", () => {
   const ORG15 = ORG_ID.slice(0, 15);
-  const ON = { on: true, orgs: new Set([ORG15]) };
+  const ON = { on: true };
 
   async function automaticRun(setup: (deps: ReturnType<typeof baseDeps>) => void = () => {}) {
     const deps = baseDeps({ dataTransport: new Simulator(), automatic: ON });

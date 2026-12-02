@@ -29,7 +29,7 @@ import { baseDeps, consoleRun, runInput, syntheticConnection } from "./helpers.t
 // consultant-led customer's pulse is as before.
 
 const ORG15 = ORG_ID.slice(0, 15);
-const ON = { on: true, orgs: new Set([ORG15]) };
+const ON = { on: true };
 const BASELINE = "hc-2026-09-30-00000001";
 const PULSE = "hc-2026-10-31-00000002";
 const last = { final: true };

@@ -22,7 +22,7 @@ import type { Finding } from "../../schemas/index.ts";
 // engine is recorded, not left extracting; a whole Metadata API outage on the
 // last delivery isn't released to a customer, and isn't called a refusal.
 
-const ON = { on: true, orgs: new Set([ORG_ID.slice(0, 15)]) };
+const ON = { on: true };
 const soql = (r: TransportRequest): string => {
   try {
     return new URL(r.url).searchParams.get("q") ?? "";
