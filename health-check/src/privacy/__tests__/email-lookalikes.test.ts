@@ -33,7 +33,7 @@ const isLow = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
 
 // The view's rules (DECISIONS.md 857) as built-in regexes, worked out apart from the scanner's tables.
 const DOTS = "．﹒․。｡";
-const HYPHENS = "－﹣‐‑‒–—−";
+const HYPHENS = "－﹣‐‑";
 /** A label character, as the rules read runs: a letter, digit, mark, hyphen, hyphen look-alike or a character with no width. */
 const RUN = String.raw`[\p{L}\p{N}\p{M}\p{Cf}\-${HYPHENS}]`;
 /** A Latin run's characters: English letters and digits, plain or full width, hyphens and their look-alikes, and no width. */
@@ -149,7 +149,7 @@ const ZERO = [...NO_WIDTH];
  * letter, a lone half, a combining mark, every look-alike, a sample of the characters with no width (pairs among
  * them), both apostrophes, the punctuation, space and newline, and pieces that make addresses.
  */
-const PIECES = ["a", "b", "Z", "0", "ｃ", "é", "λ", "ж", "中", "次", "の", "ภ", "่", "\u{1D49C}", "\uD835", "́", ...LOOKS, ...ZERO, "'", "’", ".", "-", "_", "%", "+", "@", " ", "\n", "a@b.c", "@b。c", "jo＠x", "o'b", "a‍b", "@x.c", "x@", "。", "@", "。com", "com。", "jo@x", "——"];
+const PIECES = ["—", "–", "−", "‒", "a", "b", "Z", "0", "ｃ", "é", "λ", "ж", "中", "次", "の", "ภ", "่", "\u{1D49C}", "\uD835", "́", ...LOOKS, ...ZERO, "'", "’", ".", "-", "_", "%", "+", "@", " ", "\n", "a@b.c", "@b。c", "jo＠x", "o'b", "a‍b", "@x.c", "x@", "。", "@", "。com", "com。", "jo@x", "——"];
 /** Each written so the deployed step leaves some or all of it in view, and hidden whole now (DECISIONS.md 857). */
 const WHOLE = ["jo@example。com", "jo＠example.com", "j\u200Do@x.com", "jo@example.c\u00ADom", "jo@example\u200E.com", "jo@my‑company.com", "o'brien@x.com"];
 /** The decision's short alphabet: a, é, ., @, a full-width @, an ideographic stop, a joiner, an apostrophe. */
@@ -405,8 +405,7 @@ describe("the scrub and the guard see through look-alikes (DECISIONS.md 856)", (
       ["a left-to-right mark before the dot", "jo@example‎.com", "[[email]]"],
       ["a tag character (a pair) inside the local part", "j\u{E0041}o@x.com", "[[email]]"],
       ["a non-breaking hyphen in the domain", "jo@my‑company.com", "[[email]]"],
-      ["an en dash in the domain", "jo@my–company.com", "[[email]]"],
-      ["a minus sign in the local part", "j−o@example.com", "[[email]]"],
+      ["a hyphen in the domain", "jo@my‐company.com", "[[email]]"],
       ["a full-width hyphen in the local part", "j－o@example.com", "[[email]]"],
       ["a full-width underscore", "j＿o@example.com", "[[email]]"],
       ["a full-width plus", "j＋o@example.com", "[[email]]"],
@@ -457,7 +456,7 @@ describe("the scrub and the guard see through look-alikes (DECISIONS.md 856)", (
     console.log(`856, guard: ${compared} strings, reported before ${flaggedBefore}, now ${flaggedNow}; none less`);
     assert.deepEqual(failures, []);
     assert.ok(flaggedNow > flaggedBefore && flaggedBefore > 200_000);
-    for (const text of [...WHOLE, "jo@example｡com", "jo﹫example.com", "jo@example．com", "jo@example﹒com", "jo@example․com", "jo​@x.com", "j－o@x.com", "j＿o@x.com", "j＋o@x.com", "o’brien@x.com", "word​jo@x.com", "foo‌@bar.com", "jo@my–company.com", "j\u{E0041}o@x.com"]) assert.ok(flags(text), text);
+    for (const text of [...WHOLE, "jo@example｡com", "jo﹫example.com", "jo@example．com", "jo@example﹒com", "jo@example․com", "jo​@x.com", "j－o@x.com", "j＿o@x.com", "j＋o@x.com", "o’brien@x.com", "word​jo@x.com", "foo‌@bar.com", "jo@my‐company.com", "j\u{E0041}o@x.com"]) assert.ok(flags(text), text);
     // The two that neither caught before 856.
     assert.equal(before("jo@example。com"), false);
     assert.equal(before("jo@example｡com"), false);
@@ -562,13 +561,15 @@ describe("the scrub and the guard see through look-alikes (DECISIONS.md 856)", (
       assert.notDeepEqual(reference854(text), [[0, text.length]], text);
     }
     // Admitted (857): another script's last label after an ideographic full stop is not read into the address
-    // (the guard reports it); "cc" after "a@b.com。" is read as a label; a word after a dash's look-alike, in
-    // English letters, is read into the domain as a plain hyphen's would be.
+    // (the guard reports it); "cc" after "a@b.com。" is read as a label.
     const scrub = (text: string): string => text.replace(new ScrubEmailPattern(), "[[email]]");
     assert.equal(scrub("jo@example。日本"), "jo@example。日本");
     assert.ok(findNames("jo@example。日本", new Pseudonymiser()).some((l) => l.what === "email"));
     assert.equal(scrub("a@b.com。cc は"), "[[email]] は");
-    assert.equal(scrub("jo@x.com—then"), "[[email]]");
+    // 858: the long dashes are punctuation, never a hyphen: each hides what the deployed step hides.
+    for (const text of ["Email jo@x.com—then call.", "jo@x.com – see below", "pages 3–5, jo@x.com", "jo@my–company.com", "j−o@example.com", "a‒b@x.com"]) assert.equal(mask(text, scrubEmailSpans(text)), mask(text, reference854(text)), text);
+    assert.equal(scrub("Email jo@x.com—then call."), "Email [[email]]—then call.");
+    for (const text of ["jo@my‑company.com", "jo@my‐company.com"]) assert.equal(scrub(text), "[[email]]", text);
     // A character with no width next to anything but an address's own characters is not transparent.
     for (const text of ["jo@x.com​次", "次​jo@x.com", "jo@x.com​ ", "é​jo@x.com", "jo@x.c​é", "ภ'​jo@x.com"]) assert.equal(mask(text, scrubEmailSpans(text)), mask(text, reference854(text)), text);
   });

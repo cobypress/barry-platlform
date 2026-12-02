@@ -214,8 +214,11 @@ export function findUnicodeEmail(text: string, from: number, marks = false): rea
 //   of them. "jo@example。com" is one address; in "jo@example.com。次の文" the
 //   full stop is a full stop, and "次の文。jo@x.com" does not read the sentence
 //   before into the address either.
-// - A hyphen's look-alike reads as "-" only inside such a Latin run: Chinese
-//   writes a dash as "——", and "cn——我们" must not become one label.
+// - A hyphen's look-alike reads as "-" only inside such a Latin run, so a
+//   full-width hyphen in Japanese does not join a word to an address. The long
+//   dashes (figure, en and em dash, minus) are not read as hyphens at all
+//   (858): they are clause and number punctuation in English and French, and
+//   "Email jo@x.com—then call." must hide the address alone.
 // - A character with no width (every \p{Cf}) is transparent only where the
 //   characters either side of its run are each an English letter or digit, one
 //   of the address's own punctuation marks or a look-alike of one that reads as
@@ -246,10 +249,6 @@ export const LOOK_ALIKES: Readonly<Record<string, string>> = {
   "﹣": "-", // SMALL HYPHEN-MINUS
   "‐": "-", // HYPHEN
   "‑": "-", // NON-BREAKING HYPHEN: what a word processor puts in "my‑company"
-  "‒": "-", // FIGURE DASH
-  "–": "-", // EN DASH: autocorrect's hyphen
-  "—": "-", // EM DASH
-  "−": "-", // MINUS SIGN
   "＿": "_", // FULLWIDTH LOW LINE
   "＋": "+", // FULLWIDTH PLUS SIGN
   "﹢": "+", // SMALL PLUS SIGN
