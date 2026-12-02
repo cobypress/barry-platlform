@@ -11,7 +11,8 @@ import { checkedByCode, type Finding } from "../schemas/index.ts";
 // a variant read against the usual path, the comparison 703 forbids. Every text
 // is the finding's own sentence as the engine wrote it, or its reason, each with
 // the marks the run made for it; the one sentence written here, what would let
-// the engine say more, holds only numbers the reason already says. Built from
+// the engine say more, holds only numbers the reason already says, or none
+// (835, 838). Built from
 // the stored findings, which nothing else built from the report reads, so the
 // block moves no finding, score, plan or document. The checked digest settles
 // its texts apart, as AI readiness's (742), so it never moves a count or a hold.
@@ -117,12 +118,25 @@ export function notStatedKind(text: string): NotStatedKind {
 }
 
 /**
- * What would let the engine say more, only where it is plainly true and every
- * number in it is one the reason already says: the minimum of closed or won
- * deals with stage history, against how many there were. Ours whole: only
- * numbers are put in. None for any other kind.
+ * What would let the engine say more, only where it is plainly true of every
+ * reason the kind's pattern can match. The minimum of closed or won deals with
+ * stage history, against how many there were, holds only numbers the reason
+ * already says; the others are fixed sentences with no number and no org word
+ * (835, 838). Ours whole. None, on purpose, where nothing is missing (no gap,
+ * nothing to compare, every path different, no usual path), where the reason
+ * already says what couldn't be read, where what switches it on is a Salesforce
+ * fact we haven't verified (stage history), and for any other reason.
  */
+const UNLOCK_LINES: Partial<Record<NotStatedKind, string>> = {
+  // Either side can be the short one, and the reason is the same sentence either way (838): both are named.
+  too_few_won_and_lost: "A comparison needs enough won and enough lost deals on both sides: the deals that skipped a stage or moved back, and the deals that reached the same point the usual way. It can fill in as more of them close.",
+  too_slow_to_close: "This fills in as those deals close.",
+  too_many_open: "This fills in as those deals close.",
+  stages_not_mapped: "Tell us what those stages mean, and your next health check can compare the paths through them.",
+};
 export function unlockOf(kind: NotStatedKind, reason: string): string | undefined {
+  const line = UNLOCK_LINES[kind];
+  if (line) return line;
   const m = /^(\d+) (?:closed|won) deals with stage history is below (?:the calibrated|our) minimum of (\d+)\./.exec(reason);
   if (!m) return undefined;
   const [found, needed] = [Number(m[1]), Number(m[2])];

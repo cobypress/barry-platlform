@@ -2,7 +2,8 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { buildDigest } from "../build.ts";
 import { checkedDigest, digestDataset, digestTextsAt, marksOf, pathsDataset, settlePaths, untraced, type CheckedDigest } from "../checked.ts";
-import { figuresOf, insightOrder, notStatedKind, saidNumbers } from "../paths.ts";
+import { figuresOf, insightOrder, notStatedKind, saidNumbers, unlockOf } from "../paths.ts";
+import { PATHS_NOT_STATED } from "../../schemas/digest.ts";
 import { SALES_CLOUD_MODULES } from "../../domains/index.ts";
 import { INSIGHT_METRICS, PATH_INSIGHTS_RULE, PATH_RELATED_RULES } from "../../domains/scoring.ts";
 import { runHealthCheck, type RunOptions } from "../../engine/run.ts";
@@ -175,6 +176,10 @@ const SIX = ["Prospecting", "Qualified", "Discovery", "Proposal", "Negotiation",
 const PAIRS = SIX.flatMap((a) => SIX.filter((b) => b !== a).map((b) => [a, b]));
 const SLOW = Date.parse("2024-05-01T09:00:00Z");
 
+const FEW_UNLOCK = "A comparison needs enough won and enough lost deals on both sides: the deals that skipped a stage or moved back, and the deals that reached the same point the usual way. It can fill in as more of them close.";
+const CLOSE_UNLOCK = "This fills in as those deals close.";
+const MAP_UNLOCK = "Tell us what those stages mean, and your next health check can compare the paths through them.";
+
 const CASES: Case[] = [
   { name: "a skip won more often", specs: [...through(), ...deals(30, SKIPS, 25, 60)], insights: [{ kind: "skipped", days: false, confidence: "low" }] },
   { name: "a skip won less often", specs: [...through(45), ...deals(30, SKIPS, 12, 60)], insights: [{ kind: "skipped" }] },
@@ -199,11 +204,13 @@ const CASES: Case[] = [
   { name: "a skip and a send-back at once, in the engine's order", specs: [...deals(120, USUAL, 75, 60), ...deals(30, SKIPS, 25, 60), ...deals(30, REWORK, 6, 60)], insights: [{ kind: "sent_back" }, { kind: "skipped" }] },
   { name: "no gap clears the bars", specs: [...through(), ...deals(30, SKIPS, 17, 60)], notStated: "no_gap_found" },
   { name: "nothing skipped or sent back", specs: deals(40, USUAL, 20, 60), notStated: "nothing_to_compare" },
-  { name: "too few won and lost", specs: [...through(), ...deals(30, SKIPS, 28, 60)], notStated: "too_few_won_and_lost" },
-  { name: "too many still open", specs: [...through(), ...deals(30, SKIPS, 25, 60), ...open(6, SKIPS)], notStated: "too_many_open" },
-  { name: "too slow to close for the period", specs: [...through(), ...deals(30, SKIPS, 25, 60)].map((d, i) => ({ ...d, days: 900, createdAt: SLOW + i * 3_600_000 })), notStated: "too_slow_to_close" },
+  // Either side can be the short one, with the same reason either way (838): the unlock line names both.
+  { name: "too few won and lost: the skipped side short of lost deals", specs: [...through(), ...deals(30, SKIPS, 28, 60)], notStated: "too_few_won_and_lost", unlock: FEW_UNLOCK },
+  { name: "too few won and lost: the usual way short of lost deals", specs: [...deals(40, USUAL, 40, 60), ...deals(30, SKIPS, 15, 60)], notStated: "too_few_won_and_lost", unlock: FEW_UNLOCK },
+  { name: "too many still open", specs: [...through(), ...deals(30, SKIPS, 25, 60), ...open(6, SKIPS)], notStated: "too_many_open", unlock: CLOSE_UNLOCK },
+  { name: "too slow to close for the period", specs: [...through(), ...deals(30, SKIPS, 25, 60)].map((d, i) => ({ ...d, days: 900, createdAt: SLOW + i * 3_600_000 })), notStated: "too_slow_to_close", unlock: CLOSE_UNLOCK },
   { name: "the stage history couldn't be read", specs: deals(40, USUAL, 20, 60), org: { history: "unavailable" }, notStated: "deals_not_read" },
-  { name: "a stage with no meaning", specs: [...deals(40, USUAL, 20, 60), ...deals(5, ["Prospecting", "Mystery"], 0, 5)], notStated: "stages_not_mapped" },
+  { name: "a stage with no meaning", specs: [...deals(40, USUAL, 20, 60), ...deals(5, ["Prospecting", "Mystery"], 0, 5)], notStated: "stages_not_mapped", unlock: MAP_UNLOCK },
   { name: "stage history isn't tracked", specs: deals(40, USUAL, 20, 60), org: { history: "none" }, notStated: "history_not_tracked" },
   {
     name: "too few closed deals",
@@ -276,6 +283,38 @@ describe("constructed orgs, through the real analysis (DECISIONS.md 758)", () =>
   test("a mixed sentence names the slowest reason first, as the rule writes them", () => {
     assert.equal(notStatedKind("We couldn't compare any skipped stage or move back. Deals that reached Proposal took so long to close that none made since 31 October 2024 has had time to, so none could be counted yet. Of the deals made early enough to compare that reached Discovery, too many are still open."), "too_slow_to_close");
     assert.equal(notStatedKind("Something the engine never wrote."), "other");
+  });
+
+  // Every kind, a reason its own pattern matches in the engine's words (insights.ts, variants.ts, cohort.ts,
+  // automatic-words.ts), and the line said after it, or none (835, 838). `too_few_won_and_lost` both ways in.
+  const UNLOCKS: Array<{ kind: (typeof PATHS_NOT_STATED)[number]; reason: string; unlock: string | undefined }> = [
+    { kind: "no_gap_found", reason: "We couldn't tell whether skipping a stage or being sent back went with winning more or less often. In the 1 comparison we could make, between deals that reached the same point, a gap in win rate would have had to be about 25 points or more to tell it from chance, and none was, so a smaller difference may be there unseen.", unlock: undefined },
+    { kind: "nothing_to_compare", reason: "No deal skipped a stage of the usual path or was sent back to an earlier stage, so there was nothing to compare.", unlock: undefined },
+    { kind: "too_few_won_and_lost", reason: "No skipped stage or move back had enough won and lost deals on both sides, among deals that reached the same point, to compare.", unlock: FEW_UNLOCK },
+    { kind: "too_few_won_and_lost", reason: "We couldn't compare any skipped stage or move back.", unlock: FEW_UNLOCK },
+    { kind: "too_slow_to_close", reason: "We couldn't compare any skipped stage or move back. Deals that reached Proposal took so long to close that none made since 31 October 2024 has had time to, so none could be counted yet.", unlock: CLOSE_UNLOCK },
+    { kind: "too_slow_to_close", reason: "We couldn't compare any skipped stage or move back. Deals that reached Proposal took so long to close that none made since 31 October 2024 has had time to, so none could be counted yet. Of the deals made early enough to compare that reached Discovery, too many are still open. The others had too few won and lost deals on both sides.", unlock: CLOSE_UNLOCK },
+    { kind: "too_many_open", reason: "We couldn't compare any skipped stage or move back. Of the deals made early enough to compare that reached Proposal, too many are still open.", unlock: CLOSE_UNLOCK },
+    { kind: "too_many_open", reason: "We couldn't compare any skipped stage or move back. Of the deals made early enough to compare that reached Proposal, too many are still open. The others had too few won and lost deals on both sides.", unlock: CLOSE_UNLOCK },
+    { kind: "deals_not_read", reason: "OpportunityHistory couldn't be read: the read was refused", unlock: undefined },
+    { kind: "deals_not_read", reason: "Opportunities couldn't be read: the read was refused", unlock: undefined },
+    { kind: "stages_not_mapped", reason: "You haven't told us what these stages mean: Mystery.", unlock: MAP_UNLOCK },
+    { kind: "stages_not_mapped", reason: "The calibration doesn't say what these stages mean: Mystery.", unlock: MAP_UNLOCK },
+    { kind: "history_not_tracked", reason: "Stage history isn't tracked for these deals: none of the 40 deals that closed in the window has a recorded open stage.", unlock: undefined },
+    { kind: "too_few_closed", reason: "9 closed deals with stage history is below our minimum of 20.", unlock: "We need at least 20 closed deals with stage history to compare the paths deals take, and found 9." },
+    { kind: "too_few_won", reason: "6 won deals with stage history is below the calibrated minimum of 20.", unlock: "We need at least 20 won deals with stage history to compare the paths deals take, and found 6." },
+    { kind: "every_path_different", reason: "Each of the 30 closed deals took a different path through your stages, so no path is common enough to compare with.", unlock: undefined },
+    { kind: "no_usual_path", reason: "Each of the 30 won deals took a different path through your stages, so there's no usual path to compare with.", unlock: undefined },
+    { kind: "other", reason: "Something the engine never wrote.", unlock: undefined },
+  ];
+  test("every kind: its reason, and the unlock line or none (835, 838)", () => {
+    assert.deepEqual(new Set(UNLOCKS.map((u) => u.kind)), new Set(PATHS_NOT_STATED), "a kind without a row");
+    for (const u of UNLOCKS) {
+      assert.equal(notStatedKind(u.reason), u.kind, u.reason);
+      assert.equal(unlockOf(u.kind, u.reason), u.unlock, u.kind);
+    }
+    // The new lines are ours whole: no figure, so nothing for the number check to trace.
+    for (const line of [FEW_UNLOCK, CLOSE_UNLOCK, MAP_UNLOCK]) assert.ok(!/\d/.test(line), line);
   });
 });
 
