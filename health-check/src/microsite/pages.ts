@@ -9,7 +9,7 @@ import { currentBody, namedOf } from "../narrative/sections.ts";
 import { SURVEY } from "../survey/summary.ts";
 import { READING_LABELS } from "../interviews/readings.ts";
 import { byRole } from "../render/interviews.ts";
-import { difficultyText, inDocumentOrder, renderContext, valueText, type Render } from "../render/html.ts";
+import { difficultyText, inDocumentOrder, ownerWithDifficulty, renderContext, valueText, type Render } from "../render/html.ts";
 import { noteSections, referenceMap } from "../render/references.ts";
 import { HEADLINE_KINDS, KIND_LABELS, yearlyByFinding } from "../value/model.ts";
 import { DOCUMENTED, readDocument } from "../domains/configuration/documented.ts";
@@ -187,7 +187,7 @@ function plan(r: Render, report: BuiltReport): string {
   const { phases, later, alsoFor, quickWins } = buildPlan(report.teamFindings, report.added);
   // The other issues the same action covers, by their references (DECISIONS.md 363).
   const also = (f: { id: string }): string => (alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("");
-  const item = (f: (typeof quickWins)[number]): string => `<li><strong>${r.t(r.named(f).title)}.</strong> ${r.t(r.named(f).recommendation)}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="muted">${r.t(f.owner)}</span>${r.ref(f.id)}${also(f)}</li>`;
+  const item = (f: (typeof quickWins)[number]): string => `<li><strong>${r.t(r.named(f).title)}.</strong> ${r.t(r.named(f).recommendation)}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="muted">${r.t(ownerWithDifficulty(f))}</span>${r.ref(f.id)}${also(f)}</li>`;
   // Quick wins are their own box beside "Stabilise", not part of it (DECISIONS.md 366).
   const quick = quickWins.length ? `<div class="good"><h2 style="margin-top:4px">${r.t(QUICK_WINS_HEADING)}</h2><ul>${quickWins.map(item).join("")}</ul></div>` : "";
   const block = (p: (typeof phases)[number]): string => (p.findings.length ? `<h2>${r.t(`Days ${p.from} to ${p.to}: ${p.title}`)}</h2><ul>${p.findings.map(item).join("")}</ul>` : "");

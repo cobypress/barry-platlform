@@ -657,7 +657,8 @@ describe("the progress page at its fullest with the engine's own titles, and pas
     assertLabelled(await carriedLists(html), [0, 1, 2]);
     // Rendered the same way with the carry-over as it was before the labels (fe5b440), this case printed 114 slides and
     // 13 pages; 117 since decision 781 put the lead journey's and the case status paths' checks in every run.
-    assert.equal(printed.layout.pages, 117);
+    // 118 since decision 841 lengthened the plan lines (each action's difficulty beside its owner).
+    assert.equal(printed.layout.pages, 118);
     const executive = executiveHtml(report, pseudonyms);
     const summary = await renderPdf(browser, executive, { minPages: EXECUTIVE_PAGES.min, maxPages: executiveMaxPages(report), dataset: report.dataset, carryOver: true });
     assert.equal(summary.layout.passed, true);
@@ -676,7 +677,8 @@ describe("the progress page at its fullest with the engine's own titles, and pas
     const pdf = await renderPdf(browser, html, { minPages: range.min, maxPages: range.max, dataset: report.dataset, carryOver: true });
     assert.deepEqual(pdf.layout.problems, [], describeProblems(pdf.layout.problems));
     // Rendered the same way with fe5b440's carry-over.ts (before the labels; nothing else it prints has changed since), this case printed 114 slides.
-    assert.equal(pdf.layout.pages, 117 + 1);
+    // 118 + 1 since decision 841 lengthened the plan lines.
+    assert.equal(pdf.layout.pages, 118 + 1);
     const carried = await progressSlides(html);
     assert.equal(carried.pages, pdf.layout.pages);
     assert.deepEqual(carried.slides.map((x) => [x.eyebrow, x.heading]), [

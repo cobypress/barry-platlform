@@ -17,7 +17,7 @@ import { INVENTORY_COLUMNS, inventoryRows, OBJECT_INVENTORY } from "../domains/c
 import { activeUsersChart, lightningChart, loginChannelsChart, processFlowChart, scorecardOptions, type Chart, closedAsChart, deliveryOutlookChart, HALF_WIDTH, lostByStageChart, pipelineOverTime, scorecardChart, stageFunnel, stageVelocityChart, topAccountsChart, winRateBySegment, winsByCustomerChart, wonValueByChart } from "./charts.ts";
 import { closedAgainstFirst, compactMoney, longDate, monthYear, percent, ukDates } from "./format.ts";
 import type { Calibration } from "../schemas/index.ts";
-import { chartSlot, coverScore, document, documentTitle, difficultySpan, difficultyText, estimateLines, inDocumentOrder, paginate, paginateColumns, paragraphs, renderContext, sentence, severityChip, valueFigure, valueText, wrappedLines, type Render } from "./html.ts";
+import { chartSlot, coverScore, document, documentTitle, difficultySpan, estimateLines, ownerWithDifficulty, inDocumentOrder, paginate, paginateColumns, paragraphs, renderContext, sentence, severityChip, valueFigure, valueText, wrappedLines, type Render } from "./html.ts";
 import { noteSections, referenceMap } from "./references.ts";
 import { listedReason, unscoredBeyond, withWholeNotes } from "./area-notes.ts";
 import { scoreLine } from "./executive.ts";
@@ -1030,7 +1030,7 @@ function buildSlides(report: BuiltReport, r: Render, density: Density | null, mo
   // Quick wins are their own box beside "Stabilise" (DECISIONS.md 366). In a roomy deck it sits on this
   // overview, so it costs no slide; a dense deck has no overview, so they get a slide after "Stabilise".
   // A line each: what to do for each is on its card in its area, and the box says so.
-  const quickItem = (f: Finding): string => `<li><strong>${r.t(r.named(f).title)}.</strong>${r.ref(f.id)}${(alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("")}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="owner">${r.t(f.owner)}</span></li>`;
+  const quickItem = (f: Finding): string => `<li><strong>${r.t(r.named(f).title)}.</strong>${r.ref(f.id)}${(alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("")}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="owner">${r.t(ownerWithDifficulty(f))}</span></li>`;
   const quickOnOverview = !dense && planned && quickWins.length > 0;
   const quickPanel = `<div class="quick-panel"><h3>${r.t(QUICK_WINS_HEADING)}</h3><ul class="action-list">${quickWins.map(quickItem).join("")}</ul><p class="small-note">${r.t("What to do for each is on its card in its area.")}</p></div>`;
   const quickBox = quickOnOverview ? quickPanel : "";
@@ -1040,9 +1040,9 @@ function buildSlides(report: BuiltReport, r: Render, density: Density | null, mo
   const quickInline = quickWins.length > 0 && !quickOnOverview;
   const itemHeight = (given: Finding): number => {
     const f = r.measured(given);
-    return dense ? 10 + 23 * estimateLines(`${f.title}. ${f.recommendation} ${f.owner}`, 58) : 12 + 28 * estimateLines(`${f.title}. ${f.recommendation} ${f.owner}`, 95);
+    return dense ? 10 + 23 * estimateLines(`${f.title}. ${f.recommendation} ${ownerWithDifficulty(f)}`, 58) : 12 + 28 * estimateLines(`${f.title}. ${f.recommendation} ${ownerWithDifficulty(f)}`, 95);
   };
-  const quickHeight = 84 + quickWins.map(r.measured).reduce((sum, f) => sum + 6 + 22 * estimateLines(`${f.title}. ${f.owner}`, dense ? 70 : 110), 0);
+  const quickHeight = 84 + quickWins.map(r.measured).reduce((sum, f) => sum + 6 + 22 * estimateLines(`${f.title}. ${ownerWithDifficulty(f)}`, dense ? 70 : 110), 0);
   type Row = { f: Finding } | { quickBox: true };
   plan.forEach((phase, k) => {
     const rows: Row[] = [...phase.findings.map((f) => ({ f })), ...(k === 0 && quickInline ? [{ quickBox: true as const }] : [])];
@@ -1052,7 +1052,7 @@ function buildSlides(report: BuiltReport, r: Render, density: Density | null, mo
     const pages = cut ? [all[0]!.slice(0, -1)] : all;
     pages.forEach((group, i) => {
       const actions = group.flatMap((x) => ("f" in x ? [x.f] : []));
-      const list = `${actions.length ? `<ul class="action-list${dense ? " two-text" : ""}">${actions.map((f) => `<li><strong>${r.t(r.named(f).title)}.</strong>${r.ref(f.id)}${(alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("")} ${r.t(r.named(f).recommendation)}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="owner">${r.t(f.owner)}</span></li>`).join("")}</ul>` : ""}${group.some((x) => "quickBox" in x) ? quickPanel : ""}`;
+      const list = `${actions.length ? `<ul class="action-list${dense ? " two-text" : ""}">${actions.map((f) => `<li><strong>${r.t(r.named(f).title)}.</strong>${r.ref(f.id)}${(alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("")} ${r.t(r.named(f).recommendation)}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="owner">${r.t(ownerWithDifficulty(f))}</span></li>`).join("")}</ul>` : ""}${group.some((x) => "quickBox" in x) ? quickPanel : ""}`;
       add(`<div class="eyebrow">Roadmap</div><h2>Days ${phase.from} to ${phase.to}: ${phase.title}${i ? ", continued" : ""}</h2>${cut ? `<p style="font-size:15px;margin-bottom:6px">${COMPACT_NOTE}</p>` : ""}${list}`);
     });
   });
@@ -1061,7 +1061,7 @@ function buildSlides(report: BuiltReport, r: Render, density: Density | null, mo
   // Each with its reference, so a reader can find the issue it comes from (night 3 reading pass).
   // An action that covers other issues from the same rule carries their references too (night 3 review).
   const afterPlan = later.map((f) => {
-    const detail = `${severityWord(f.severity)}. ${difficultyText(f) ? `${difficultyText(f)}. ` : ""}${f.owner}`;
+    const detail = `${severityWord(f.severity)}. ${ownerWithDifficulty(f)}`;
     return { title: r.named(f).title, detail, ref: [f.id, ...(alsoFor[f.id] ?? []).map((x) => x.id)] };
   });
   // Titles only, so at the densest they take three columns, as the metric definitions do.
