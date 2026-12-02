@@ -34,8 +34,12 @@ import { baseDeps, consoleRun, INTAKE, RUN_ID, runInput, syntheticConnection } f
 
 // The synthetic org's admin, whom cfg.setup-change-concentration names, is planted under another name at the source.
 const ADMIN = "Jo Ellis";
-/** A name with digits, which the number check reads as a figure (DECISIONS.md 682). */
-const DIGITS = "Agent 47 Smith";
+/**
+ * A name with a number the number check reads as a figure to trace (DECISIONS.md 682), and one the synthetic org's
+ * data does not hold (asserted below): "Agent 47 Smith" hid the fault, since 47 is in the data and traced, while
+ * "Agent 9173 Smith" held the portal's make until a person with such a name was printed by role (DECISIONS.md 834).
+ */
+const DIGITS = "Agent 9173 Smith";
 /** A 40-character name. */
 const LONG = "Maximilian Alexander Fitzgerald-Worthing";
 assert.equal(LONG.length, 40);
@@ -89,7 +93,7 @@ async function automaticRun(name: string) {
   const handle = createJobHandler(deps);
   const ran = await handle({ kind: "run", runId: RUN_ID }, { final: false });
   const pages: Record<string, string> = {};
-  const made: { last?: ReleasedDocuments } = {};
+  const made: { last?: ReleasedDocuments; out?: string } = {};
   Object.assign(deps, {
     portalDocuments: ON,
     micrositeKey: randomBytes(32),
@@ -97,6 +101,7 @@ async function automaticRun(name: string) {
     renderReleased: async (dir: string, approved: ApprovedRun, out: string) => {
       const result = await renderReleased(dir, { ...approved, portal: { onPrinted: (doc, html) => ((pages[doc] = html), approved.portal?.onPrinted(doc, html)) } }, out);
       if (!("refused" in result)) made.last = result;
+      made.out = out;
       return result;
     },
   });
@@ -110,10 +115,24 @@ async function automaticRun(name: string) {
 // The same run with the admin's own name: the layout checks' findings a name mustn't add to. Its full health check has
 // one overflow, on its page 84, on the code before 830 too, where every finding printed at team level.
 const asRecorded = await automaticRun(ADMIN);
+/** Another person's issue on the same run, as the full health check prints it named: the words after their name. */
+const OTHER = (() => {
+  const run = loadRun(join(asRecorded.deps.runsDir, RUN_ID));
+  const admin = run.pseudonyms.entries().find((e) => e.name === ADMIN)!.token;
+  for (const f of asRecorded.store.runs.get(RUN_ID)!.output!.findings) {
+    for (const m of f.title.matchAll(/\[\[user:[^\]]+\]\]/g)) {
+      if (m[0] === admin) continue;
+      const who = run.pseudonyms.entries().find((e) => e.token === m[0])!.name;
+      const words = `${who}${f.title.slice(m.index! + m[0].length).split(/[,.(]/)[0]}`;
+      if (asRecorded.pages.full!.includes(words)) return { who, words };
+    }
+  }
+  return { who: "", words: "" };
+})();
 
 for (const name of [DIGITS, LONG]) {
   describe(`an automatic run whose admin is called "${name}" (DECISIONS.md 830, 831)`, async () => {
-    const { store, ran, madeOutcome, pages, made, prompts } = await automaticRun(name);
+    const { deps, store, ran, madeOutcome, pages, made, prompts } = await automaticRun(name);
     const others = PEOPLE.filter((p) => p !== ADMIN);
 
     test("is released by code, and its portal documents are made, with nothing held, withheld or masked", () => {
@@ -126,11 +145,32 @@ for (const name of [DIGITS, LONG]) {
       for (const doc of ["executive", "full", "ceo"]) assert.ok(!pages[doc]!.includes(MASK) && !pages[doc]!.includes("detail withheld"), doc);
     });
 
-    test("the full health check prints the name in the finding's own words, and every page passes its layout checks", () => {
-      assert.ok(pages.full!.includes(`${name} made 90% of 30 setup changes`));
-      assert.ok(!pages.full!.includes("One person made 90% of 30 setup changes"));
-      assert.deepEqual(made.last?.warnings, asRecorded.made.last?.warnings, "a name adds no layout problem");
-    });
+    if (name === LONG) {
+      test("the full health check prints the name in the finding's own words, and every page passes its layout checks", () => {
+        assert.ok(pages.full!.includes(`${name} made 90% of 30 setup changes`));
+        assert.ok(!pages.full!.includes("One person made 90% of 30 setup changes"));
+        assert.deepEqual(made.last?.warnings, asRecorded.made.last?.warnings, "a name adds no layout problem");
+      });
+    } else {
+      test("the run's data does not hold the name's number, so it is a figure the number check could not trace", () => {
+        const report = buildReport(loadRun(join(deps.runsDir, RUN_ID)).input);
+        assert.ok(!JSON.stringify(report.dataset).includes("9173"));
+      });
+
+      test("the issue about them prints by role in every checked document, another person's issue is still named, and the tickets name them (DECISIONS.md 834)", () => {
+        for (const doc of ["executive", "full", "ceo"]) assert.ok(!pages[doc]!.includes(name) && !pages[doc]!.includes("9173"), doc);
+        assert.ok(pages.full!.includes("One person made 90% of 30 setup changes"));
+        assert.ok(!pages.full!.includes(`${name} made 90% of 30 setup changes`));
+        assert.ok(OTHER.words.length > 0 && pages.full!.includes(OTHER.words), `another person's issue is named: ${OTHER.words}`);
+        assert.ok(asRecorded.pages.full!.includes(OTHER.words), "and named as on the run with the admin's own name");
+        assert.ok(made.last?.microsite?.ok, "the microsite was made");
+        const site = JSON.stringify(made.last!.microsite);
+        assert.ok(!site.includes(name) && site.includes("One person made 90% of 30 setup changes"));
+        assert.ok(site.includes(OTHER.words), "the microsite names the other person");
+        assert.ok(readFileSync(join(made.out!, OUTPUT_FILES.tickets), "utf8").includes(`${name} made 90% of 30 setup changes`), "tickets.csv names them");
+        assert.deepEqual(made.last?.warnings, asRecorded.made.last?.warnings, "a name adds no layout problem");
+      });
+    }
 
     test("no prompt sent to Claude holds a name, the planted one or any of the org's people, nor a finding's words as stored where they name someone", () => {
       assert.ok(prompts.length > 0, "Claude was asked to draft");

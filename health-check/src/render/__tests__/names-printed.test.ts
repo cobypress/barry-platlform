@@ -22,7 +22,7 @@ import { executiveMaxPages } from "../executive.ts";
 import { deckRangeFor } from "../full-report.ts";
 import { EXECUTIVE_PAGES } from "../render-run.ts";
 import { launchBrowser, renderPdf } from "../pdf.ts";
-import { pageDataset } from "../page-dataset.ts";
+import { pageDataset, printableName } from "../page-dataset.ts";
 
 // Decision 830: the customer's own documents print a finding's own words as
 // stored, a person's token put back as the name, while everything that picks,
@@ -180,5 +180,12 @@ describe("a 40-character name in every person slot still fits every page (DECISI
     } finally {
       await browser.close();
     }
+  });
+});
+
+describe("which names a checked document may print (DECISIONS.md 834)", () => {
+  test("a name the number check reads as a figure to trace is not printable; letters, or letters-and-digits words, are", () => {
+    for (const name of ["Jo Ellis", "Maximilian Alexander Fitzgerald-Worthing", "Unit4 Okafor"]) assert.equal(printableName(name), true, name);
+    for (const name of ["3M Li", "24 Seven Jones", "Agent 9173 Smith", "Bo 9173 Smith"]) assert.equal(printableName(name), false, name);
   });
 });

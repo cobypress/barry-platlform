@@ -17,11 +17,24 @@ import type { Pseudonymiser } from "../privacy/pseudonymiser.ts";
  */
 export function pageDataset(set: FigureSet, pseudonyms: Pseudonymiser): FigureSet {
   const tokens = new Set(set.tokens.map((t) => t.value));
-  const names = pseudonyms.entries().filter((e) => {
-    if (!tokens.has(e.token)) return false;
-    const figures = extractFigures(e.name).figures;
-    return figures.length > 0 && figures.every((f) => f.kind === "identifier" && f.word);
-  });
+  const names = pseudonyms.entries().filter((e) => tokens.has(e.token) && isLabelName(e.name));
   // An account labelled by its id prints that id where its token was (DECISIONS.md 683).
   return withRestoredIds({ ...set, labels: [...set.labels, ...names.map((e) => ({ source: e.token, value: e.name }))] }, pseudonyms.entries());
+}
+
+/** Whether the number check reads a name as a label: words of letters and digits, at least one, and no other figure. */
+function isLabelName(name: string): boolean {
+  const figures = extractFigures(name).figures;
+  return figures.length > 0 && figures.every((f) => f.kind === "identifier" && f.word);
+}
+
+/**
+ * Whether a person's name can be printed in a document the number check covers
+ * (DECISIONS.md 834): it holds no figure at all, or the check reads it as a
+ * label, as pageDataset does. "Agent 9173 Smith", "3M Li" or "24 Seven Jones"
+ * would be a figure to trace that the run's data needn't hold, and would hold
+ * the run, so an issue about such a person is printed by role instead.
+ */
+export function printableName(name: string): boolean {
+  return extractFigures(name).figures.length === 0 || isLabelName(name);
 }

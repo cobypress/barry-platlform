@@ -25,6 +25,8 @@ import { applyOverrides, type OverrideRefusal } from "./overrides.ts";
 import { assumptionsSource, findingSource, metricSource, planSource, statedProblemsSource, type PromptSource } from "./prompt.ts";
 import { areasOf, buildPlan, bySeverity, domainLabel, domainsInOrder, isSetupReview, isThinData, issuesOf, rankBy, scorecard, teamLevelFinding, topIssues, verdictOf, type Added, type Plan } from "./select.ts";
 import { chapterFigures } from "../render/chapter.ts";
+import { printableName } from "../render/page-dataset.ts";
+import { tokenSource, type Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import { restOf } from "../render/money.ts";
 import { byKind, hasKinds, kindCounts } from "./unmeasured.ts";
 import { MIN_RESPONSES, SURVEY, SURVEY_METRIC_IDS, surveyHours, surveyMetrics } from "../survey/summary.ts";
@@ -951,10 +953,25 @@ function record(run: Run, output: ReportOutputKey, specs: Spec[], dataset: Figur
  * whose tokens the render puts back as names (DECISIONS.md 830). What picks and orders stays team-level, so a
  * document shows the same findings in the same order, and only their words name people.
  */
-export function namedOf(report: Pick<BuiltReport, "namedFindings">): (f: Finding) => Finding {
+export function namedOf(report: Pick<BuiltReport, "namedFindings" | "teamFindings">, pseudonyms: Pseudonymiser): (f: Finding) => Finding {
   const byId = new Map(report.namedFindings.map((f) => [f.id, f]));
-  return (f) => byId.get(f.id) ?? f;
+  const teamById = new Map(report.teamFindings.map((f) => [f.id, f]));
+  // A person whose name the number check would read as a figure to trace ("Agent 9173 Smith") is not named in a
+  // checked document: the issue about them reads by role, as before 830, and every other issue is named (DECISIONS.md 834).
+  const unprintable = new Set(pseudonyms.entries().filter((e) => USER_TOKEN.test(e.token) && !printableName(e.name)).map((e) => e.token));
+  // The words teamLevelFinding rewrites are the ones the named finding prints differently: its title, summary,
+  // recommendation and subjects. Any of those holding such a person's token prints the team-level finding whole.
+  const namesUnprintable = (f: Finding): boolean =>
+    unprintable.size > 0 && [f.title, f.summary, f.recommendation, ...f.subjects.map((s) => s.label)].some((text) => [...text.matchAll(USER_TOKENS)].some((m) => unprintable.has(m[0])));
+  return (f) => {
+    const named = byId.get(f.id);
+    if (!named) return f;
+    return namesUnprintable(named) ? (teamById.get(f.id) ?? f) : named;
+  };
 }
+
+const USER_TOKEN = new RegExp(`^${tokenSource("user")}$`);
+const USER_TOKENS = new RegExp(tokenSource("user"), "g");
 
 export function buildReport(all: ReportInput): BuiltReport {
   // The one place the documents choose their findings from a run's files (DECISIONS.md 703): the path insights and

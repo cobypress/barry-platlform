@@ -252,7 +252,7 @@ export function micrositePages(report: BuiltReport, pseudonyms: Pseudonymiser): 
 
 function micrositePagesWith(report: BuiltReport, pseudonyms: Pseudonymiser, words: CustomerWords): MicrositePage[] {
   // A finding's own words as stored, its people named, as the PDFs print them (DECISIONS.md 830); what picks and orders stays team-level.
-  const r = renderContext(pseudonyms, report.input.calibration.currency, false, referenceMap(noteSections(report)), yearlyByFinding(report.value), words, namedOf(report));
+  const r = renderContext(pseudonyms, report.input.calibration.currency, false, referenceMap(noteSections(report)), yearlyByFinding(report.value), words, namedOf(report, pseudonyms));
   const changed = progress(r, report);
   const pages: MicrositePage[] = [
     { slug: "overview", title: "Overview", html: overview(r, report) },
