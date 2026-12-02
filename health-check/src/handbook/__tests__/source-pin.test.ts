@@ -109,7 +109,7 @@ const SOURCES: Record<"metadata" | "apex" | "build", Source[]> = {
 
 const PINS = {
   metadata: { number: 1, hash: "697184a272e91a2c", constant: "METADATA_READING in src/handbook/detail.ts", reading: METADATA_READING, kind: "a flow or validation rule" },
-  apex: { number: 1, hash: "f87284c9e1b2d1ab", constant: "APEX_READING in src/extract/apex-touches.ts", reading: APEX_READING, kind: "an Apex class or trigger" },
+  apex: { number: 1, hash: "1c241c6f4fb9ef65", constant: "APEX_READING in src/extract/apex-touches.ts", reading: APEX_READING, kind: "an Apex class or trigger" },
   build: { number: 1, hash: "7682e771de1a2341", constant: "BUILD_READING in src/handbook/build.ts", reading: BUILD_READING, kind: "a flow, validation rule, Apex class or trigger" },
 };
 

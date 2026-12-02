@@ -38,6 +38,7 @@ export const SECTION_IDS: Record<string, string> = {
   "Knowing the org before reading it": "org-profile",
   "Difficulty": "difficulty",
   "Cheaper fill rates": "fill-cost",
+  "The code-checker checks": "code-checker",
   "The lead journey": "lead-journey",
   "The case status paths": "case-paths",
 };

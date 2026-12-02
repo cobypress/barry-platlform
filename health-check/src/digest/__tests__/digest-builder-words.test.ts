@@ -138,6 +138,9 @@ describe("every producer of a digest text is one an automatic run knows (DECISIO
     "src/domains/data-quality/index.ts: options.title",
     "src/domains/security/index.ts: options.title",
     "src/domains/technical-health/lint.ts: group.title",
+    // The six code-checker checks' not measurable reason (lint.ts `cannot`, DECISIONS.md 823): at every call a said sentence
+    // with nothing put in, or APEX_POINTER, our own whole sentence the recogniser knows. Never the tool's note or the org's words.
+    "src/domains/technical-health/lint.ts: reason",
     "src/domains/utilisation/index.ts: title",
     // A metric's label and definition from the file's own table of literals, which the engine-text scan reads
     // (activity's `shared` takes each label as a literal where it is called).
