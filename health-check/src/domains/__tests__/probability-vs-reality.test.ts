@@ -15,6 +15,8 @@ import { historicPipelineModule } from "../historic-pipeline/index.ts";
 import { PROBABILITY_METRIC, PROBABILITY_RULE, reached } from "../historic-pipeline/probability/index.ts";
 import { outside, wilson } from "../historic-pipeline/probability/wilson.ts";
 import { checkedDigest } from "../../digest/checked.ts";
+import { strictShadow, type StrictShadow } from "../../digest/strict.ts";
+import type { RunDigest } from "../../schemas/digest.ts";
 import { buildReport } from "../../narrative/sections.ts";
 import { buildPulseResult } from "../../pulse/result.ts";
 import { executiveHtml } from "../../render/executive.ts";
@@ -722,6 +724,40 @@ const MADE_AT = "2026-11-24T09:00:00.000Z";
 describe("the synthetic org keeps the comparison in its files and serves none of it yet (decision 706)", async () => {
   const automatic = await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() });
 
+  type Loaded = ReturnType<typeof loadRun>;
+  /**
+   * The checked digest as a string: whole, or for a digest checked by code apart
+   * from its probability block (DECISIONS.md 845, 848, 849). Its strict shadow is
+   * then the shadow of every other text, worked out by the shadow itself, and is
+   * held to be the whole shadow less the block's own entries, each of them this
+   * rule's, kind by kind and figure by figure: nothing else is left out.
+   */
+  const checkedApart = (input: Loaded["input"], loaded: Loaded, apart: boolean, seen: (d: RunDigest) => RunDigest = (d) => d): string => {
+    let rest: StrictShadow | null = null;
+    const strict: typeof strictShadow = (made, ...args) => {
+      const digest = seen(made);
+      const full = strictShadow(digest, ...args);
+      const { probability, ...others } = digest;
+      const own = strictShadow({ probability } as RunDigest, ...args);
+      rest = strictShadow(others as RunDigest, ...args);
+      assert.ok(own.figures.every((f) => f.ruleId === PROBABILITY_RULE), "the block's entries are this rule's");
+      assert.deepEqual(full.figures.filter((f) => f.ruleId !== PROBABILITY_RULE), rest.figures);
+      assert.deepEqual([full.checked, full.untraced], [rest.checked + own.checked, rest.untraced + own.untraced]);
+      for (const kind of new Set([...Object.keys(full.byKind), ...Object.keys(rest.byKind), ...Object.keys(own.byKind)]) as Set<keyof StrictShadow["byKind"]>) {
+        const zero = { checked: 0, untraced: 0 };
+        const a: typeof zero = rest.byKind[kind] ?? zero;
+        const b: typeof zero = own.byKind[kind] ?? zero;
+        assert.deepEqual(full.byKind[kind] ?? { checked: 0, untraced: 0 }, { checked: a.checked + b.checked, untraced: a.untraced + b.untraced }, kind);
+      }
+      return full;
+    };
+    const result = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT, strict });
+    if (!apart) return JSON.stringify(result);
+    const { digest, probabilityWithheld: _w, strictShadow: shadow, ...counts } = result;
+    const { probability: _p, ...others } = digest ?? {};
+    return JSON.stringify({ digest: digest ? others : null, ...counts, shadow: shadow?.ok ? { ok: true, shadow: rest } : shadow });
+  };
+
   test("the trap is caught, and only the trap: Negotiation, set to 90%", () => {
     const loaded = loadRun(dir);
     const ours = loaded.input.findings.filter((f) => f.ruleId === PROBABILITY_RULE);
@@ -738,16 +774,32 @@ describe("the synthetic org keeps the comparison in its files and serves none of
     assert.equal(metric.value, 1);
   });
 
-  test("the digest of a consultant-led, an automatic and a pulse run is byte for byte the one without it", () => {
+  test("the digest of a consultant-led run and its ungated pulse is byte for byte the one without it, and an automatic run's and its gated pulse's are apart from their probability block", () => {
     for (const runDir of [dir, automatic.dir]) {
       const loaded = loadRun(runDir);
       for (const input of [loaded.input, { ...loaded.input, run: { ...loaded.input.run, product: "pulse" as const } }]) {
-        const [withIt, without] = [input, withoutOurs(input)].map((i) => JSON.stringify(checkedDigest({ input: i, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT })));
+        // A digest checked by code, the automatic run's and its gated pulse's, serves the comparison in its own probability block (DECISIONS.md 845, 848); everything else is unchanged.
+        const apart = runDir === automatic.dir;
+        // The strict shadow only counts (DECISIONS.md 848); apart from the block's own entries it is the same, entry for entry (849).
+        const [withIt, without] = [input, withoutOurs(input)].map((i) => checkedApart(i, loaded, apart));
         assert.equal(withIt, without);
         assert.doesNotMatch(withIt!, /probability-vs-reality|stage_probability_vs_won/);
         assert.equal(JSON.stringify(buildPulseResult(buildReport(input))), JSON.stringify(buildPulseResult(buildReport(withoutOurs(input)))));
       }
     }
+  });
+
+  test("apart from its probability block, anything else changed in an automatic run's digest or its shadow is caught", () => {
+    const loaded = loadRun(automatic.dir);
+    const without = checkedApart(withoutOurs(loaded.input), loaded, true);
+    assert.equal(checkedApart(loaded.input, loaded, true), without);
+    const other = loaded.input.findings.find((f) => f.ruleId !== PROBABILITY_RULE && f.status === "issue")!;
+    // Another finding's title, in the run with the block: the digest apart from the block differs.
+    const retitled = { ...loaded.input, findings: loaded.input.findings.map((f) => (f.id === other.id ? { ...f, title: `${f.title} again` } : f)) };
+    assert.notEqual(checkedApart(retitled, loaded, true), without);
+    // A figure added to another finding's summary in what the shadow reads, the digest itself unchanged: the shadow apart from the block differs.
+    const shadowed = (d: RunDigest): RunDigest => ({ ...d, findings: d.findings.map((f, n) => (n === 0 ? { ...f, summary: `${f.summary} 98765 more.` } : f)) });
+    assert.notEqual(checkedApart(loaded.input, loaded, true, shadowed), without);
   });
 
   test("the raw notes document differs only in the stage read's evidence lines, which name the read as it ran", async () => {

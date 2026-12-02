@@ -17,6 +17,7 @@ import { FIX_PROMPT_MAX, type Finding, type Metric } from "../schemas/index.ts";
 import type { Inventory } from "../schemas/inventory.ts";
 import { GROUPS, HEADLINE_KINDS, type ValueKind } from "../value/model.ts";
 import { digestPaths, PATHS_CODE_PATHS, pathsWords } from "./paths.ts";
+import { PROBABILITY_CODE_PATHS, PROBABILITY_STEPS, probabilityAfter, probabilityBefore, type ProbabilitySteps } from "./probability.ts";
 
 // The run digest (DECISIONS.md 632): made by code, with no Claude, from the
 // built report the documents are made from, so a consultant's corrections are
@@ -365,13 +366,15 @@ export type DigestFor = {
   /** The inventory as the console's row holds it, for `withheldNames`. Null with none. */
   inventory: Inventory | null;
   madeAt: string;
+  /** How the stage probability block is made and marked (DECISIONS.md 845, 849): the engine's own unless a test says otherwise. */
+  probabilitySteps?: ProbabilitySteps;
 };
 
 /**
  * The digest of a pulse or a released check. Parsed before it's returned, so
  * one the console couldn't read is never written. A scan has none.
  */
-export function buildDigest({ report, pseudonyms, inventory, madeAt }: DigestFor): RunDigest {
+export function buildDigest({ report, pseudonyms, inventory, madeAt, probabilitySteps = PROBABILITY_STEPS }: DigestFor): RunDigest {
   const { run } = report.input;
   if (run.product === "scan") throw new Error("A scan has no digest");
   const plan = buildPlan(report.teamFindings, report.added);
@@ -380,6 +383,8 @@ export function buildDigest({ report, pseudonyms, inventory, madeAt }: DigestFor
   const hoursTotal = planHours(plan);
   const quickFixes = quickFixesOf(plan);
   const paths = digestPaths(report);
+  // Caught and parsed apart: a block that fails is left out, and the digest is the one without it (849).
+  const probability = probabilityBefore(report, probabilitySteps);
   // Typed by the parse below, which holds every id and code to its shape.
   const raw = {
     version: DIGEST_VERSION,
@@ -415,6 +420,8 @@ export function buildDigest({ report, pseudonyms, inventory, madeAt }: DigestFor
     ...(report.readiness ? { readiness: digestReadiness(report.readiness) } : {}),
     // The path insights the engine raised, or why it says none (DECISIONS.md 758); none for a run with no path analysis.
     ...(paths ? { paths } : {}),
+    // Each stage's probability against how often its deals were won (DECISIONS.md 845); none for a run that made no such comparison.
+    ...(probability ? { probability } : {}),
   };
   orgValues = orgValuesOf({ metrics: report.metrics, findings: report.input.findings, stages: report.input.calibration.stages.map((s) => s.name) });
   const guarded = guardDigest(raw, pseudonyms, "", "", digestOurs(orgValues));
@@ -426,7 +433,11 @@ export function buildDigest({ report, pseudonyms, inventory, madeAt }: DigestFor
   const done = { ...merged, ...moreWords(merged as unknown as RunDigest, report) } as unknown as RunDigest;
   // Typed by the parse below, as the raw digest is.
   const withReadiness = raw.readiness && done.readiness ? { ...done, readiness: readinessWords(done, raw.readiness, report) } : done;
-  return RunDigest.parse(done.paths ? { ...withReadiness, paths: pathsWords(done.paths, report) } : withReadiness);
+  const withPaths = done.paths ? { ...withReadiness, paths: pathsWords(done.paths, report) } : withReadiness;
+  // The block after the guard, caught and parsed apart as before it (849): one that fails goes, and nothing else moves.
+  const { probability: guardedProbability, ...withoutProbability } = withPaths;
+  const marked = guardedProbability ? probabilityAfter(guardedProbability, report, probabilitySteps) : null;
+  return RunDigest.parse(marked ? { ...withPaths, probability: marked } : withoutProbability);
 }
 
 /** The readiness block before the guard: codes, ids and the texts as the report has them. */
@@ -698,7 +709,7 @@ export function digestOurs(orgValues: ReadonlySet<string>): OursAsWritten {
  * constants of ours (digestOurs), served as written; by default there are none.
  */
 export function guardDigest<T>(value: T, pseudonyms: Pseudonymiser, key = "", path = "", ours: OursAsWritten = () => false, owner?: Readonly<Record<string, unknown>>): T {
-  if (STRUCTURAL_KEYS.has(key) || ID_MAPS.has(key) || READINESS_CODE_PATHS.has(path) || PATHS_CODE_PATHS.has(path)) return value;
+  if (STRUCTURAL_KEYS.has(key) || ID_MAPS.has(key) || READINESS_CODE_PATHS.has(path) || PATHS_CODE_PATHS.has(path) || PROBABILITY_CODE_PATHS.has(path)) return value;
   if (typeof value === "string") return (ours(path, value, owner) ? value : digestText(value, pseudonyms)) as T;
   if (Array.isArray(value)) return value.map((v) => guardDigest(v, pseudonyms, key, `${path}[]`, ours, owner)) as T;
   if (value && typeof value === "object") {

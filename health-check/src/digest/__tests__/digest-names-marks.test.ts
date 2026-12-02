@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { checkedDigest, digestDataset, digestTextsAt, enforceMarks, marksOf, pathsDataset, settlePaths, settleReadiness, TEXT_SLOTS, type CheckedDigest, type DigestText } from "../checked.ts";
+import { checkedDigest, digestDataset, digestTextsAt, enforceMarks, marksOf, pathsDataset, probabilityDataset, settlePaths, settleProbability, settleReadiness, TEXT_SLOTS, type CheckedDigest, type DigestText } from "../checked.ts";
 import { digestOurs, guardDigest } from "../build.ts";
 import { scoreDomains } from "../../domains/scoring.ts";
 import { replaceMarked, scrubMarked, type Marked } from "../../fix/marked.ts";
@@ -147,6 +147,8 @@ describe("rule 2: a text that is wholly ours is not put through the name guard",
 // plan's hours note, a currency note), each then replaced by the planted name, so only its place matters.
 const withPaths = loadRun((await orgWith([...deals(60, USUAL, 30, 60), ...deals(30, SKIPS, 25, 60)])).dir);
 const thin = loadRun((await orgWith(deals(1, USUAL, 1, 60))).dir);
+// The synthetic org's automatic run, whose stage probability block names a stage (DECISIONS.md 845), so its every text is there too.
+const probability = loadRun((await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
 const digestOf = (l: ReturnType<typeof loadRun>): { digest: RunDigest; report: BuiltReport } => ({ digest: checkedDigest({ input: l.input, pseudonyms: l.pseudonyms, inventory: null, madeAt: NOW }).digest!, report: buildReport(l.input) });
 const shaped = ((): RunDigest => {
   const d = structuredClone(base.checked.digest!);
@@ -161,7 +163,7 @@ const shaped = ((): RunDigest => {
     value: { ...d.value, currencyNote: "A currency note.", currencySuggested: "GBP", orgWords: { currencyNote: ours, currencySuggested: ours } },
   });
 })();
-const sources = [{ digest: base.checked.digest!, report: base.report }, digestOf(withPaths), digestOf(thin), { digest: shaped, report: base.report }];
+const sources = [{ digest: base.checked.digest!, report: base.report }, digestOf(withPaths), digestOf(thin), digestOf(probability), { digest: shaped, report: base.report }];
 
 /**
  * The one slot the guard's sentence never lands in: a fix prompt the guard would
@@ -202,10 +204,11 @@ describe("rule 3: the guard's own sentence is ours wherever it lands", () => {
       assert.deepEqual({ unmarked: enforced.unmarked, withheld: enforced.withheld, dropped: enforced.dropped }, { unmarked: 0, withheld: 0, dropped: 0 });
       const readiness = settleReadiness(enforced.digest, set);
       const paths = settlePaths(readiness.digest, pathsSet);
-      assert.deepEqual({ readiness: readiness.withheld, paths: paths.withheld }, { readiness: 0, paths: 0 });
-      const served = at(paths.digest, path, (x) => where(x) === where(t));
+      const probability = settleProbability(paths.digest, probabilityDataset(report, set));
+      assert.deepEqual({ readiness: readiness.withheld, paths: paths.withheld, probability: probability.withheld }, { readiness: 0, paths: 0, probability: 0 });
+      const served = at(probability.digest, path, (x) => where(x) === where(t));
       assert.equal(served.text, NAMED_PEOPLE_SENTENCE);
-      assert.deepEqual(marksOf(paths.digest, served), { orgWordsMarked: true, orgWords: [] });
+      assert.deepEqual(marksOf(probability.digest, served), { orgWordsMarked: true, orgWords: [] });
     });
   }
 

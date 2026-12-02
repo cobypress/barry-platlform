@@ -192,7 +192,7 @@ function typed(source: string, key: string, value: number, currency: string | un
  * org's words; no label. Scope it per text with scopeDataset.
  */
 export function strictDataset(report: BuiltReport, set: FigureSet, named: NamedValues = {}): FigureSet {
-  const findings = [...new Map([...report.teamFindings, ...(report.pathInsights ?? [])].map((f) => [f.id, f])).values()];
+  const findings = [...new Map([...report.teamFindings, ...(report.pathInsights ?? []), ...(report.probabilityInsights ?? [])].map((f) => [f.id, f])).values()];
   const own = new Set([...findings.map((f) => f.id), ...report.metrics.map((m) => m.id), ...report.input.findings.map((f) => f.id), ...report.input.metrics.map((m) => m.id), ...report.input.manualSteps.map((s) => s.id), ...PROSE_SOURCES]);
   const computed = buildDataset({ findings: findings.map(computedFinding), metrics: report.metrics.map(computedMetric), currency: report.input.calibration.currency });
   const mine = <T extends { source: string }>(rows: T[]): T[] => rows.filter((r) => own.has(r.source));
@@ -271,6 +271,8 @@ export function strictScope(digest: RunDigest, report: BuiltReport, t: DigestTex
   }
   if (t.path.startsWith("paths.insights[].")) return [digest.paths!.insights[at]!.id, RUN_DATES];
   if (t.path === "paths.headline.text") return digest.paths?.headline ? [digest.paths.headline.insightId, RUN_DATES] : null;
+  // The stage probability block speaks only of its own finding (845).
+  if (t.path.startsWith("probability.")) return [digest.probability!.findingId, RUN_DATES];
   void report;
   return null;
 }
@@ -285,6 +287,7 @@ export function ownerOf(digest: RunDigest, report: BuiltReport, t: DigestText): 
     const id = digest.paths!.insights[at]!.id;
     return report.pathInsights?.find((f) => f.id === id)?.ruleId ?? "paths";
   }
+  if (t.path.startsWith("probability.")) return report.probabilityInsights?.find((f) => f.id === digest.probability!.findingId)?.ruleId ?? "probability";
   if (t.path.startsWith("areas[].")) return `areas:${digest.areas[at]!.domain}`;
   // Any other block by its path, "plan:phases", "value:groups", "overall:reason", so every owner is a key the snapshot can hold.
   const [root, next] = t.path.split(".").map((k) => k.replace(/\[\]/g, ""));
@@ -326,6 +329,7 @@ function wordsOwner(digest: RunDigest, t: DigestText): string | null {
   if (t.path.startsWith("findings[].")) return digest.findings[at]!.id;
   if (t.path.startsWith("metrics[].")) return digest.metrics[at]!.id;
   if (t.path.startsWith("paths.insights[].")) return digest.paths!.insights[at]!.id;
+  if (t.path.startsWith("probability.")) return digest.probability!.findingId;
   return null;
 }
 
@@ -340,7 +344,8 @@ export function notFigureSpans(text: string, marks: NotFigures[string] | undefin
 
 export function strictShadow(digest: RunDigest, report: BuiltReport, set: FigureSet, named: NamedValues = {}, budgetMs = SHADOW_BUDGET_MS, now: () => number = () => performance.now(), notFigures: NotFigures = {}): StrictShadow {
   const until = now() + budgetMs;
-  const strict = strictDataset(report, set, named);
+  // A stage probability finding is read only where its block is served: one left out moves no shadow (DECISIONS.md 849).
+  const strict = strictDataset(digest.probability ? report : { ...report, probabilityInsights: undefined }, set, named);
   const scopes = new Map<string, FigureSet>();
   const scoped = (sources: string[] | null): FigureSet => {
     if (!sources) return strict;
