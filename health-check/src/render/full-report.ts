@@ -375,7 +375,7 @@ function metricRows(r: Render, metrics: Metric[], currency: string): string {
   const rows = metrics.map((m) => {
     if (m.status === "not_measurable") return `<tr><td>${r.t(m.label)}${r.ref(m.id)}</td><td class="num">Not measurable</td><td>${r.t(m.reason)}</td></tr>`;
     // A duration's median leads; its average follows only where it is more than 10% away (DECISIONS.md 709).
-    const value = m.unit === "percent" ? percent(m.value) : m.unit === "days" ? `${m.value} ${m.value === 1 ? "day" : "days"}${averageBracket(m)}` : m.unit === "currency" ? compactMoney(m.value, currency) : String(m.value);
+    const value = m.unit === "percent" ? percent(m.value) : m.unit === "days" ? `${m.value} ${m.value === 1 ? "day" : "days"}${averageBracket(m)}` : m.unit === "hours" ? `${m.value} ${m.value === 1 ? "hour" : "hours"}${averageBracket(m)}` : m.unit === "currency" ? compactMoney(m.value, currency) : String(m.value);
     return `<tr><td>${r.t(m.label)}${r.ref(m.id)}</td><td class="num">${value}</td><td>${r.t(m.definition)}</td></tr>`;
   });
   return `<table class="grid"><thead><tr><th>Measure</th><th class="num">Result</th><th>What it means</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;

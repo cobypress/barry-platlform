@@ -110,7 +110,7 @@ function metricBlock(m: Metric): string {
   if (m.status === "not_measurable") {
     return [`### ${m.label}`, "", `**Not measurable.** ${m.reason}`, "", `*Definition:* ${m.definition}`, ""].join("\n");
   }
-  const unit = m.unit === "percent" ? "%" : m.unit === "days" ? " days" : "";
+  const unit = m.unit === "percent" ? "%" : m.unit === "days" ? " days" : m.unit === "hours" ? " hours" : "";
   // A measure doesn't say what its sample counts, so only the inventory names it (DECISIONS.md 449).
   const sample = m.id === OBJECT_INVENTORY ? `${m.n} objects` : `${m.n}`;
   const lines = [`### ${m.label}: ${m.value}${unit}`, "", `*Definition:* ${m.definition}`, "", `**Sample:** ${sample}${m.dateRange ? `, ${m.dateRange.from} to ${m.dateRange.to}` : ""}`, ""];

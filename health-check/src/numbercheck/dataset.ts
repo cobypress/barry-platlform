@@ -218,6 +218,7 @@ function addFinding(set: FigureSet, f: Finding, currency: string | undefined, na
 function metricKind(m: Metric, currency: string | undefined): { kind: DatasetFigure["kind"]; extra: { currency?: string; unit?: string } } {
   if (m.unit === "percent") return { kind: "percent", extra: {} };
   if (m.unit === "days") return { kind: "duration", extra: { unit: "day" } };
+  if (m.unit === "hours") return { kind: "duration", extra: { unit: "hour" } };
   if (m.unit === "currency") return { kind: "currency", extra: currency ? { currency } : {} };
   if (m.unit === "ratio") return { kind: "ratio", extra: {} };
   return { kind: "number", extra: {} };
@@ -240,7 +241,7 @@ function addMetric(set: FigureSet, m: Metric, currency: string | undefined, name
   const { kind, extra } = metricKind(m, currency);
   const add = (value: number | null): void => {
     c.number(value, kind, extra);
-    // A days figure with no word after it reads as a plain number in a table.
+    // A days or hours figure with no word after it reads as a plain number in a table.
     if (kind === "duration") c.number(value, "number");
   };
   add(m.value);
