@@ -42,6 +42,13 @@ export type CustomerWords = ((text: string) => string) & { readonly met: readonl
 
 const kindOf = (token: string): string => token.slice(2, token.indexOf(":"));
 
+/** Kinds whose entries are people. Contacts and leads aren't labelled by any run yet, but would be people. */
+export const PERSON_KINDS: ReadonlySet<string> = new Set(["user", "contact", "lead"]);
+
+/** A person's names that give the joined step forms (DECISIONS.md 824), each as its words: lower-cased, one space apart. */
+const joinedNamesOf = (entry: PseudonymEntry): string[] =>
+  PERSON_KINDS.has(kindOf(entry.token)) ? entry.aliases.filter((a) => isScrubbable(a) && !a.includes("@") && /\S\s+\S/.test(a.trim())).map((a) => a.trim().toLowerCase().split(/\s+/).join(" ")) : [];
+
 /** A letter for each place, from 0: A to Z, then AA, AB and on. */
 export function letters(n: number): string {
   let out = "";
@@ -102,8 +109,13 @@ const CAMEL = String.raw`(?<=(?-i:\p{Ll}))(?=(?-i:\p{Lu}))`;
 // so (DECISIONS.md 826): in any case they read a user "Ma Ke" in "make sure" and
 // a user "Will Field" in "the field, will be". The other joins hold in any case.
 const COMMA = String.raw`(?<=(?<!\p{L})(?-i:\p{Lu})\p{L}*), (?=(?-i:\p{Lu}))`;
-const JOIN = String.raw`(?:[_\-.+]|%20|${COMMA}|${CAMEL})`;
-const JOIN_IN_ORDER = String.raw`(?:[_\-.+]|%20|${COMMA}|\s+|${CAMEL})`;
+// The joins as the tree writes them at every one: the same as COMMA and CAMEL
+// beside the other separators, but with one case switch and one look ahead
+// between them, since a big org's tree has thousands of joins and their length
+// was most of the pattern's (no join can stand where another does: each needs
+// its own next character, so their order changes nothing).
+const JOIN = String.raw`(?-i:[_\-.+]|%20|(?:(?<=(?<!\p{L})\p{Lu}\p{L}*), |(?<=\p{Ll}))(?=\p{Lu}))`;
+const JOIN_IN_ORDER = String.raw`(?-i:[_\-.+]|%20|\s+|(?:(?<=(?<!\p{L})\p{Lu}\p{L}*), |(?<=\p{Ll}))(?=\p{Lu}))`;
 const JOINED_START = String.raw`(?<!\[\[(?:[a-z]+:)?)(?:(?<!\p{L})|${CAMEL})`;
 const JOINED_END = String.raw`(?:(?!\p{L})|${CAMEL})`;
 
@@ -199,6 +211,14 @@ export class Pseudonymiser {
   /** scrub()'s steps, built with the lookup and dropped with it: all of them, and those without the joined names. */
   #steps: ReadonlyArray<readonly [RegExp, (match: string) => string]> | null = null;
   #wholeSteps: ReadonlyArray<readonly [RegExp, (match: string) => string]> | null = null;
+  /**
+   * The joined step, built only when a person with a name of two words or more
+   * has been added since: an account, a customer or a one-word name labelled
+   * mid-analysis changes nothing it matches, and the step is the costly one.
+   */
+  #joinedStep: readonly [RegExp, (match: string) => string] | null | undefined = undefined;
+  /** The names the joined step was built from: a person labelled later under one of them (a second "Unknown user") adds nothing to it. */
+  #joinedNames = new Set<string>();
 
   constructor(entries: PseudonymEntry[] = []) {
     for (const entry of entries) {
@@ -215,7 +235,9 @@ export class Pseudonymiser {
     const n = (this.#counters.get(kind) ?? 0) + 1;
     this.#counters.set(kind, n);
     const token = `[[${kind}:${kind[0]!.toUpperCase()}${String(n).padStart(4, "0")}]]`;
-    this.#byId.set(id, { token, id, name, aliases: [name, id, ...aliases].filter(Boolean) });
+    const entry = { token, id, name, aliases: [name, id, ...aliases].filter(Boolean) };
+    this.#byId.set(id, entry);
+    if (joinedNamesOf(entry).some((n) => !this.#joinedNames.has(n))) this.#joinedStep = undefined;
     this.#matcher = null;
     this.#lookup = null;
     this.#steps = null;
@@ -247,6 +269,9 @@ export class Pseudonymiser {
     const root: Trie = { next: new Map() };
     const forms: Array<{ words: string[]; inOrder: boolean; token: string }> = [];
     for (const entry of this.#byId.values()) {
+      // People only: an account or a customer keeps the whole-name step alone.
+      if (!PERSON_KINDS.has(kindOf(entry.token))) continue;
+      for (const name of joinedNamesOf(entry)) this.#joinedNames.add(name);
       for (const alias of entry.aliases) {
         if (!isScrubbable(alias) || alias.includes("@")) continue;
         for (const { words, inOrder } of joinedForms(alias)) {
@@ -295,8 +320,9 @@ export class Pseudonymiser {
     const matcher = this.#compile();
     this.#wholeSteps = [...(matcher ? [[matcher, (m: string) => lookup.get(m.toLowerCase()) ?? m] as const] : []), [EMAIL, () => "[[email]]"] as const];
     // Last, so an email is already gone and a joined name is never read inside one.
-    const joinedStep = this.#compileJoined();
-    this.#steps = [...this.#wholeSteps, ...(joinedStep ? [joinedStep as readonly [RegExp, (match: string) => string]] : [])];
+    if (this.#joinedStep === undefined) this.#joinedStep = this.#compileJoined();
+    const joinedStep = this.#joinedStep;
+    this.#steps = [...this.#wholeSteps, ...(joinedStep ? [joinedStep] : [])];
     return joined ? this.#steps : this.#wholeSteps;
   }
 

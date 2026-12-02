@@ -97,6 +97,33 @@ describe("done when 1: the joined forms of a name scrub to its token, the rest o
   });
 });
 
+describe("people only, and built only when a person's name is new (824 review)", () => {
+  test("an account named Lead Source keeps the whole-name scrub and gets no joined forms; a user Jane Doe still has every one", () => {
+    const p = new Pseudonymiser();
+    p.label("account", "001000000000001AAA", "Lead Source");
+    p.label("customer", "00D000000000001AAA", "Close Date");
+    p.label("user", id(1), "Jane Doe");
+    for (const text of ["LeadSource", "lead_source", "Lead_Source__c", "leadSource", "Source_Lead", "Close_Date", "CloseDate"]) assert.equal(p.scrub(text), text, text);
+    assert.equal(p.scrub("the Lead Source report"), "the [[account:A0001]] report");
+    for (const text of ["Jane_Doe", "JaneDoe", "Doe_Jane", "Doe, Jane", "Jane%20Doe", "jane-doe.x", "Jane Doe_Sync"]) assert.match(p.scrub(text), /^\[\[user:U0001\]\]/, text);
+  });
+
+  test("labelling an account, a one-word name or a person whose name is already there keeps the step; a new person's full name rebuilds it", () => {
+    const p = withUsers(["Jane Doe"]);
+    const joined = (): RegExp => p.scrubSteps().at(-1)![0];
+    const first = joined();
+    p.label("account", "001000000000001AAA", "001000000000001AAA");
+    p.label("customer", "00D000000000001AAA", "SYN-0001");
+    p.label("user", id(50), "Sales");
+    p.label("user", id(51), "jane  doe");
+    assert.equal(joined(), first);
+    assert.equal(p.scrub("Jane_Doe_Sync"), "[[user:U0001]]_Sync");
+    p.label("user", id(52), "Sam Reed");
+    assert.notEqual(joined(), first);
+    assert.equal(p.scrub("Sam_Reed_Sync"), "[[user:U0004]]_Sync");
+  });
+});
+
 describe("done when 2: text with no joined name scrubs byte for byte as before", () => {
   test("every string of the synthetic org's recording, with its users", () => {
     const p = withUsers(USERS.map((u) => u.name));

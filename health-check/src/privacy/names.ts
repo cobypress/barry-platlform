@@ -1,4 +1,4 @@
-import { isSalesforceUserName, tokenCode, type PseudonymEntry, type Pseudonymiser } from "./pseudonymiser.ts";
+import { isSalesforceUserName, PERSON_KINDS, tokenCode, type PseudonymEntry, type Pseudonymiser } from "./pseudonymiser.ts";
 
 // Rule 7, for free text. scrub() replaces whole names, usernames, emails and
 // ids. People write "Sam said the forecast is a guess", so this replaces the
@@ -12,8 +12,8 @@ import { isSalesforceUserName, tokenCode, type PseudonymEntry, type Pseudonymise
 // single run of letters on its own. findNames() runs on the finished prompt,
 // so a gap in maskNames() refuses the send rather than leaking.
 
-/** Kinds whose entries are people. Contacts and leads aren't labelled by any run yet, but would be people. */
-export const PERSON_KINDS: ReadonlySet<string> = new Set(["user", "contact", "lead"]);
+// Kinds whose entries are people: one list, kept beside the scrub, which reads it too (DECISIONS.md 824).
+export { PERSON_KINDS } from "./pseudonymiser.ts";
 
 /** Ids of the entries that stand for a first name two or more people share. */
 export const SHARED_NAME_PREFIX = "shared-name:";
