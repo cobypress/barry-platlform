@@ -1519,6 +1519,9 @@ const SIGNED_OFF: string[] = [
   "src/digest/paths.ts: found",
   "src/digest/paths.ts: needed",
   "src/digest/paths.ts: needed",
+  // The probability block's unlock sentence for too few closed deals (DECISIONS.md 845): the same two numbers, read from the rule's own reason by \d+.
+  "src/digest/probability.ts: found",
+  "src/digest/probability.ts: needed",
   'src/domains/historic-pipeline/paths/insights.ts: plural(tried, "comparison")',
   "src/domains/historic-pipeline/paths/insights.ts: days",
   "src/domains/historic-pipeline/paths/insights.ts: days",
