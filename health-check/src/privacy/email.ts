@@ -89,3 +89,86 @@ export class EmailPattern extends RegExp {
     return out;
   }
 }
+
+// ---------------------------------------------------------------------------
+// The same shape in any letters, as the names guard and a document's repair read
+// it (DECISIONS.md 852): /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/u.
+// That pattern backtracks as the one above did. The scan below matches exactly
+// what it matches, for the same reason, reading code points as its u flag does.
+
+/** The pattern the Unicode scan matches as, by which it is tested. */
+export const UNICODE_EMAIL_SOURCE = String.raw`[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+`;
+
+const LETTER_OR_DIGIT = /^[\p{L}\p{N}]$/u;
+/** How many code units the code point at `i` takes: 2 for a whole surrogate pair, else 1. */
+export function cpWidth(text: string, i: number): number {
+  const c = text.charCodeAt(i);
+  if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+    const d = text.charCodeAt(i + 1);
+    if (d >= 0xdc00 && d <= 0xdfff) return 2;
+  }
+  return 1;
+}
+/** [\p{L}\p{N}-] at `i`, `w` units wide. */
+const isULabel = (text: string, i: number, w: number): boolean => {
+  const c = text.charCodeAt(i);
+  if (c < 0x80) return isLabel(c);
+  return LETTER_OR_DIGIT.test(text.slice(i, i + w));
+};
+/** [\p{L}\p{N}._%+-] at `i`, `w` units wide. */
+const isULocal = (text: string, i: number, w: number): boolean => {
+  const c = text.charCodeAt(i);
+  return c === DOT || c === 0x5f || c === 0x25 || c === 0x2b || isULabel(text, i, w);
+};
+
+/** isULocal at `i`, with the code point's width; 0 when it isn't one. */
+export function uLocalWidth(text: string, i: number): number {
+  const w = cpWidth(text, i);
+  return isULocal(text, i, w) ? w : 0;
+}
+
+/** Where the Unicode domain from `at` ends, as domainEnd above. */
+function uDomainEnd(text: string, at: number): number {
+  const label = (from: number): number => {
+    let i = from;
+    while (i < text.length) {
+      const w = cpWidth(text, i);
+      if (!isULabel(text, i, w)) break;
+      i += w;
+    }
+    return i;
+  };
+  let i = label(at);
+  if (i === at) return -1;
+  let end = -1;
+  while (i + 1 < text.length && text.charCodeAt(i) === DOT && isULabel(text, i + 1, cpWidth(text, i + 1))) {
+    i = label(i + 1);
+    end = i;
+  }
+  return end;
+}
+
+/** The run of local characters from `i` (which must be one), and where an address read from any place in it would end, or -1. */
+export function uRun(text: string, i: number): { runEnd: number; end: number } {
+  let runEnd = i;
+  for (let w; runEnd < text.length && (w = uLocalWidth(text, runEnd)); ) runEnd += w;
+  const end = runEnd < text.length && text.charCodeAt(runEnd) === AT ? uDomainEnd(text, runEnd + 1) : -1;
+  return { runEnd, end };
+}
+
+/** The first Unicode match at or after `from`, as [start, end), or null. `from` is a code point boundary, as the u flag keeps it. */
+export function findUnicodeEmail(text: string, from: number): readonly [number, number] | null {
+  let i = from;
+  while (i < text.length) {
+    const w = uLocalWidth(text, i);
+    if (!w) {
+      i += cpWidth(text, i);
+      continue;
+    }
+    const { runEnd, end } = uRun(text, i);
+    if (end !== -1) return [i, end];
+    // As above: every place in the run needs the same "@" and domain.
+    i = runEnd;
+  }
+  return null;
+}

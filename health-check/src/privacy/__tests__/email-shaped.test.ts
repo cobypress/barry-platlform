@@ -2,7 +2,9 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { EMAIL_SOURCE, EmailPattern } from "../email.ts";
+import { EMAIL_SOURCE, EmailPattern, findUnicodeEmail, UNICODE_EMAIL_SOURCE } from "../email.ts";
+import { findNames } from "../names.ts";
+import { Pseudonymiser } from "../pseudonymiser.ts";
 import { indexReferences, type ReferenceIndex } from "../../extract/metadata-parse.ts";
 
 // Every email-shaped pattern in the engine is scanned in linear time and matches
@@ -94,6 +96,80 @@ describe("the metadata reader's address pattern (DECISIONS.md 852, part 2)", () 
       const index = { users: {}, fields: {} } as ReferenceIndex;
       const ms = time(() => indexReferences(index, text, "p"));
       console.log(`indexReferences ${JSON.stringify(unit)} x 1,000,000: ${ms.toFixed(1)} ms`);
+      assert.ok(ms < 1000, `${unit}: ${ms.toFixed(0)} ms`);
+    }
+  });
+});
+
+/** Every match of the Unicode scan from the start, as matchAll would give it. */
+export function unicodeHits(text: string): Hit[] {
+  const out: Hit[] = [];
+  for (let from = 0, hit; (hit = findUnicodeEmail(text, from)); from = hit[1]) out.push([text.slice(hit[0], hit[1]), hit[0]]);
+  return out;
+}
+/** Text in letters the pattern reads beyond A to Z: accented, Greek, a surrogate-pair letter, other scripts' digits; and what it doesn't: a combining mark, a lone surrogate. */
+export const UNICODE_PIECES = ["a", "Z", "0", "é", "ö", "λ", "\u{1D49C}", "\u0663", "\u2167", "\u0301", "\ud800", "\udc00", ".", "-", "_", "%", "+", "@", " ", ",", "a@b.c", "@b.c", "é@x.é", ".."];
+
+describe("the names guard's address pattern (DECISIONS.md 852, part 3)", () => {
+  const OLD = new RegExp(UNICODE_EMAIL_SOURCE, "gu");
+  const differences = (texts: Iterable<string>): { compared: number; withHit: number; diffs: string[] } => {
+    let compared = 0;
+    let withHit = 0;
+    const diffs: string[] = [];
+    for (const text of texts) {
+      compared++;
+      const old = hits(OLD, text);
+      if (old.length) withHit++;
+      // Every match and offset, which is more than the guard's yes or no needs.
+      if (JSON.stringify(unicodeHits(text)) !== JSON.stringify(old) && diffs.length < 5) diffs.push(text);
+    }
+    return { compared, withHit, diffs };
+  };
+
+  test("the hand cases match as before", () => {
+    const CASES: Array<[string, string[]]> = [
+      ["jé@x.com", ["jé@x.com"]],
+      ["jö.smith@exämple.com", ["jö.smith@exämple.com"]],
+      ["\u{1D49C}@\u{1D49C}.\u{1D49C}", ["\u{1D49C}@\u{1D49C}.\u{1D49C}"]],
+      // A combining mark isn't a letter to this pattern, as before.
+      ["e\u0301@x.com", []],
+      ["\ud800a@b.c", ["a@b.c"]],
+      ["a@b.c\ud800", ["a@b.c"]],
+      ["\u0663@\u0663.\u0663", ["\u0663@\u0663.\u0663"]],
+      ["é@b.c_x@d.e", ["é@b.c", "_x@d.e"]],
+      ["a@b", []],
+      ["a@b.", []],
+      ["a@b..c", []],
+      ["", []],
+    ];
+    for (const [text, expected] of CASES) {
+      assert.deepEqual(hits(OLD, text).map(([m]) => m), expected, `the reference on ${JSON.stringify(text)}`);
+      assert.deepEqual(unicodeHits(text), hits(OLD, text), JSON.stringify(text));
+    }
+  });
+
+  test("every string to length 7 over a, é, ., -, _, @ and a space, and to 4 over the wider pieces, matches as before", () => {
+    const short = differences(exhaustive(["a", "é", ".", "-", "_", "@", " "], 7));
+    const wide = differences(exhaustive(["a", "\u{1D49C}", "\u0663", "\u0301", "\ud800", ".", "-", "@", " "], 4));
+    console.log(`names guard, exhaustive: ${short.compared} + ${wide.compared} strings, ${short.withHit + wide.withHit} with an address, no difference`);
+    assert.deepEqual([...short.diffs, ...wide.diffs], []);
+  });
+
+  test("1,000,000 generated strings match as before", () => {
+    const { compared, withHit, diffs } = differences(generated(UNICODE_PIECES, 1_000_000, 852));
+    console.log(`names guard, generated: ${compared} strings, ${withHit} with an address, no difference`);
+    assert.deepEqual(diffs, []);
+    assert.ok(withHit > 200_000, `only ${withHit} held an address`);
+  });
+
+  test("findNames still reports an address, and the long runs take a moment", () => {
+    const p = new Pseudonymiser();
+    assert.deepEqual(findNames("write to jö.smith@exämple.com", p).filter((l) => l.what === "email"), [{ token: "[[email]]", what: "email" }]);
+    assert.deepEqual(findNames("nothing here, a@b", p).filter((l) => l.what === "email"), []);
+    for (const unit of ["_", ".", "a", "é", "\u{1D49C}", "a@", "a.b", "a@b.", "é@", "@é."]) {
+      const text = fill(unit);
+      const ms = time(() => findUnicodeEmail(text, 0));
+      console.log(`names guard ${JSON.stringify(unit)} x 1,000,000: ${ms.toFixed(1)} ms`);
       assert.ok(ms < 1000, `${unit}: ${ms.toFixed(0)} ms`);
     }
   });
