@@ -1804,14 +1804,19 @@ export class PostgresWorkerStore implements WorkerStore {
     }
   }
 
-  /** The named wording's expired rows (840), in a savepoint, so a console without its table costs the sweep nothing. */
+  /**
+   * The named wording's expired rows (840), in a savepoint that every error
+   * goes back to (842): a missing table, a refused privilege, a timeout or a
+   * lock costs this sweep only, and the documents' deletion still commits.
+   * Said by the table and the SQLSTATE alone: the message can quote a value.
+   */
   async #sweepWording(client: SqlClient): Promise<void> {
     await client.query("SAVEPOINT portal_wording_sweep");
     try {
       await client.query(PORTAL_WORDING_EXPIRED_SQL);
     } catch (err) {
-      if ((err as { code?: string } | null)?.code !== "42P01") throw err;
       await client.query("ROLLBACK TO SAVEPOINT portal_wording_sweep");
+      this.#log(`The sweep of HealthCheckPortalWording's expired rows was skipped (Postgres error ${sqlState((err as { code?: unknown } | null)?.code)}); the expired portal documents' deletion stands.`);
       return;
     }
     await client.query("RELEASE SAVEPOINT portal_wording_sweep");

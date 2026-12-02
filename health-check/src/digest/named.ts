@@ -6,7 +6,7 @@ import { sealPages } from "../microsite/seal.ts";
 import { namedOf, type BuiltReport } from "../narrative/sections.ts";
 import { orgFree } from "../numbercheck/dataset.ts";
 import { checkNumbers, type FigureSet } from "../numbercheck/index.ts";
-import { isIdLabelled, tokenSource, type Pseudonymiser } from "../privacy/pseudonymiser.ts";
+import { isIdLabelled, tokenSource, type CustomerWords, type Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import { printableName } from "../render/page-dataset.ts";
 import type { RunDigest } from "../schemas/digest.ts";
 import { holdsPersonOrSecret, SALESFORCE_ID } from "./build.ts";
@@ -104,11 +104,16 @@ export function buildNamedWording({ report, digest, pseudonyms, set, marksRequir
     if (!team) continue;
     const stored = named(team);
     const fields: Partial<Record<FieldKey, NamedField>> = {};
-    for (const key of FIELDS) {
+    const candidates = FIELDS.filter((key) => {
       const text = stored[key];
       const shown = df[key];
-      if (typeof text !== "string" || typeof shown !== "string" || shown === "" || !ANY_TOKEN.test(text)) continue;
-      const made = namedField(text, shown, stored.orgWords?.[key], { pseudonyms, entries, set, free, marksRequired });
+      return typeof text === "string" && typeof shown === "string" && shown !== "" && ANY_TOKEN.test(text);
+    });
+    // One lettering per finding (842): its accounts are ordered across its fields as a document's are, so an
+    // account is the same "account B" in its title and its summary, and another finding's order is its own.
+    const words = findingWords(pseudonyms, candidates.map((key) => stored[key] as string));
+    for (const key of candidates) {
+      const made = namedField(stored[key] as string, df[key] as string, stored.orgWords?.[key], { pseudonyms, entries, set, free, marksRequired, words });
       if ("out" in made) leftOut[made.out]++;
       else {
         fields[key] = made.field;
@@ -129,7 +134,20 @@ type FieldContext = {
   set: FigureSet;
   free: FigureSet;
   marksRequired: boolean;
+  /** The finding's own ordered customerWords, the same for its three fields. */
+  words: CustomerWords;
 };
+
+/**
+ * A finding's customerWords, ordered as inDocumentOrder (src/render/html.ts)
+ * orders a document's: read once in the order title, summary, recommendation
+ * to learn which accounts it names first, then made with that order.
+ */
+export function findingWords(pseudonyms: Pseudonymiser, texts: readonly string[]): CustomerWords {
+  const first = pseudonyms.customerWords();
+  for (const text of texts) first(text);
+  return pseudonyms.customerWords(first.met);
+}
 
 function namedField(stored: string, shown: string, marks: Parameters<typeof spansIfCurrent>[1], c: FieldContext): { field: NamedField } | { out: LeftOutReason } {
   // The name check first, on the text as stored: each known token read as a neutral word, so what is left is
@@ -142,8 +160,8 @@ function namedField(stored: string, shown: string, marks: Parameters<typeof span
     const value = entry.name;
     if (value.includes("@") || SALESFORCE_ID.test(value) || CONTROL.test(value) || !printableName(value)) return { out: "name" };
   }
-  const restored = restoreMarked({ text: stored, spans: spansIfCurrent(stored, marks) }, c.pseudonyms);
-  if (restored.text !== c.pseudonyms.customerWords()(stored)) return { out: "restore" };
+  const restored = restoreMarked({ text: stored, spans: spansIfCurrent(stored, marks) }, c.pseudonyms, c.words);
+  if (restored.text !== c.words(stored)) return { out: "restore" };
   if (restored.text === shown) return { out: "same" };
   if (restored.text.length > NAMED_TEXT_MAX) return { out: "long" };
   if (restored.spans === null && c.marksRequired) return { out: "marks" };
@@ -157,8 +175,8 @@ function namedField(stored: string, shown: string, marks: Parameters<typeof span
  * org's words, as is one inside an org value; "one account" and a lettered
  * noun are ours. A token no entry has leaves the text's marks unknown.
  */
-export function restoreMarked(m: Marked, pseudonyms: Pseudonymiser): Marked {
-  return pseudonyms.customerWords().steps.reduce((out, [pattern, step]) => {
+export function restoreMarked(m: Marked, pseudonyms: Pseudonymiser, words: CustomerWords = pseudonyms.customerWords()): Marked {
+  return words.steps.reduce((out, [pattern, step]) => {
     const by = (match: string, lead: string | undefined, token: string, offset: number, whole: string): Marked => {
       const said = step(match, lead, token, offset, whole);
       if (!said) return unknown(match);

@@ -22,6 +22,13 @@ export const WORDING_MONTHS = 12;
  */
 export function sealedWording(runId: string, digest: RunDigest | null, key: Buffer | null | undefined, make: () => NamedOutcome | null, log: (line: string) => void): SealedWording | null {
   if (!key || !digest) return null;
+  // The console's view and opener match madeAt only in toISOString()'s own
+  // form; any other would store a wording that never opens (842). Treated as
+  // no wording, so an earlier row is deleted; said by a fixed word, no value.
+  if (!isoForm(digest.madeAt)) {
+    log("A run's portal wording isn't sealed: madeAt_form.");
+    return null;
+  }
   try {
     const made = make();
     if (!made) return null;
@@ -40,4 +47,10 @@ export function sealedWording(runId: string, digest: RunDigest | null, key: Buff
     log(`Run ${runId}'s portal wording couldn't be made (${err instanceof Error ? err.name : "error"}), so its portal reads by role.`);
     return null;
   }
+}
+
+/** True only for the exact form `Date.prototype.toISOString()` gives. */
+function isoForm(madeAt: string): boolean {
+  const at = new Date(madeAt);
+  return !Number.isNaN(at.getTime()) && at.toISOString() === madeAt;
 }

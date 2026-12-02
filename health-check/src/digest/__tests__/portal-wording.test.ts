@@ -192,6 +192,56 @@ describe("each reason a field is left out, never masked and never a hold (DECISI
   });
 });
 
+describe("one lettering per finding, as a document's (DECISIONS.md 842)", () => {
+  // Two accounts the run labels by their own ids, so the wording says them as our nouns, never their ids.
+  const withAccounts = new Pseudonymiser(loaded.pseudonyms.entries());
+  const a = withAccounts.label("account", "001000000000001AAA", "001000000000001AAA");
+  const b = withAccounts.label("account", "001000000000002AAA", "001000000000002AAA");
+  const other = report.namedFindings.find((f) => f.id !== admin.id && digest.findings.some((d) => d.id === f.id && d.title && d.summary))!;
+  /** The report with each finding's fields as given; marks unknown, as on a consultant-led run. */
+  const plant = (by: Record<string, Partial<Record<"title" | "summary" | "recommendation", string>>>) => ({
+    namedFindings: report.namedFindings.map((f): Finding => (by[f.id] ? { ...f, ...by[f.id], orgWords: {} } : f)),
+    teamFindings: report.teamFindings,
+  });
+  const make = (by: Parameters<typeof plant>[0]) => buildNamedWording({ ...base, pseudonyms: withAccounts, report: plant(by), marksRequired: false }).wording!;
+  // The reviewer's two sentences (adv840e/p1.ts): alone, the second account read "One account" in one field and "account B" in the other.
+  const both = `The account ${a} and ${b} by ${adminToken}.`;
+  const alone = `The account ${b} alone, said by ${adminToken}.`;
+
+  test("the reviewer's sentences as one finding's title and summary give the same account the same letter in both", () => {
+    const w = make({ [admin.id]: { title: both, summary: alone } }).findings[admin.id]!;
+    assert.equal(w.title!.text, `Account A and account B by ${adminName}.`);
+    assert.equal(w.summary!.text, `Account B alone, said by ${adminName}.`);
+  });
+
+  test("a finding naming one account in one field and two in another letters both, whichever field comes first", () => {
+    const w = make({ [admin.id]: { title: alone, summary: both } }).findings[admin.id]!;
+    // The title meets the second account first, so it is account A throughout the finding.
+    assert.equal(w.title!.text, `Account A alone, said by ${adminName}.`);
+    assert.equal(w.summary!.text, `Account B and account A by ${adminName}.`);
+    assert.ok(!JSON.stringify(w).includes("One account") && !JSON.stringify(w).includes("one account"));
+  });
+
+  test("with marks known, restoreMarked takes the same order: the name is the org's span and the nouns are ours", () => {
+    const span = (text: string): OrgSpan[] => [{ start: text.indexOf(adminToken), end: text.indexOf(adminToken) + adminToken.length }];
+    const namedFindings = report.namedFindings.map((f): Finding =>
+      f.id === admin.id ? { ...f, title: both, summary: alone, orgWords: { title: { spans: span(both), textSha256: textSha256(both) }, summary: { spans: span(alone), textSha256: textSha256(alone) } } } : f,
+    );
+    const out = buildNamedWording({ ...base, pseudonyms: withAccounts, report: { namedFindings, teamFindings: report.teamFindings } });
+    const w = out.wording!.findings[admin.id]!;
+    assert.equal(out.leftOut.restore, 0);
+    assert.equal(w.title!.text, `Account A and account B by ${adminName}.`);
+    assert.equal(w.summary!.text, `Account B alone, said by ${adminName}.`);
+    for (const field of [w.title!, w.summary!]) assert.deepEqual(field.orgWords!.map((x) => field.text.slice(x.start, x.end)), [adminName]);
+  });
+
+  test("a finding naming one account alone says one account; another finding's order is its own", () => {
+    const w = make({ [admin.id]: { title: both, summary: alone }, [other.id]: { summary: alone } });
+    assert.equal(w.findings[admin.id]!.summary!.text, `Account B alone, said by ${adminName}.`);
+    assert.equal(w.findings[other.id]!.summary!.text, `One account alone, said by ${adminName}.`);
+  });
+});
+
 describe("the digest and the release decision, with and without the wording (DECISIONS.md 840)", async () => {
   const recorded = await runFromRecording({ answers: loadAnswers(), modules: ALL_MODULES });
   for (const [label, run] of [["the automatic run", loaded], ["the recorded run", loadRun(recorded.dir)]] as const) {

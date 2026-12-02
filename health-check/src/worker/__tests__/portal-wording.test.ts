@@ -4,20 +4,25 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { buildDigest } from "../../digest/build.ts";
-import { openNamedForTests } from "../../digest/named.ts";
+import { buildNamedWording, openNamedForTests } from "../../digest/named.ts";
+import { digestDataset } from "../../digest/checked.ts";
 import { buildReport } from "../../narrative/sections.ts";
 import { loadRun } from "../../render/render-run.ts";
 import type { Transport, TransportRequest, TransportResponse } from "../../salesforce/transport.ts";
 import type { RunDigest } from "../../schemas/digest.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { runFromRecording } from "../../testing/harness.ts";
-import { loadAnswers } from "../../testing/replay.ts";
+import { loadAnswers, loadRecording, ReplayTransport } from "../../testing/replay.ts";
+import { renderReleased } from "../../render/render-released.ts";
+import type { ReportSection, SectionVersion } from "../../schemas/report.ts";
+import { processDocumentsJob } from "../documents-job.ts";
+import type { DocumentDrive, DriveItem } from "../drive.ts";
 import type { MemoryWorkerStore } from "../memory-store.ts";
-import { HOLD_OUTPUT_SQL, PORTAL_WORDING_DELETE_SQL, PORTAL_WORDING_EXPIRED_SQL, PORTAL_WORDING_SQL, PostgresWorkerStore, RELEASE_RUN_SQL, RUN_DIGEST_DELETE_SQL, RUN_DIGEST_SQL, type SqlClient, type SqlPool, type SqlResult } from "../postgres-store.ts";
-import type { SealedWording } from "../portal-wording.ts";
+import { HOLD_OUTPUT_SQL, PORTAL_EXPIRED_SQL, PORTAL_WORDING_DELETE_SQL, PORTAL_WORDING_EXPIRED_SQL, PORTAL_WORDING_SQL, PostgresWorkerStore, RELEASE_RUN_SQL, RUN_DIGEST_DELETE_SQL, RUN_DIGEST_SQL, type SqlClient, type SqlPool, type SqlResult } from "../postgres-store.ts";
+import { sealedWording, type SealedWording } from "../portal-wording.ts";
 import { progressOf, type DocumentsMade, type RunOutputRecord } from "../types.ts";
 import { createJobHandler } from "../worker.ts";
-import { baseDeps, consoleRun, RUN_ID, runInput, syntheticConnection } from "./helpers.ts";
+import { baseDeps, consoleRun, INTAKE, RUN_ID, runInput, syntheticConnection } from "./helpers.ts";
 
 // Where the worker writes the portal's named wording (DECISIONS.md 840): straight
 // after every digest write, in a savepoint of its own, on all three write paths
@@ -176,15 +181,72 @@ describe("a held automatic run writes its digest and its wording, which the cons
   });
 });
 
-describe("the sweep (DECISIONS.md 840)", () => {
-  test("a console without the wording's table keeps the documents' sweep and its count", async () => {
+describe("the sweep (DECISIONS.md 840, 842)", () => {
+  // A missing table, a refused privilege, a statement timeout, a lock not had: each costs the wording's sweep only.
+  for (const code of ["42P01", "42501", "57014", "55P03"]) {
+    test(`${code} on the wording's sweep: the documents' deletion commits with its count, nothing throws, the log says the table and the code alone`, async () => {
+      const pool = new FakePool();
+      pool.handlers.unshift(failing(PORTAL_WORDING_EXPIRED_SQL, code));
+      const lines: string[] = [];
+      assert.equal(await new PostgresWorkerStore(pool, { log: (l) => lines.push(l) }).deleteExpiredPortalDocuments("2026-11-24T09:00:00.000Z"), 1);
+      const texts = pool.texts();
+      assert.ok(texts.indexOf(PORTAL_EXPIRED_SQL) < texts.indexOf("ROLLBACK TO SAVEPOINT portal_wording_sweep"));
+      assert.ok(!texts.includes("ROLLBACK"), "the transaction itself is not rolled back");
+      assert.equal(texts.at(-1), "COMMIT");
+      assert.equal(lines.length, 1);
+      assert.ok(lines[0]!.includes("HealthCheckPortalWording") && lines[0]!.includes(code));
+      assert.ok(!lines[0]!.includes(PLANTED), "the error's message never reaches the log");
+    });
+  }
+
+  test("a sweep that runs releases its savepoint and says nothing", async () => {
     const pool = new FakePool();
-    pool.handlers.unshift(failing(PORTAL_WORDING_EXPIRED_SQL, "42P01"));
-    assert.equal(await new PostgresWorkerStore(pool).deleteExpiredPortalDocuments("2026-11-24T09:00:00.000Z"), 1);
-    assert.ok(pool.texts().includes("ROLLBACK TO SAVEPOINT portal_wording_sweep"));
-    assert.equal(pool.texts().at(-1), "COMMIT");
+    const lines: string[] = [];
+    assert.equal(await new PostgresWorkerStore(pool, { log: (l) => lines.push(l) }).deleteExpiredPortalDocuments("2026-11-24T09:00:00.000Z"), 1);
+    assert.ok(pool.texts().includes("RELEASE SAVEPOINT portal_wording_sweep"));
+    assert.deepEqual(lines, []);
   });
 });
+
+describe("a digest whose madeAt isn't in toISOString()'s own form seals no wording, so any earlier row is deleted (DECISIONS.md 842)", () => {
+  const report = buildReport(loaded.input);
+  const key = randomBytes(32);
+  const seal = (digest: RunDigest, lines: string[]) =>
+    sealedWording(digest.runId, digest, key, () => buildNamedWording({ report, digest, pseudonyms: loaded.pseudonyms, set: digestDataset(report, loaded.pseudonyms), marksRequired: false }), (l) => lines.push(l));
+  for (const madeAt of ["2026-11-21T09:00:00Z", "2026-11-21T09:00:00.1Z", "2026-11-21T09:00:00.1234Z", "2026-11-21T09:00:00.000"]) {
+    test(`"${madeAt}": no row is written, the earlier one is deleted, the digest and the release stand`, async () => {
+      const digest: RunDigest = { ...DIGEST, madeAt };
+      const lines: string[] = [];
+      assert.equal(seal(digest, lines), null);
+      assert.deepEqual(lines, ["A run's portal wording isn't sealed: madeAt_form."], "one line, a fixed word, no value");
+      const pool = new FakePool();
+      await PATHS["an automatic release"]!(new PostgresWorkerStore(pool), null, digest);
+      const texts = pool.texts();
+      assert.ok(!texts.includes(PORTAL_WORDING_SQL));
+      assert.ok(texts.indexOf(PORTAL_WORDING_DELETE_SQL) > digestSql(texts));
+      assert.equal(JSON.stringify(pool.statements[digestSql(texts)]!.values), JSON.stringify((await saved(digest)).values), "the digest's statement as a save with a wording writes it");
+      assert.ok(texts.includes(RELEASE_RUN_SQL));
+      assert.equal(texts.at(-1), "COMMIT");
+    });
+  }
+
+  test("toISOString()'s own form seals and writes the wording", async () => {
+    const lines: string[] = [];
+    const wording = seal(DIGEST, lines);
+    assert.ok(wording && wording.digestMadeAt === DIGEST.madeAt);
+    assert.ok(!lines.some((l) => l.includes("madeAt_form")));
+    const pool = new FakePool();
+    await PATHS["an automatic release"]!(new PostgresWorkerStore(pool), wording, DIGEST);
+    assert.ok(pool.texts().indexOf(PORTAL_WORDING_SQL) > digestSql(pool.texts()));
+  });
+});
+
+/** The digest's statement as a save with a wording writes it. */
+async function saved(digest: RunDigest): Promise<{ text: string; values: unknown[] }> {
+  const pool = new FakePool();
+  await PATHS["an automatic release"]!(new PostgresWorkerStore(pool), WORDING, digest);
+  return pool.statements[digestSql(pool.texts())]!;
+}
 
 // ---------------------------------------------------------------- end to end, a planted name
 
@@ -279,4 +341,111 @@ describe(`an automatic run whose admin is called "${NAME}", with a microsite key
     assert.equal(without.store.runs.get(RUN_ID)!.run.status, store.runs.get(RUN_ID)!.run.status);
   });
 
+});
+
+// ---------------------------------------------------------------- end to end, a consultant-led run (DECISIONS.md 842)
+
+/** Drive as plain maps, for a make that needs somewhere to put the files. */
+class StubDrive implements DocumentDrive {
+  readonly rootFolderId = "root-folder-0001";
+  readonly items = new Map<string, DriveItem & { parent: string; folder: boolean }>();
+  #next = 1;
+  #add(parent: string, name: string, folder: boolean): DriveItem {
+    const id = `drive-item-${String(this.#next++).padStart(4, "0")}`;
+    const item = { id, name, url: `https://drive.example.com/${id}`, parent, folder, createdAt: "2026-11-04T18:00:00.000Z" };
+    this.items.set(id, item);
+    return item;
+  }
+  async folder(id: string) {
+    const f = this.items.get(id);
+    return f?.folder ? f : null;
+  }
+  async folders(parentId: string) {
+    return [...this.items.values()].filter((i) => i.parent === parentId && i.folder);
+  }
+  async files(parentId: string) {
+    return [...this.items.values()].filter((i) => i.parent === parentId && !i.folder);
+  }
+  async createFolder(parentId: string, name: string) {
+    return this.#add(parentId, name, true);
+  }
+  async putFile(parentId: string, name: string, _mime: string, _body: Buffer, replaceId?: string) {
+    return replaceId ? this.items.get(replaceId)! : this.#add(parentId, name, false);
+  }
+  async moveFile(id: string, _from: string, to: string) {
+    this.items.get(id)!.parent = to;
+  }
+}
+
+/** The recorded org with its admin renamed: the run job, then every section approved and the documents made. */
+async function consultantRun(key: Buffer | null) {
+  const deps = baseDeps({ dataTransport: new Renamed(new ReplayTransport(loadRecording()), ADMIN, NAME), drive: new StubDrive(), micrositeKey: key });
+  await deps.tokens.save(syntheticConnection());
+  deps.store.addRun(runInput());
+  const ran = await createJobHandler(deps)({ kind: "run", runId: RUN_ID }, { final: true });
+  const dir = join(deps.runsDir, RUN_ID);
+  const sections: ReportSection[] = [];
+  const versions: SectionVersion[] = [];
+  for (const out of Object.values(buildReport(loadRun(dir).input).outputs)) {
+    for (const s of out.sections) {
+      sections.push({ ...s, status: "approved", approval: { approvedBy: "consultant@example.com", approvedAt: "2026-11-04T18:00:00.000Z" } });
+      versions.push(out.versions.find((v) => v.id === s.currentVersionId)!);
+    }
+  }
+  deps.store.addDocumentsJob({ run: consoleRun({ status: "released" }), intake: { ...INTAKE, customerName: "Synthetic Co" }, sections, versions, overrides: [], preparedBy: null, state: "queued", driveFolderId: null, files: [] });
+  const made = await processDocumentsJob(RUN_ID, deps, { final: true });
+  return { deps, store: deps.store, ran, made };
+}
+
+describe(`a consultant-led run whose admin is called "${NAME}", its documents made with a key and without (DECISIONS.md 840, 842)`, async () => {
+  const key = randomBytes(32);
+  const withKey = await consultantRun(key);
+  const without = await consultantRun(null);
+  const digest = withKey.store.getRunDigest(RUN_ID)!;
+  const row = withKey.store.wordings.get(RUN_ID)!;
+  const opened = row ? openNamedForTests(row.sealed, RUN_ID, digest.madeAt, key) : null;
+
+  test("the run and the documents are done, and the documents' make wrote a wording bound to its digest", () => {
+    assert.equal(withKey.ran.outcome, "done", withKey.ran.detail);
+    assert.equal(withKey.made.outcome, "done", withKey.made.detail);
+    assert.ok(digest, "a digest was written");
+    assert.ok(row, "a wording row was written");
+    assert.equal(row.digestMadeAt, digest.madeAt);
+  });
+
+  test("the row opens and holds the name, with its marks where the run's sentences have them", () => {
+    assert.ok(opened, "it opens under the run, the digest's madeAt and the subkey");
+    const fields = Object.values(opened.findings).flatMap((f) => Object.values(f));
+    const named = fields.filter((f) => f.text.includes(NAME));
+    assert.ok(named.length > 0, "the name is in the opened plaintext");
+    for (const f of named) {
+      if (!f.orgWords) continue;
+      for (let at = f.text.indexOf(NAME); at >= 0; at = f.text.indexOf(NAME, at + 1)) assert.ok(f.orgWords.some((s) => s.start <= at && at + NAME.length <= s.end), `${NAME} at ${at} is marked as the org's`);
+    }
+    assert.ok(named.some((f) => f.orgWords), "some field naming them carries marks");
+  });
+
+  test("the name is absent from the digest, the store's plain values, the findings rows, the logs and the sealed bytes", () => {
+    assert.ok(!JSON.stringify(digest).includes(NAME));
+    assert.ok(!plainStore(withKey.store).includes(NAME));
+    assert.ok(!JSON.stringify(withKey.store.runs.get(RUN_ID)!.output!.findings).includes(NAME));
+    assert.ok(withKey.deps.lines.every((l) => !l.includes(NAME) && !l.includes("Quillfeather")));
+    assert.ok(!holdsPlain(Buffer.from(row.sealed), NAME) && !holdsPlain(Buffer.from(row.sealed), "Quillfeather"));
+  });
+
+  test("the digest is byte for byte the same without a key, and there is no wording", () => {
+    assert.equal(without.made.outcome, "done");
+    assert.equal(without.store.wordings.size, 0);
+    assert.equal(JSON.stringify(without.store.getRunDigest(RUN_ID)), JSON.stringify(digest));
+  });
+
+  test("a later make whose digest can't be built deletes the digest and its wording with it (the memory store, as ON DELETE CASCADE)", async () => {
+    const real = withKey.deps.renderReleased ?? renderReleased;
+    Object.assign(withKey.deps, { renderReleased: async (...args: Parameters<typeof renderReleased>) => ({ ...(await real(...args)), digest: { ok: false as const, error: "TypeError" } }) });
+    withKey.store.documents.get(RUN_ID)!.input.state = "queued";
+    assert.equal((await processDocumentsJob(RUN_ID, withKey.deps, { final: true })).outcome, "done");
+    assert.equal(withKey.store.getRunDigest(RUN_ID), null);
+    assert.equal(withKey.store.wordings.size, 0);
+    assert.ok(withKey.store.writes.some((w) => w.method === "deleteRunDigest"));
+  });
 });
