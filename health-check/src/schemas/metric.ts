@@ -19,7 +19,7 @@ export const MetricOrgWords = z.object({
 });
 export type MetricOrgWords = z.infer<typeof MetricOrgWords>;
 
-export const MetricUnit = z.enum(["percent", "days", "count", "currency", "ratio"]);
+export const MetricUnit = z.enum(["percent", "days", "count", "currency", "ratio", "hours"]);
 
 export const MetricSegment = z.object({
   dimension: z.string().min(1),
