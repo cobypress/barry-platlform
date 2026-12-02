@@ -529,6 +529,77 @@ export const DigestPaths = z
   });
 export type DigestPaths = z.infer<typeof DigestPaths>;
 
+/**
+ * The names of a stage sentence's figures (DECISIONS.md 845), in the order the
+ * sentence says them: the probability set on the stage; the deals that reached
+ * it in its period and how many are still open, when any are; the won share; the
+ * closed deals it is a share of; then from the groups sentence, in how many of
+ * the ways of splitting the deals the gap held and how many ways there were,
+ * each only when said; then `inNote` for a count in the note the engine adds
+ * after every stage's sentence (how many record types the deals use, say), held
+ * on the last stage. Dates are not counts, and numbers in the org's words are names.
+ */
+export const PROBABILITY_FIGURES = ["probability", "reachedInPeriod", "open", "wonShare", "closed", "waysHeld", "ways", "inNote"] as const;
+
+/** Why no stage is said, as a code (DECISIONS.md 845); `other` when the engine's reason is one this list doesn't know. */
+export const PROBABILITY_NOT_STATED = [
+  "none_out_of_line", "deals_not_read", "settings_not_read", "probability_refused", "stages_not_mapped", "history_not_tracked",
+  "too_few_closed", "no_probability_set", "too_many_open", "too_few_won_and_lost", "other",
+] as const;
+
+/**
+ * One stage whose probability in Salesforce was out of line with how often the
+ * deals that reached it were won (DECISIONS.md 706, 845): the stage, the org's
+ * words whole; which way it was set; and its sentence, the engine's own, cut
+ * from the finding's summary by structure with the summary's marks.
+ */
+export const DigestProbabilityStage = z
+  .object({
+    stage: Text,
+    direction: z.enum(["set_higher", "set_lower"]),
+    sentence: Text,
+    figures: z.array(z.object({ name: z.enum(PROBABILITY_FIGURES), value: Amount })).optional(),
+    orgWords: z.object({ stage: SentenceOrgWords.nullable().optional(), sentence: SentenceOrgWords.optional() }).optional(),
+  })
+  .superRefine((s, ctx) => {
+    if (s.orgWords?.stage && !fits(s.stage, s.orgWords.stage)) ctx.addIssue({ code: "custom", path: ["orgWords", "stage"], message: "Spans must fit the stage" });
+    if (!fits(s.sentence, s.orgWords?.sentence)) ctx.addIssue({ code: "custom", path: ["orgWords", "sentence"], message: "Spans must fit the sentence" });
+  });
+export type DigestProbabilityStage = z.infer<typeof DigestProbabilityStage>;
+
+/**
+ * Each stage's probability in Salesforce against how often the deals that
+ * reached it were won, as far as the engine will say (DECISIONS.md 845), only on
+ * a check made by code. With stages out of line, `headline` is the finding's
+ * title, `stages` one sentence each in Salesforce's stage order, `note` the
+ * engine's closing note that this doesn't say why they differ, and
+ * `recommendation` the finding's own. With none, or the comparison unable to
+ * run, `notStated` is the engine's own reason, its kind as a code, and where it
+ * is plainly true, what would let it say more.
+ */
+export const DigestProbability = z
+  .object({
+    findingId: Id,
+    confidence: z.enum(["high", "medium", "low"]).optional(),
+    stages: z.array(DigestProbabilityStage),
+    headline: z.object({ text: Text, orgWords: z.object({ text: SentenceOrgWords.optional() }).optional() }).optional(),
+    note: Text.optional(),
+    recommendation: Text.optional(),
+    notStated: z
+      .object({ kind: z.enum(PROBABILITY_NOT_STATED), reason: Text, unlock: Text.optional(), orgWords: z.object({ reason: SentenceOrgWords.optional(), unlock: SentenceOrgWords.optional() }).optional() })
+      .optional(),
+    orgWords: z.object({ note: SentenceOrgWords.optional(), recommendation: SentenceOrgWords.optional() }).optional(),
+  })
+  .superRefine((p, ctx) => {
+    if ((p.stages.length > 0) !== (p.headline !== undefined)) ctx.addIssue({ code: "custom", path: ["headline"], message: "A headline goes with stages, and only with them" });
+    if ((p.stages.length === 0) !== (p.notStated !== undefined)) ctx.addIssue({ code: "custom", path: ["notStated"], message: "A reason nothing is said goes only where nothing is" });
+    if (p.stages.length === 0 && (p.note !== undefined || p.recommendation !== undefined || p.confidence !== undefined)) ctx.addIssue({ code: "custom", path: ["note"], message: "A note, a recommendation and a confidence go only with stages" });
+    if (p.headline && !fits(p.headline.text, p.headline.orgWords?.text)) ctx.addIssue({ code: "custom", path: ["headline", "orgWords"], message: "Spans must fit the headline" });
+    for (const key of ["note", "recommendation"] as const) if (!fits(p[key], p.orgWords?.[key])) ctx.addIssue({ code: "custom", path: ["orgWords", key], message: "Spans must fit their text" });
+    if (p.notStated) for (const key of ["reason", "unlock"] as const) if (!fits(p.notStated[key], p.notStated.orgWords?.[key])) ctx.addIssue({ code: "custom", path: ["notStated", "orgWords", key], message: "Spans must fit their text" });
+  });
+export type DigestProbability = z.infer<typeof DigestProbability>;
+
 export const RunDigest = z.object({
   version: z.literal(DIGEST_VERSION),
   runId: Id,
@@ -579,6 +650,12 @@ export const RunDigest = z.object({
    * analysis (a set-up review) and on a digest made before it.
    */
   paths: DigestPaths.optional(),
+  /**
+   * Stage probabilities against what happened (DECISIONS.md 845): the stages the
+   * engine found out of line, or why it says none. Only on a check made by code;
+   * absent when the run made no such comparison and on a digest made before it.
+   */
+  probability: DigestProbability.optional(),
 });
 export type RunDigest = z.infer<typeof RunDigest>;
 
@@ -594,4 +671,5 @@ export const DIGEST_KEYS: ReadonlySet<string> = new Set([
   "valueUnit", "valuePeriod", "editionNote", "caveat", "rulesRun", "rulesKnown", "ruleVersion", "issueUnder", "carriedFrom", "passedUnder",
   "readiness", "opening", "pillars", "question", "verdict", "metricIds", "figures", "metricId", "stat", "fixIds",
   "paths", "insights", "stages", "headline", "insightId", "text", "notStated", "unlock", "relatedFindingIds", "name",
+  "probability", "findingId", "stage", "direction", "sentence",
 ]);

@@ -10,6 +10,7 @@ import { NAMED_PEOPLE_SENTENCE, RunDigest, type SentenceOrgWords } from "../sche
 import type { Inventory } from "../schemas/inventory.ts";
 import { buildDigest, READINESS_CODE_PATHS } from "./build.ts";
 import { PATHS_CODE_PATHS } from "./paths.ts";
+import { PROBABILITY_CODE_PATHS } from "./probability.ts";
 import { spansIfCurrent, type MarkedSentence } from "../engine/org-words.ts";
 import type { NamedValues, NotFigures } from "../engine/named.ts";
 import { strictShadow, type StrictShadow } from "./strict.ts";
@@ -53,6 +54,12 @@ export type CheckedDigest = {
    * on a digest made with a `paths` block.
    */
   pathsWithheld?: number;
+  /**
+   * The stage probability block's texts withheld (DECISIONS.md 845), counted as the
+   * paths' are: never in masks, unmatched or unmarked, and never a reason to hold.
+   * Present only on a digest made with a `probability` block.
+   */
+  probabilityWithheld?: number;
   /**
    * What the strict per-finding check would have masked (DECISIONS.md 768), counted
    * on the digest as first made and never applied: no mask, count or hold reads it.
@@ -116,6 +123,8 @@ export const STRUCTURAL_PATHS: ReadonlySet<string> = new Set([
   ...READINESS_CODE_PATHS,
   // The path insights' codes and ids (DECISIONS.md 758).
   ...PATHS_CODE_PATHS,
+  // The stage probability block's codes and ids (DECISIONS.md 845).
+  ...PROBABILITY_CODE_PATHS,
 ]);
 
 /** Every string the digest serves as text: everything outside its structural paths and its marks. */
@@ -243,6 +252,14 @@ export const TEXT_SLOTS: Readonly<Record<string, Slot | "fixed">> = {
   "paths.headline.text": slotOf((d) => d.paths?.headline, "text"),
   "paths.notStated.reason": slotOf((d) => d.paths?.notStated, "reason"),
   "paths.notStated.unlock": slotOf((d) => d.paths?.notStated, "unlock"),
+  // Stage probabilities against what happened (DECISIONS.md 845).
+  "probability.stages[].stage": slotOf((d, at) => d.probability?.stages[at[0]!], "stage"),
+  "probability.stages[].sentence": slotOf((d, at) => d.probability?.stages[at[0]!], "sentence"),
+  "probability.headline.text": slotOf((d) => d.probability?.headline, "text"),
+  "probability.note": slotOf((d) => d.probability, "note"),
+  "probability.recommendation": slotOf((d) => d.probability, "recommendation"),
+  "probability.notStated.reason": slotOf((d) => d.probability?.notStated, "reason"),
+  "probability.notStated.unlock": slotOf((d) => d.probability?.notStated, "unlock"),
 };
 
 export type DigestText = { path: string; at: number[]; text: string };
@@ -267,6 +284,7 @@ export function marksOf(d: RunDigest, t: DigestText): SentenceOrgWords | null {
 const METRIC_TEXT = /^metrics\[\]\./;
 const READINESS_TEXT = /^readiness\./;
 const PATHS_TEXT = /^paths\./;
+const PROBABILITY_TEXT = /^probability\./;
 
 /**
  * Every text that lost its marks to a mask (682: they no longer fit its hash)
@@ -306,7 +324,7 @@ export function enforceMarks(given: RunDigest): { digest: RunDigest; withheld: n
   // A metric whose label can't be marked goes whole: a value beside "(detail withheld)" would say nothing true.
   const dropped = new Set<number>();
   for (const t of digestTextsAt(digest)) {
-    if (READINESS_TEXT.test(t.path) || PATHS_TEXT.test(t.path) || marksOf(digest, t)) continue;
+    if (READINESS_TEXT.test(t.path) || PATHS_TEXT.test(t.path) || PROBABILITY_TEXT.test(t.path) || marksOf(digest, t)) continue;
     const slot = TEXT_SLOTS[t.path];
     if (t.path === "metrics[].label") dropped.add(t.at[0]!);
     else if (METRIC_TEXT.test(t.path) && slot && slot !== "fixed") {
@@ -371,7 +389,7 @@ const masksIn = (digest: RunDigest): number => digestTexts(digest).reduce((n, te
  * they never move a count or a hold (758).
  */
 const counted = (digest: RunDigest): RunDigest => {
-  const { readiness: _r, paths: _p, ...rest } = digest;
+  const { readiness: _r, paths: _p, probability: _q, ...rest } = digest;
   return rest as RunDigest;
 };
 
@@ -439,6 +457,43 @@ export function settlePaths(digest: RunDigest, set: FigureSet): { digest: RunDig
   return { digest: rest as RunDigest, withheld: withheld + 1 };
 }
 
+/**
+ * The set the stage probability block's texts are traced against: every output's,
+ * and its own finding's texts and facts under its id, as the paths block's are.
+ * Only here: the counts never read it (845).
+ */
+export function probabilityDataset(report: BuiltReport, set: FigureSet): FigureSet {
+  const own = buildDataset({ findings: report.probabilityInsights ?? [], metrics: [] });
+  return { figures: [...set.figures, ...own.figures], dates: [...set.dates, ...own.dates], identifiers: [...set.identifiers, ...own.identifiers], tokens: [...set.tokens, ...own.tokens], labels: [...set.labels, ...own.labels] };
+}
+
+/**
+ * The stage probability block's texts (DECISIONS.md 845), settled as the paths'
+ * are (758): each that has no marks, or holds a figure that doesn't trace, is
+ * withheld whole as "(detail withheld)", marked as ours, and a withheld
+ * sentence's figures go with it. If the block then didn't parse, it goes whole.
+ */
+export function settleProbability(digest: RunDigest, set: FigureSet): { digest: RunDigest; withheld: number } {
+  if (!digest.probability) return { digest, withheld: 0 };
+  const out = structuredClone(digest);
+  const free = orgFree(set);
+  let withheld = 0;
+  for (const t of digestTextsAt(digest)) {
+    if (!PROBABILITY_TEXT.test(t.path) || t.text === MASK) continue;
+    if (marksOf(digest, t) && checkText(digest, t, set, free).unmatched.length === 0) continue;
+    const slot = TEXT_SLOTS[t.path];
+    if (!slot || slot === "fixed") continue;
+    setText(out, t, MASK);
+    slot.set(out, t.at, OURS);
+    if (t.path === "probability.stages[].sentence") delete out.probability!.stages[t.at[0]!]!.figures;
+    withheld++;
+  }
+  const parsed = RunDigest.safeParse(out);
+  if (parsed.success) return { digest: parsed.data, withheld };
+  const { probability: _q, ...rest } = digest;
+  return { digest: rest as RunDigest, withheld: withheld + 1 };
+}
+
 /** The strict shadow, caught whole: whatever goes wrong in it, the run goes on as it would without it (DECISIONS.md 768). */
 function shadowOf(strict: typeof strictShadow, digest: RunDigest, report: BuiltReport, set: FigureSet, named: NamedValues, notFigures: NotFigures): NonNullable<CheckedDigest["strictShadow"]> {
   try {
@@ -485,12 +540,15 @@ export function checkedDigest({ input, pseudonyms, inventory, madeAt, build = bu
   // The path insights' after, apart, the same way (758).
   const hadPaths = settled.digest.paths !== undefined;
   const paths = settlePaths(settled.digest, pathsDataset(report, set));
-  digest = paths.digest;
+  // The stage probabilities' after, apart, the same way (845).
+  const hadProbability = paths.digest.probability !== undefined;
+  const probability = settleProbability(paths.digest, probabilityDataset(report, set));
+  digest = probability.digest;
   // Each metric left out whole counts as one mask, as each "(detail withheld)" does.
   const masks = masksIn(counted(digest)) + enforced.dropped;
   const unmarked = enforced.unmarked;
   const held = unmatched > 0 || masks > HELD_FOR_US_MASKS || unmarked > 0 ? "digest_held" : null;
-  return { digest, masks, unmatched, unmarked, held, readinessWithheld: settled.withheld, ...(hadPaths ? { pathsWithheld: paths.withheld } : {}), strictShadow: shadow, ...(wording ? { named: namedOrNull(final, digest, pseudonyms, set) } : {}) };
+  return { digest, masks, unmatched, unmarked, held, readinessWithheld: settled.withheld, ...(hadPaths ? { pathsWithheld: paths.withheld } : {}), ...(hadProbability ? { probabilityWithheld: probability.withheld } : {}), strictShadow: shadow, ...(wording ? { named: namedOrNull(final, digest, pseudonyms, set) } : {}) };
 }
 
 /** The named wording of an automatic run or gated pulse, caught whole: whatever goes wrong in it costs the wording only (840). */

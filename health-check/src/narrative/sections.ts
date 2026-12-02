@@ -5,6 +5,7 @@ import { factsText, type FactsSummary } from "../facts/summary.ts";
 import { currencyStanding } from "../engine/currency.ts";
 import { addedByFinding, buildValueModel, valueCurrency, MONEY_FACTS, worthOf, HEADLINE_KINDS, KIND_LABELS, TEAM_TIME_GROUP, UK_HOURLY_BENCHMARK, WORKING_WEEKS, type TeamTime, type ValueModel } from "../value/model.ts";
 import { AREA_WEIGHTS, CRITICAL_CAP, GRADES, INSIGHT_METRICS, INSIGHT_RULES, overallScore, PATH_INSIGHTS_RULE, type OverallScore } from "../domains/scoring.ts";
+import { PROBABILITY_RULE } from "../domains/historic-pipeline/probability/index.ts";
 import { comparisonId, comparisonNotes, compareRun, OWN_RANGE_MIN, type BenchmarkInput, type Comparison } from "../benchmark/compare.ts";
 import { quarterOf } from "../benchmark/export.ts";
 import { buildInvestment, investmentText, INVESTMENT_METRIC_IDS, type Investment } from "../money/investment.ts";
@@ -146,6 +147,11 @@ export type BuiltReport = {
    * digest's `paths` block alone: no document, section, dataset, score or plan reads them.
    */
   pathInsights?: Finding[];
+  /**
+   * The stage probability comparison's finding as the run keeps it (DECISIONS.md 706, 845),
+   * for the digest's `probability` block alone: no document, section, dataset, score or plan reads it.
+   */
+  probabilityInsights?: Finding[];
 };
 
 export const TOP_ISSUE_COUNT = 5;
@@ -1126,6 +1132,7 @@ export function buildReport(all: ReportInput): BuiltReport {
     causes,
     readiness,
     pathInsights: all.findings.filter((f) => f.ruleId === PATH_INSIGHTS_RULE),
+    probabilityInsights: all.findings.filter((f) => f.ruleId === PROBABILITY_RULE),
     outputs: {
       raw_notes: build("raw_notes", noted(value.currencyNote, () => rawNotesSpecs(input, overall, comparisons, value, investment, effective.findings, effective.metrics, progress, survey, causes, interviews, readiness))),
       executive_summary: build("executive_summary", noted(value.currencyNote, () => executiveSpecs(input, team, effective.metrics, survey, interviews, added))),
