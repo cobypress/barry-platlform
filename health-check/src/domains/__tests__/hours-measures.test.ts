@@ -22,12 +22,14 @@ import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/au
 
 // A lead's first response and the team survey's three hours a week are typed
 // hours (DECISIONS.md 853, step 2): their raw notes say "hours", the number
-// check reads them as hours, and each keeps its average beside its median by
-// 709's rule. A run stored before keeps "count" and reads as it did.
+// check reads them as hours. The lead's keeps its average beside its median by
+// 709's rule; the survey's keep none, as 709 left them (DECISIONS.md 855). A run
+// stored before keeps "count" and reads as it did.
 
 type Measured = Extract<Metric, { status: "measured" }>;
 const LEAD = "lead.median_response_hours";
-const HOURS = [LEAD, SURVEY.admin, SURVEY.rekeying, SURVEY.lost];
+const SURVEY_HOURS = [SURVEY.admin, SURVEY.rekeying, SURVEY.lost];
+const HOURS = [LEAD, ...SURVEY_HOURS];
 const MADE_AT = "2026-11-25T09:00:00.000Z";
 
 const { dir } = await runFromRecording({ answers: loadAnswers() });
@@ -57,34 +59,34 @@ const docxText = async (r: typeof report): Promise<string> => {
 const notesOf = (metrics: Metric[]): string => renderRawNotes({ run: loaded.input.run, calibration: loadCalibration(), findings: loaded.input.findings, metrics, manualSteps: loaded.input.manualSteps, pseudonyms: loaded.pseudonyms });
 
 describe("the four measures are in hours", () => {
-  test("each is typed hours and is a duration's median with its average kept from five answers", () => {
+  test("each is typed hours; the lead's is a duration's median with its average kept", () => {
     for (const id of HOURS) {
       const m = byId.get(id) as Measured;
       assert.equal(m?.status, "measured", id);
       assert.equal(m.unit, "hours", id);
-      assert.ok(DURATION_MEDIANS.has(id), id);
-      assert.equal(typeof m.stats.mean, "number", id);
     }
+    assert.ok(DURATION_MEDIANS.has(LEAD));
+    assert.equal(typeof lead.stats.mean, "number");
   });
   test("the synthetic org's first response: median 13 hours, average 36.4, shown as more than 10% apart", () => {
     assert.equal(lead.value, 13);
     assert.equal(lead.stats.mean, 36.4);
     assert.equal(averageBeside(lead), 36.4);
   });
-  test("the survey's averages are kept from five answers and shown only by 709's rule", () => {
-    const answers = (n: number, hours: (i: number) => number) => syntheticSurvey(n, (_, i) => ({ admin_hours: hours(i), rekeying_hours: 0 }));
-    const admin = (n: number, hours: (i: number) => number): Measured => surveyMetrics(answers(n, hours), MADE_AT).find((m) => m.id === SURVEY.admin) as Measured;
-    const skewed = admin(6, (i) => (i === 5 ? 20 : 2));
-    assert.equal(skewed.value, 2);
-    assert.equal(skewed.stats.mean, 5);
-    assert.equal(averageBeside(skewed), 5);
-    const level = admin(6, () => 2);
-    assert.equal(level.stats.mean, 2);
-    assert.equal(averageBeside(level), null, "within 10% of the median");
-    const zero = admin(6, (i) => (i === 5 ? 6 : 0));
-    assert.equal(zero.stats.mean, 1);
-    assert.equal(averageBeside(zero), null, "a median of 0 has no average beside it");
-    assert.equal(surveyMetrics(answers(4, () => 2), MADE_AT).length, 1, "under five answers no figure at all");
+  test("the survey's three keep no average, however skewed the answers (DECISIONS.md 709, 855)", () => {
+    for (const id of SURVEY_HOURS) {
+      const m = byId.get(id) as Measured;
+      assert.equal(DURATION_MEDIANS.has(id), false, id);
+      assert.equal("mean" in m.stats, false, id);
+      assert.equal(averageBeside(m), null, id);
+    }
+    const skewed = surveyMetrics(syntheticSurvey(6, (_, i) => ({ admin_hours: i === 5 ? 20 : 2, rekeying_hours: 0 })), MADE_AT);
+    for (const id of SURVEY_HOURS) {
+      const m = skewed.find((x) => x.id === id) as Measured;
+      assert.equal(m.unit, "hours", id);
+      assert.equal("mean" in m.stats, false, id);
+      assert.equal(averageBeside(m), null, id);
+    }
   });
   test("no part keeps an average: no page prints one (DECISIONS.md 847)", () => {
     for (const id of HOURS) assert.ok((byId.get(id) as Measured).segments.every((s) => !("mean" in s)), id);
@@ -98,6 +100,7 @@ describe("every place their values print, with the unit once", () => {
     assert.match(notes, /\*\*Detail:\*\* mean 36\.4\n/);
     assert.match(notes, /### Hours a week lost, all told: 3\.3 hours\n/);
     assert.match(notes, /### Hours a week typing data in again: 1 hour\n/, "one hour, not one hours");
+    assert.match(notes, /### Hours a week lost, all told: 3\.3 hours\n\n[^#]*\*\*Detail:\*\* p75 4\.6\n/, "the survey's detail has its upper quartile and no mean");
     assert.doesNotMatch(notes, /hours hours|hour hours/);
   });
   test("the raw notes (Word) likewise", async () => {
@@ -116,7 +119,7 @@ describe("every place their values print, with the unit once", () => {
     for (const id of [SURVEY.admin, SURVEY.rekeying, SURVEY.lost]) {
       const m = digest.metrics.find((x) => x.id === id)!;
       assert.equal(m.unit, "hours", id);
-      assert.equal("average" in m, false, `${id}: the synthetic survey's averages are within 10% of the medians`);
+      assert.equal("average" in m, false, `${id}: the survey keeps no average (DECISIONS.md 855)`);
     }
     const auto = await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() });
     const autoRun = loadRun(auto.dir);
@@ -150,6 +153,13 @@ describe("the number check reads the first response as hours", () => {
     const before = buildDataset({ findings: [finding], metrics: oldMetrics, currency: "GBP" });
     blocks("Leads wait an average of 36.4 hours.", before);
     assert.equal(averageBeside(oldMetrics.find((m) => m.id === LEAD)), null);
+  });
+  test("a survey figure traces as hours through its measure, and has no average to trace", () => {
+    const lost = byId.get(SURVEY.lost) as Measured;
+    const alone = buildDataset({ findings: [], metrics: [lost], currency: "GBP" });
+    passes("Hours lost a week, median: 3.3 hours", alone);
+    blocks("Hours lost a week, median: 3.3 days", alone);
+    assert.equal("mean" in lost.stats, false);
   });
   test("the same figures in days are refused", () => {
     // The measure alone with its finding: the synthetic org has other measures of 13 days.

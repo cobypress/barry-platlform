@@ -1,5 +1,4 @@
 import { pct } from "../engine/rule.ts";
-import { meanStat } from "../domains/average.ts";
 import { median, quantile, round1 } from "../domains/historic-pipeline/metrics.ts";
 import type { Evidence, Metric, MetricSegment } from "../schemas/index.ts";
 import { BLOCKERS, readAnswers, ROLE_BANDS, type Survey, type SurveyAnswers } from "./questions.ts";
@@ -106,7 +105,7 @@ export function surveyMetrics(survey: Survey | null | undefined, capturedAt: str
   const med = (pick: (a: Answer) => number) => (group: Answer[]) => round1(median(group.map(pick)));
   const p75 = (pick: (a: Answer) => number) => round1(quantile(answers.map(pick), 0.75));
   const lost = (a: Answer): number => a.admin_hours + a.rekeying_hours;
-  // The hours keep their average beside the median by 709's rule, from the same answers, never a role's (DECISIONS.md 853).
+  // The hours are typed hours and keep no average: a mean of a handful of answers beside their median adds a figure and no knowledge (DECISIONS.md 709, 855).
   const promoters = (group: Answer[]) => pct(group.filter((a) => a.recommend >= 9).length, group.length);
   const detractors = (group: Answer[]) => pct(group.filter((a) => a.recommend <= 6).length, group.length);
   const held = (group: Answer[]) => pct(group.filter((a) => a.blockers.some((b) => b !== "nothing")).length, group.length);
@@ -116,9 +115,9 @@ export function surveyMetrics(survey: Survey | null | undefined, capturedAt: str
     measured("responses", n, byRole(answers, roles, (g) => g.length), { comments: commented }),
     measured("ease", med((a) => a.ease)(answers), byRole(answers, roles, med((a) => a.ease))),
     measured("trust", med((a) => a.trust)(answers), byRole(answers, roles, med((a) => a.trust))),
-    measured("admin", med((a) => a.admin_hours)(answers), byRole(answers, roles, med((a) => a.admin_hours)), { p75: p75((a) => a.admin_hours), ...meanStat(answers.map((a) => a.admin_hours)) }),
-    measured("rekeying", med((a) => a.rekeying_hours)(answers), byRole(answers, roles, med((a) => a.rekeying_hours)), { p75: p75((a) => a.rekeying_hours), ...meanStat(answers.map((a) => a.rekeying_hours)) }),
-    measured("lost", med(lost)(answers), byRole(answers, roles, med(lost)), { p75: p75(lost), ...meanStat(answers.map(lost)) }),
+    measured("admin", med((a) => a.admin_hours)(answers), byRole(answers, roles, med((a) => a.admin_hours)), { p75: p75((a) => a.admin_hours) }),
+    measured("rekeying", med((a) => a.rekeying_hours)(answers), byRole(answers, roles, med((a) => a.rekeying_hours)), { p75: p75((a) => a.rekeying_hours) }),
+    measured("lost", med(lost)(answers), byRole(answers, roles, med(lost)), { p75: p75(lost) }),
     measured(
       "blockers",
       held(answers),
