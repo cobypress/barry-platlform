@@ -1,4 +1,4 @@
-import { findUnicodeEmail } from "./email.ts";
+import { findUnicodeEmail, scrubEmailSpans } from "./email.ts";
 import { isSalesforceUserName, PERSON_KINDS, tokenCode, type PseudonymEntry, type Pseudonymiser } from "./pseudonymiser.ts";
 
 // Rule 7, for free text. scrub() replaces whole names, usernames, emails and
@@ -352,6 +352,10 @@ export function findNames(text: string, pseudonyms: Pseudonymiser): NameLeak[] {
   const folded = fold(text).text.replace(TOKEN, (t) => " ".repeat(t.length));
   // An address in any letters, scanned in linear time: the pattern it was backtracked on every prompt (DECISIONS.md 852).
   if (findUnicodeEmail(folded, 0)) leaks.set("email", { token: "[[email]]", what: "email" });
+  // Whatever the scrub's address step would hide, look-alikes, characters with no width and apostrophes inside, is
+  // reported too, so the guard never lets through an address the scrub knows (DECISIONS.md 856). It reads a
+  // look-alike dot exactly as the scrub does, not everywhere, so Japanese prose with an at sign passes (859).
+  else if (!scrubEmailSpans(text.replace(TOKEN, (t) => " ".repeat(t.length))).next().done) leaks.set("email", { token: "[[email]]", what: "email" });
   for (const m of folded.matchAll(/\p{L}+/gu)) {
     const key = m[0].toLowerCase();
     const slot = index.atoms.get(key);
