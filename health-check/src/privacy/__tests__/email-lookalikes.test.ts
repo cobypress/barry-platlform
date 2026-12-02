@@ -560,11 +560,12 @@ describe("the scrub and the guard see through look-alikes (DECISIONS.md 856)", (
       assert.deepEqual([...scrubEmailSpans(text)], [[0, text.length]], text);
       assert.notDeepEqual(reference854(text), [[0, text.length]], text);
     }
-    // Admitted (857): another script's last label after an ideographic full stop is not read into the address
-    // (the guard reports it); "cc" after "a@b.com。" is read as a label.
+    // Admitted (857, 859): another script's last label after an ideographic full stop is not read into the
+    // address, and the guard reads that stop as the scrub does, so neither reports it, as before 856;
+    // "cc" after "a@b.com。" is read as a label.
     const scrub = (text: string): string => text.replace(new ScrubEmailPattern(), "[[email]]");
     assert.equal(scrub("jo@example。日本"), "jo@example。日本");
-    assert.ok(findNames("jo@example。日本", new Pseudonymiser()).some((l) => l.what === "email"));
+    assert.ok(!findNames("jo@example。日本", new Pseudonymiser()).some((l) => l.what === "email"));
     assert.equal(scrub("a@b.com。cc は"), "[[email]] は");
     // 858: the long dashes are punctuation, never a hyphen: each hides what the deployed step hides.
     for (const text of ["Email jo@x.com—then call.", "jo@x.com – see below", "pages 3–5, jo@x.com", "jo@my–company.com", "j−o@example.com", "a‒b@x.com"]) assert.equal(mask(text, scrubEmailSpans(text)), mask(text, reference854(text)), text);
@@ -572,6 +573,27 @@ describe("the scrub and the guard see through look-alikes (DECISIONS.md 856)", (
     for (const text of ["jo@my‑company.com", "jo@my‐company.com"]) assert.equal(scrub(text), "[[email]]", text);
     // A character with no width next to anything but an address's own characters is not transparent.
     for (const text of ["jo@x.com​次", "次​jo@x.com", "jo@x.com​ ", "é​jo@x.com", "jo@x.c​é", "ภ'​jo@x.com"]) assert.equal(mask(text, scrubEmailSpans(text)), mask(text, reference854(text)), text);
+  });
+
+  test("859: the guard reads an ideographic full stop as the scrub does, so prose with an at sign passes", () => {
+    const p = new Pseudonymiser();
+    const flags = (text: string): boolean => findNames(text, p).some((l) => l.what === "email");
+    const hides = (text: string): boolean => !scrubEmailSpans(text).next().done;
+    // Japanese and Chinese sentences that use "@" for a place or a person: the deployed guard passed them, and so
+    // does this one; the scrub hides nothing in them.
+    for (const text of ["場所@東京。次回は大阪で開催します。", "担当@田中。よろしくお願いします。", "会議室@本社。明日10時から。", "价格@100元。请确认。", "参加者：山田@営業部。佐藤@開発部。", "集合@渋谷駅。", "备注@张经理。", "メンション@全員。"]) {
+      assert.equal(flags(text), false, text);
+      assert.equal(hides(text), false, text);
+      assert.equal(text.replace(new ScrubEmailPattern(), "[[email]]"), text, text);
+    }
+    // Addresses through look-alikes: the guard reports each, and the scrub hides each whole.
+    for (const text of ["jo@example。com", "jo＠example.com", "ｊｏ＠ｅｘ．ｃｏｍ", "j‍o@x.com", "jo@my‑company.com", "o'brien@x.com"]) {
+      assert.ok(flags(text), text);
+      assert.deepEqual([...scrubEmailSpans(text)], [[0, text.length]], text);
+    }
+    // Admitted (859): neither reports it, as before 856.
+    assert.equal(flags("jo@example。日本"), false);
+    assert.equal(hides("jo@example。日本"), false);
   });
 
   test("857: 2,000,000 strings of Japanese, Chinese and Thai with ideographic full stops, zero-width spaces and addresses", () => {
