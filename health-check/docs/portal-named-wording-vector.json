@@ -1,0 +1,8 @@
+{
+  "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "runId": "hc-2026-10-31-00000001",
+  "digestMadeAt": "2026-10-31T12:00:00.000Z",
+  "iv": "oKGio6Slpqeoqaqr",
+  "plaintext": "{\"version\":1,\"runId\":\"hc-2026-10-31-00000001\",\"digestMadeAt\":\"2026-10-31T12:00:00.000Z\",\"findings\":{\"f-adfc6c7e6577\":{\"title\":{\"text\":\"Win rate for rep Zebedee Quillfeather is well below the overall figure\"},\"summary\":{\"text\":\"Zebedee Quillfeather made 90% of 30 setup changes in the period, so what they know about the org isn't shared.\",\"orgWords\":[{\"start\":0,\"end\":20}]}}}}",
+  "sealed": "v1.oKGio6Slpqeoqaqr.ovkDAReGFVSaDU5PJ9Yz3Q.WgJ0dGA2qF1JQgAW5QySYmZeBraAKKNTRRPnuAJDmYTeoGm27vBDmggmzx5fDuK01fOr_lZSY_qMVoeYsdf-FF54-JGZUXKiyOU-ooTVMNCYNhCRvre5hhodrDuowYweAOMi8_iXRgRZgqlCVvD2RKN-wz2k8FDAQMo9awFTaK4JtjKnWpDMj1ZaDNebBUhfGzkOLEB0J9Ry_Ph20FUVyftDhIHtorBvf7QjUGYiNi2OtEjgba6SNyU9fSoRQiM_4dBAHfxaX4InscD0KU9ohqObwZ-vn5CJExP00oWjSvrd1ejYdGocBGnhAZI_P_2_UqohcxWVmp7-0AwaBAmooTMIA93hY64CmUu96VuUnZkIqLUE15mV4SKkDkU7aB3-dm-R_GLMH7Az2GCe9DMszm6kg60i6ESC60z29v3JCTmQKg_gx5aguXiqAmxvSE18ZLRkj8V3FsTV-15YdkY22h-E8dr03zLUrb51LDtkGoQ_5rf9TTIM0Q"
+}
