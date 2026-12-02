@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { AUTOMATIC_FORBIDDEN, readerText } from "../narrative/prompt.ts";
+import { CONSULTANT_STATED_UNLINKED } from "../narrative/sections.ts";
 import { CONSULTANT_NEXT_STEPS } from "../render/exec-pages.ts";
 import { MICROSITE_KEY_VAR } from "../microsite/seal.ts";
 
@@ -124,8 +125,8 @@ const phrase = (text: string): RegExp => new RegExp(readerText(text).replace(/[.
 /**
  * The page's fixed frame on an automatic run (DECISIONS.md 698): the cover's
  * and the one-pager's "Prepared by … Black Cloud" or "by …, Black Cloud" line,
- * the draft mark, and every promise of a person's time a consultant-led run's
- * next steps make. None of it is ever printed on an automatic run; a page
+ * the draft mark, every promise of a person's time a consultant-led run's
+ * next steps make, and its wait for a consultant to link the stated problems. None of it is ever printed on an automatic run; a page
  * that shows one is held for us.
  */
 export const FRAME_FORBIDDEN: ReadonlyArray<{ label: string; pattern: RegExp }> = [
@@ -136,6 +137,8 @@ export const FRAME_FORBIDDEN: ReadonlyArray<{ label: string; pattern: RegExp }> 
   { label: "consultant's next steps", pattern: phrase(CONSULTANT_NEXT_STEPS.closing) },
   { label: "consultant's next steps", pattern: phrase(CONSULTANT_NEXT_STEPS.recheck) },
   { label: "consultant's next steps", pattern: phrase(CONSULTANT_NEXT_STEPS.recheckFull) },
+  // A backstop (DECISIONS.md 860): the engine never writes it on an automatic run, so a page holding it is held for us.
+  { label: "consultant's link", pattern: phrase(CONSULTANT_STATED_UNLINKED) },
 ];
 
 /** A page's text as it prints, footers, chart labels and alt text included. */

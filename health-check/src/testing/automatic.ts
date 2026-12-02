@@ -75,3 +75,10 @@ const loose = (key: string): string =>
     .replace("%2C%20Loss_Reason__c%20FROM%20Opportunity", "%20FROM%20Opportunity")
     .replace(/%20OR%20StageName%20IN%20\([^)]*\)/, "")
     .replace("%2C%20DefaultProbability%20FROM%20OpportunityStage", "%20FROM%20OpportunityStage");
+
+/**
+ * The console's stated problems on every automatic run, word for word as
+ * blackcloud-next lib/health-check/automatic/start.ts automaticIntake writes
+ * them: ours, not the customer's (DECISIONS.md 860).
+ */
+export const CONSOLE_AUTOMATIC_LINE = "An automatic Barometer health check, started from the console.";

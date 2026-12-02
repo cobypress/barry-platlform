@@ -6,7 +6,7 @@ import { AUTOMATIC_NO_STATED_PROBLEMS, buildReport } from "../../narrative/secti
 import { fullReportHtml } from "../../render/full-report.ts";
 import { loadRun } from "../../render/render-run.ts";
 import { checkedDigest } from "../../digest/checked.ts";
-import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
+import { AutomaticReplay, automaticSyntheticCalibration, CONSOLE_AUTOMATIC_LINE } from "../../testing/automatic.ts";
 import { runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers } from "../../testing/replay.ts";
 import { applyNarrative } from "../../narrative/apply.ts";
@@ -14,6 +14,7 @@ import type { NarrativeClient } from "../../narrative/client.ts";
 import { AUTOMATIC_CLAIM } from "../../narrative/draft.ts";
 import { SYSTEM_PROMPTS } from "../../narrative/guard.ts";
 import { AUTOMATIC_FORBIDDEN, AUTOMATIC_SYSTEM_PROMPT, SYSTEM_PROMPT } from "../../narrative/prompt.ts";
+import { intakeFromRow } from "../postgres-store.ts";
 
 // What an automatic run's customer reads says nothing of a consultant who
 // isn't there, and says what it assumed in place of what a person would have
@@ -22,6 +23,8 @@ import { AUTOMATIC_FORBIDDEN, AUTOMATIC_SYSTEM_PROMPT, SYSTEM_PROMPT } from "../
 const automatic = await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() });
 const consultant = await runFromRecording({ answers: loadAnswers() });
 const auto = loadRun(automatic.dir);
+// With the intake production gives it: the console's own line as its stated problems, read as the worker reads it (DECISIONS.md 860).
+auto.input.intake = intakeFromRow({ statedProblems: CONSOLE_AUTOMATIC_LINE, customerAnswers: null, namedRepConsent: false, caseStudyConsent: false }, auto.input.run);
 const cons = loadRun(consultant.dir);
 const NO_KINDS = "Nobody has told us which of your users are integrations, shared or system accounts";
 
