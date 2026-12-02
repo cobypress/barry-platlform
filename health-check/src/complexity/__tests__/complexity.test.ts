@@ -190,7 +190,7 @@ describe("the synthetic org", () => {
     // rule and its trap at 96%, then 781's switches made the engine, which the fingerprint test holds.
     assert.equal(print["findings.json"], "199072eda91c62b2");
     assert.equal(print["metrics.json"], "87676a86874e3782");
-    assert.equal(print["raw-notes.md"], "142897e2a5981510");
+    assert.equal(print["raw-notes.md"], "082c75fad02a07df");
     const scores = JSON.parse(readFileSync(join(dir, "scores.json"), "utf8")) as Score[];
     const findings = JSON.parse(readFileSync(join(dir, "findings.json"), "utf8")) as Finding[];
     const overall = overallScore(scores, findings);
