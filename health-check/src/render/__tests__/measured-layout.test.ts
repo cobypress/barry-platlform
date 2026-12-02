@@ -1349,7 +1349,12 @@ describe("a money line's tag is counted as wide as the tag it prints (DECISIONS.
       for (const [kind, report] of reports) {
         const pages = pagesOf(executiveHtml(report, names));
         const detail = pages.find((p) => p.includes("<h2>How we worked it out</h2>"))!;
-        lists[name]!.push(sha(detail));
+        // The golden is the page printed at team level, as before decision 830; printed with each finding as stored, it
+        // lists the same references in the same order, only a title naming someone where it said one person.
+        const atTeamLevel = pagesOf(executiveHtml({ ...report, namedFindings: report.teamFindings }, names)).find((p) => p.includes("<h2>How we worked it out</h2>"))!;
+        lists[name]!.push(sha(atTeamLevel));
+        const refsOf = (page: string): string[] => [...page.matchAll(/data-ref>([^<]*)</g)].map((x) => x[1]!);
+        if (refsOf(detail).join() !== refsOf(atTeamLevel).join()) wrong.push(`${name}, ${kind}: the references listed moved with the names`);
         // Every reference listed is one a page prints: one the estimate asked for would be listed and not printed.
         const listed = [...detail.matchAll(/<b data-ref>([^<]*)<\/b>/g)].map((x) => x[1]!).sort();
         const shown = new Set(pages.filter((p) => p !== detail).flatMap((p) => [...p.matchAll(/data-ref>([^<]*)</g)].map((x) => x[1]!)));

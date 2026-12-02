@@ -90,6 +90,9 @@ function withName(): BuiltReport {
   const report = buildReport(base);
   const first = report.teamFindings.find((f) => f.status === "issue" && (f.severity === "critical" || f.severity === "high"))!;
   first.title = `${first.title.replace(/\.$/, "")} for [[user:U0001]]`;
+  // The one-pager prints the same finding as stored, by id (DECISIONS.md 830), so the token goes there too.
+  const named = report.namedFindings.find((f) => f.id === first.id)!;
+  named.title = `${named.title.replace(/\.$/, "")} for [[user:U0001]]`;
   return report;
 }
 

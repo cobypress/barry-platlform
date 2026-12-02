@@ -157,7 +157,7 @@ describe("a user's name joined in API names reaches no customer document (DECISI
     assert.deepEqual(named, []);
   });
 
-  test("no PDF, microsite page, ticket or action list prints the name; none of them, the raw notes or the readout kit prints a raw token", () => {
+  test("no PDF, microsite page, ticket or action list prints the name but as a finding's own words name the component; none of them, the raw notes or the readout kit prints a raw token", () => {
     const texts: Record<string, string> = Object.fromEntries(Object.entries(pages).map(([k, v]) => [k, pageText(v)]));
     for (const page of made?.microsite && "pages" in made.microsite ? (made.microsite.pages as { pages: Array<{ slug: string; html: string }> }).pages : []) texts[`microsite:${page.slug}`] = pageText(page.html);
     // Named by design (DECISIONS.md 825): held to no raw token only.
@@ -165,8 +165,11 @@ describe("a user's name joined in API names reaches no customer document (DECISI
     texts.tickets = readFileSync(files.tickets!, "utf8");
     if (files.action_lists) texts.action_lists = xlsxText(readFileSync(files.action_lists));
     assert.ok(Object.keys(texts).some((k) => k.startsWith("microsite:")), "microsite pages made");
-    const named = Object.entries(texts).flatMap(([name, text]) => [...new Set(hits(text))].map((h) => `${name}: ${h}`));
+    // Decision 830: a customer's document prints a finding's own words as stored, named at render, so a component named
+    // after her prints as her user record writes the name ("Jane Doe_Sync", admitted in 830). Every other form is still held.
+    const named = Object.entries(texts).flatMap(([name, text]) => [...new Set(hits(text.replace(/Jane Doe_(?:Sync|Old_Process|Report)\b/g, "")))].map((h) => `${name}: ${h}`));
     const tokens = Object.entries({ ...texts, ...naming }).filter(([, text]) => /\[\[/.test(text)).map(([name]) => name);
     assert.deepEqual({ named, tokens }, { named: [], tokens: [] });
+    assert.ok(/Jane Doe_Sync/.test(texts.tickets!), "the tickets name the component as the user's record writes the name");
   });
 });
