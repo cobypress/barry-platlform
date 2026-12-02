@@ -111,11 +111,21 @@ export function cpWidth(text: string, i: number): number {
   }
   return 1;
 }
+/** Each BMP code unit's two answers below, worked out the first time asked: 0 until then, else 1, +2 a letter or digit, +4 a letter, digit or mark. */
+const BMP_LABEL = new Uint8Array(0x10000);
 /** [\p{L}\p{N}-] at `i`, `w` units wide; with `marks`, [\p{L}\p{N}\p{M}-]. */
 const isULabel = (text: string, i: number, w: number, marks = false): boolean => {
   const c = text.charCodeAt(i);
   if (c < 0x80) return isLabel(c);
-  return (marks ? LETTER_DIGIT_OR_MARK : LETTER_OR_DIGIT).test(text.slice(i, i + w));
+  if (w === 2) return (marks ? LETTER_DIGIT_OR_MARK : LETTER_OR_DIGIT).test(text.slice(i, i + 2));
+  // One unit: the answer is the unit's own (a lone half of a pair is neither), so it is kept, a regex test being
+  // most of a long scan's time.
+  let k = BMP_LABEL[c]!;
+  if (!k) {
+    const s = text[i]!;
+    k = BMP_LABEL[c] = 1 | (LETTER_OR_DIGIT.test(s) ? 2 : 0) | (LETTER_DIGIT_OR_MARK.test(s) ? 4 : 0);
+  }
+  return (k & (marks ? 4 : 2)) !== 0;
 };
 /** [\p{L}\p{N}._%+-] at `i`, `w` units wide; with `marks`, \p{M} as well. */
 const isULocal = (text: string, i: number, w: number, marks = false): boolean => {
@@ -179,21 +189,41 @@ export function findUnicodeEmail(text: string, from: number, marks = false): rea
 }
 
 // ---------------------------------------------------------------------------
-// The folded view (DECISIONS.md 856): an address written with look-alikes.
+// The folded view (DECISIONS.md 856, narrowed by 857): an address written with look-alikes.
 //
 // An East Asian keyboard writes the dot as "。", a pasted address can hold a
-// full-width "＠", and a zero-width character or a soft hyphen can sit inside
-// one unseen. The three scans above read none of those, so the step also scans
-// a view of the text in which they read as the pattern's own characters. The
-// view keeps every offset: each look-alike is one code unit read as one, and a
-// character with no width is left out of the view, each view unit remembering
+// full-width "＠", a word processor makes a hyphen "‑", and a zero-width
+// character, a soft hyphen or a direction mark can sit inside one unseen. The
+// three scans above read none of those, so the step also scans a view of the
+// text in which they read as the pattern's own characters. The view keeps every
+// offset: each look-alike is one code unit read as one, and a character with no
+// width that is transparent is left out of the view, each view unit remembering
 // the text's unit it came from. A span found in the view is mapped back to the
 // text from its first character to its last, so the characters with no width
-// inside it are hidden with it, and none can start or end it. Being left out,
-// one joins only what would be an address with it deleted, and is never itself
-// part of an address. Left alone, on purpose: "[at]", an "@" with spaces round
-// it and a middle dot. They are words or ordinary punctuation, and reading them
-// as an address's would hide ordinary prose.
+// inside it are hidden with it, and none can start or end it.
+//
+// A look-alike must not join an address to the prose round it (857). Japanese
+// and Chinese end every sentence with "。", and Thai, Khmer and Japanese text
+// can be joined by zero-width spaces: read freely, either let an address swallow
+// the sentences beside it. So:
+// - "@", "_", "+", "%" and the apostrophe's look-alikes always read as theirs.
+// - A dot's look-alike reads as "." only between two Latin labels: the run of
+//   label characters on each side of it (letters, digits, marks, hyphens and
+//   characters with no width, up to anything else) is made only of English
+//   letters and digits, plain or full width, and hyphens, and holds at least one
+//   of them. "jo@example。com" is one address; in "jo@example.com。次の文" the
+//   full stop is a full stop, and "次の文。jo@x.com" does not read the sentence
+//   before into the address either.
+// - A hyphen's look-alike reads as "-" only inside such a Latin run: Chinese
+//   writes a dash as "——", and "cn——我们" must not become one label.
+// - A character with no width (every \p{Cf}) is transparent only where the
+//   characters either side of its run are each an English letter or digit, one
+//   of the address's own punctuation marks or a look-alike of one that reads as
+//   it, or an apostrophe with an English letter on its far side. Elsewhere it is
+//   kept, and reads as what it is: not part of an address.
+// Left alone, on purpose: "[at]", an "@" with spaces round it and a middle dot.
+// They are words or ordinary punctuation, and reading them as an address's would
+// hide ordinary prose.
 //
 // In the view an apostrophe between two letters is part of a local part too, so
 // "o'brien@x.com" is hidden whole where 854's scans leave "o'" in view.
@@ -203,7 +233,7 @@ export function findUnicodeEmail(text: string, from: number, marks = false): rea
 // below has the text itself as its view and no apostrophe, so its three view
 // scans are the three above: it is not made, and they find nothing new.
 
-/** Each look-alike, with the character the pattern reads it as. */
+/** Each look-alike, with the character the pattern reads it as. Dots and hyphens only where DOT_LIKE and HYPHEN_LIKE say. */
 export const LOOK_ALIKES: Readonly<Record<string, string>> = {
   "＠": "@", // FULLWIDTH COMMERCIAL AT: full-width input, pasted from East Asian text
   "﹫": "@", // SMALL COMMERCIAL AT: a compatibility form NFKC reads as "@"
@@ -214,6 +244,12 @@ export const LOOK_ALIKES: Readonly<Record<string, string>> = {
   "｡": ".", // HALFWIDTH IDEOGRAPHIC FULL STOP: the same, half width
   "－": "-", // FULLWIDTH HYPHEN-MINUS
   "﹣": "-", // SMALL HYPHEN-MINUS
+  "‐": "-", // HYPHEN
+  "‑": "-", // NON-BREAKING HYPHEN: what a word processor puts in "my‑company"
+  "‒": "-", // FIGURE DASH
+  "–": "-", // EN DASH: autocorrect's hyphen
+  "—": "-", // EM DASH
+  "−": "-", // MINUS SIGN
   "＿": "_", // FULLWIDTH LOW LINE
   "＋": "+", // FULLWIDTH PLUS SIGN
   "﹢": "+", // SMALL PLUS SIGN
@@ -221,42 +257,134 @@ export const LOOK_ALIKES: Readonly<Record<string, string>> = {
   "﹪": "%", // SMALL PERCENT SIGN
   "’": "'", // RIGHT SINGLE QUOTATION MARK: the apostrophe word processors type
 };
-/** Characters with no width: zero-width space, non-joiner and joiner, word joiner, byte-order mark, soft hyphen. */
-export const NO_WIDTH: ReadonlySet<string> = new Set(["​", "‌", "‍", "⁠", "﻿", "­"]);
+/** The dot's look-alikes: each reads as "." only between two Latin labels (857, rule 1). */
+export const DOT_LIKE: ReadonlySet<string> = new Set(Object.keys(LOOK_ALIKES).filter((k) => LOOK_ALIKES[k] === "."));
+/** The hyphen's look-alikes: each reads as "-" only inside a Latin label (857, rule 3). */
+export const HYPHEN_LIKE: ReadonlySet<string> = new Set(Object.keys(LOOK_ALIKES).filter((k) => LOOK_ALIKES[k] === "-"));
+/**
+ * Some characters with no width, for the tests and probes to draw from: zero-width space, non-joiner and
+ * joiner, word joiner, byte-order mark, soft hyphen, the direction marks and controls, the Arabic letter mark,
+ * the Mongolian vowel separator, a tag letter and a musical format character (the last two a pair each). The
+ * view treats every \p{Cf} as one of them.
+ */
+export const NO_WIDTH: ReadonlySet<string> = new Set(["​", "‌", "‍", "⁠", "﻿", "­", "‎", "‏", "‪", "‮", "⁦", "⁩", "؜", "᠎", "\u{E0041}", "\u{1D173}"]);
 
 const APOSTROPHE = 0x27;
-const FOLD = new Map<number, number>(Object.entries(LOOK_ALIKES).map(([k, v]) => [k.charCodeAt(0), v.charCodeAt(0)]));
-const GONE = new Set([...NO_WIDTH].map((c) => c.charCodeAt(0)));
 /** Whether a text needs a view of its own: it holds a look-alike, a character with no width or an apostrophe. */
-const SPECIAL = new Set([...FOLD.keys(), ...GONE, APOSTROPHE]);
+const SPECIAL = new RegExp(`[\\p{Cf}'${Object.keys(LOOK_ALIKES).join("")}]`, "u");
 const isHigh = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
 const isLow = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
+
+// What each code point is to the view. A pair's second unit is TAIL, and belongs to the first.
+const OTHER = 0;
+const NO_WIDTH_K = 1;
+/** An English letter or digit, plain or full width, or "-". */
+const LATIN = 2;
+/** Any other letter, digit or mark. */
+const LETTER_K = 3;
+const DOT_K = 4;
+const HYPHEN_K = 5;
+const TAIL = 6;
+const FORMAT = /^\p{Cf}$/u;
+const CODES = { dot: new Set([...DOT_LIKE].map((c) => c.charCodeAt(0))), hyphen: new Set([...HYPHEN_LIKE].map((c) => c.charCodeAt(0))) };
+/** The plain form of each look-alike that always reads as it ("@", "_", "+", "%", the apostrophe). */
+const ALWAYS = new Map<number, number>(Object.entries(LOOK_ALIKES).filter(([, v]) => v !== "." && v !== "-").map(([k, v]) => [k.charCodeAt(0), v.charCodeAt(0)]));
+/** Each code unit of the BMP's kind, worked out the first time it is asked for (255 until then). */
+const BMP_KIND = new Uint8Array(0x10000).fill(255);
+function kindOf(text: string, i: number, w: number): number {
+  const c = text.charCodeAt(i);
+  if (c < 0x80) return isLabel(c) ? LATIN : OTHER;
+  if (w === 1 && BMP_KIND[c] !== 255) return BMP_KIND[c]!;
+  let k: number;
+  if ((c >= 0xff10 && c <= 0xff19) || (c >= 0xff21 && c <= 0xff3a) || (c >= 0xff41 && c <= 0xff5a)) k = LATIN;
+  else if (CODES.hyphen.has(c)) k = HYPHEN_K;
+  else if (CODES.dot.has(c)) k = DOT_K;
+  else {
+    const s = text.slice(i, i + w);
+    k = FORMAT.test(s) ? NO_WIDTH_K : LETTER_DIGIT_OR_MARK.test(s) ? LETTER_K : OTHER;
+  }
+  // A lone half of a pair is OTHER (no property matches it) and is cached as that, which is what it always is.
+  if (w === 1) BMP_KIND[c] = k;
+  return k;
+}
+/** An English letter or digit, or one of the address's own punctuation marks, as plain code units. */
+const isAddressChar = (c: number): boolean => isLocal(c) || c === AT;
+const isAsciiLetter = (c: number): boolean => (c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a);
 
 /** The view's text, the text's unit each of its units came from, and for each place in the text the view's place at or after it. */
 export type View = { text: string; at: Int32Array; of: Int32Array };
 
 /** The folded view of `text`, or null when it would be the text itself and hold no apostrophe. With `always`, made even then. */
 export function viewOf(text: string, always = false): View | null {
-  let special = always;
-  for (let i = 0; i < text.length && !special; i++) special = SPECIAL.has(text.charCodeAt(i));
-  if (!special) return null;
-  const units = new Uint16Array(text.length);
-  const at = new Int32Array(text.length);
-  const of = new Int32Array(text.length + 1);
-  let n = 0;
-  for (let i = 0; i < text.length; i++) {
-    of[i] = n;
-    const c = text.charCodeAt(i);
-    // A character with no width is left out, unless it sits between the two halves of a pair: leaving it out
-    // there would make one letter of two lone halves.
-    if (GONE.has(c) && !(i > 0 && isHigh(text.charCodeAt(i - 1)) && i + 1 < text.length && isLow(text.charCodeAt(i + 1)))) continue;
-    units[n] = FOLD.get(c) ?? c;
-    at[n++] = i;
+  if (!always && !SPECIAL.test(text)) return null;
+  const n = text.length;
+  const kind = new Uint8Array(n);
+  for (let i = 0; i < n; ) {
+    const w = cpWidth(text, i);
+    kind[i] = kindOf(text, i, w);
+    if (w === 2) kind[i + 1] = TAIL;
+    i += w;
   }
-  of[text.length] = n;
+  // The runs of label characters: 2 where the run is Latin, 1 where it is not, 0 outside any run.
+  const run = new Uint8Array(n);
+  for (let i = 0; i < n; ) {
+    const k = kind[i]!;
+    if (k !== LATIN && k !== LETTER_K && k !== HYPHEN_K && k !== NO_WIDTH_K) {
+      i++;
+      continue;
+    }
+    let j = i;
+    let latin = false;
+    let other = false;
+    for (; j < n; j++) {
+      const kj = kind[j]!;
+      if (kj === LATIN || kj === HYPHEN_K) latin = true;
+      else if (kj === LETTER_K) other = true;
+      else if (kj !== NO_WIDTH_K && kj !== TAIL) break;
+    }
+    run.fill(latin && !other ? 2 : 1, i, j);
+    i = j;
+  }
+  // Each look-alike's plain form where it reads as one, else 0.
+  const plain = new Uint16Array(n);
+  for (let i = 0; i < n; i++) {
+    const k = kind[i]!;
+    if (k === HYPHEN_K) plain[i] = run[i] === 2 ? 0x2d : 0;
+    else if (k === DOT_K) plain[i] = i > 0 && run[i - 1] === 2 && i + 1 < n && run[i + 1] === 2 ? DOT : 0;
+    else plain[i] = ALWAYS.get(text.charCodeAt(i)) ?? 0;
+  }
+  // A neighbour that lets a run of characters with no width be transparent; `far` is the place beyond it.
+  const lets = (k: number, far: number): boolean => {
+    if (kind[k] === TAIL) return false;
+    const c = plain[k] || text.charCodeAt(k);
+    if (c === APOSTROPHE) return far >= 0 && far < n && isAsciiLetter(text.charCodeAt(far));
+    return c < 0x80 && isAddressChar(c);
+  };
+  const gone = new Uint8Array(n);
+  for (let i = 0; i < n; ) {
+    if (kind[i] !== NO_WIDTH_K) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < n && (kind[j] === NO_WIDTH_K || kind[j] === TAIL)) j++;
+    if (i > 0 && j < n && lets(i - 1, i - 2) && lets(j, j + 1)) gone.fill(1, i, j);
+    i = j;
+  }
+  const units = new Uint16Array(n);
+  const at = new Int32Array(n);
+  const of = new Int32Array(n + 1);
+  let m = 0;
+  for (let i = 0; i < n; i++) {
+    of[i] = m;
+    if (gone[i]) continue;
+    units[m] = plain[i] || text.charCodeAt(i);
+    at[m++] = i;
+  }
+  of[n] = m;
   let out = "";
-  for (let k = 0; k < n; k += 8192) out += String.fromCharCode(...units.subarray(k, Math.min(n, k + 8192)));
-  return { text: out, at: at.subarray(0, n), of };
+  for (let k = 0; k < m; k += 8192) out += String.fromCharCode(...units.subarray(k, Math.min(m, k + 8192)));
+  return { text: out, at: at.subarray(0, m), of };
 }
 
 /** Which of the three scans' letters a view scan reads: 850's, any letters, or any letters with combining marks. */

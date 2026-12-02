@@ -31,14 +31,34 @@ const asHits = (text: string, list: Span[]): Hit[] => list.map(([s, e]) => [text
 const isHigh = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
 const isLow = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
 
-/** The folded view, made unit by unit: each look-alike read as its plain form, each character with no width left out but between a pair's halves. */
+// The view's rules (DECISIONS.md 857) as built-in regexes, worked out apart from the scanner's tables.
+const DOTS = "．﹒․。｡";
+const HYPHENS = "－﹣‐‑‒–—−";
+/** A label character, as the rules read runs: a letter, digit, mark, hyphen, hyphen look-alike or a character with no width. */
+const RUN = String.raw`[\p{L}\p{N}\p{M}\p{Cf}\-${HYPHENS}]`;
+/** A Latin run's characters: English letters and digits, plain or full width, hyphens and their look-alikes, and no width. */
+const LAT = String.raw`[A-Za-z0-9０-９Ａ-Ｚａ-ｚ\-${HYPHENS}\p{Cf}]`;
+const LAT_SOLID = String.raw`[A-Za-z0-9０-９Ａ-Ｚａ-ｚ\-${HYPHENS}]`;
+/** A whole Latin run ending here (lookbehind) or starting here (lookahead), holding at least one character that has width. */
+const LATIN_BEFORE = String.raw`(?<=(?<!${RUN})${LAT}*${LAT_SOLID}${LAT}*)`;
+const LATIN_AFTER = String.raw`(?=${LAT}*${LAT_SOLID}${LAT}*(?!${RUN}))`;
+const DOT_READS = new RegExp(String.raw`${LATIN_BEFORE}[${DOTS}]${LATIN_AFTER}`, "gu");
+const HYPHEN_READS = new RegExp(String.raw`(?<=(?<!${RUN})${LAT}*)[${HYPHENS}](?=${LAT}*(?!${RUN}))`, "gu");
+/** A run of characters with no width between two characters that let it be transparent (in the text with its look-alikes read). */
+const TRANSPARENT = /(?<=[A-Za-z0-9._%+\-@]|[A-Za-z]')\p{Cf}+(?=[A-Za-z0-9._%+\-@]|'[A-Za-z])/gu;
+const ALWAYS: Record<string, string> = { "＠": "@", "﹫": "@", "＿": "_", "＋": "+", "﹢": "+", "％": "%", "﹪": "%", "’": "'" };
+
+/** The folded view, made with the regexes above: look-alikes read where the rules say, transparent runs left out. */
 function referenceView(text: string): { text: string; at: number[] } {
+  // Each look-alike is one code unit read as one, so `read` keeps the text's offsets.
+  const read = text.replace(/[＠﹫＿＋﹢％﹪’]/g, (c) => ALWAYS[c]!).replace(DOT_READS, ".").replace(HYPHEN_READS, "-");
+  const gone = new Uint8Array(text.length);
+  for (const m of read.matchAll(TRANSPARENT)) gone.fill(1, m.index, m.index + m[0].length);
   let out = "";
   const at: number[] = [];
   for (let i = 0; i < text.length; i++) {
-    const c = text[i]!;
-    if (NO_WIDTH.has(c) && !(i > 0 && isHigh(text.charCodeAt(i - 1)) && isLow(text.charCodeAt(i + 1)))) continue;
-    out += LOOK_ALIKES[c] ?? c;
+    if (gone[i]) continue;
+    out += read[i];
     at.push(i);
   }
   return { text: out, at };
@@ -80,7 +100,7 @@ function check(text: string, t: Tally): void {
   if (JSON.stringify([...scrubEmailSpans(text)]) !== JSON.stringify(now)) fail("scrubEmailSpans is not the pattern");
   for (let i = 1; i < now.length; i++) if (now[i]![0] < now[i - 1]![1]) fail("spans overlap");
   // A character with no width never starts or ends a span.
-  for (const [s, e] of now) if (NO_WIDTH.has(text[s]!) || NO_WIDTH.has(text[e - 1]!)) fail("a span starts or ends with no width");
+  for (const [s, e] of now) if (/^\p{Cf}/u.test(text.slice(s)) || /\p{Cf}$/u.test(text.slice(0, e))) fail("a span starts or ends with no width");
   // Mask against mask: nothing 854's step hid shows.
   const old = reference854(text);
   if (old.length) t.with854++;
@@ -124,8 +144,14 @@ const fill = (unit: string, n = 1_000_000): string => unit.repeat(Math.ceil(n / 
 
 const LOOKS = Object.keys(LOOK_ALIKES);
 const ZERO = [...NO_WIDTH];
-/** ASCII, accented and non-Latin letters, a surrogate-pair letter, a lone half, a combining mark, every look-alike, every character with no width, both apostrophes, the punctuation, space and newline, and pieces that make addresses. */
-const PIECES = ["a", "b", "Z", "0", "é", "λ", "ж", "中", "\u{1D49C}", "\uD835", "́", ...LOOKS, ...ZERO, "'", "’", ".", "-", "_", "%", "+", "@", " ", "\n", "a@b.c", "@b。c", "jo＠x", "o'b", "a‍b", "@x.c", "x@", "。", "@"];
+/**
+ * ASCII, full-width, accented and non-Latin letters (Japanese, Chinese, Thai with its marks), a surrogate-pair
+ * letter, a lone half, a combining mark, every look-alike, a sample of the characters with no width (pairs among
+ * them), both apostrophes, the punctuation, space and newline, and pieces that make addresses.
+ */
+const PIECES = ["a", "b", "Z", "0", "ｃ", "é", "λ", "ж", "中", "次", "の", "ภ", "่", "\u{1D49C}", "\uD835", "́", ...LOOKS, ...ZERO, "'", "’", ".", "-", "_", "%", "+", "@", " ", "\n", "a@b.c", "@b。c", "jo＠x", "o'b", "a‍b", "@x.c", "x@", "。", "@", "。com", "com。", "jo@x", "——"];
+/** Each written so the deployed step leaves some or all of it in view, and hidden whole now (DECISIONS.md 857). */
+const WHOLE = ["jo@example。com", "jo＠example.com", "j\u200Do@x.com", "jo@example.c\u00ADom", "jo@example\u200E.com", "jo@my‑company.com", "o'brien@x.com"];
 /** The decision's short alphabet: a, é, ., @, a full-width @, an ideographic stop, a joiner, an apostrophe. */
 const SHORT = ["a", "é", ".", "@", "＠", "。", "‍", "'"];
 
@@ -376,6 +402,11 @@ describe("the scrub and the guard see through look-alikes (DECISIONS.md 856)", (
       ["a word joiner", "jo⁠@x.com", "[[email]]"],
       ["a byte-order mark", "j﻿o@x.com", "[[email]]"],
       ["a soft hyphen in the top-level domain", "jo@example.c­om", "[[email]]"],
+      ["a left-to-right mark before the dot", "jo@example‎.com", "[[email]]"],
+      ["a tag character (a pair) inside the local part", "j\u{E0041}o@x.com", "[[email]]"],
+      ["a non-breaking hyphen in the domain", "jo@my‑company.com", "[[email]]"],
+      ["an en dash in the domain", "jo@my–company.com", "[[email]]"],
+      ["a minus sign in the local part", "j−o@example.com", "[[email]]"],
       ["a full-width hyphen in the local part", "j－o@example.com", "[[email]]"],
       ["a full-width underscore", "j＿o@example.com", "[[email]]"],
       ["a full-width plus", "j＋o@example.com", "[[email]]"],
@@ -426,7 +457,7 @@ describe("the scrub and the guard see through look-alikes (DECISIONS.md 856)", (
     console.log(`856, guard: ${compared} strings, reported before ${flaggedBefore}, now ${flaggedNow}; none less`);
     assert.deepEqual(failures, []);
     assert.ok(flaggedNow > flaggedBefore && flaggedBefore > 200_000);
-    for (const text of ["jo@example。com", "jo@example｡com", "jo＠example.com", "jo﹫example.com", "jo@example．com", "jo@example﹒com", "jo@example․com", "j‍o@x.com", "jo​@x.com", "jo@example.c­om", "j－o@x.com", "j＿o@x.com", "j＋o@x.com", "o'brien@x.com", "o’brien@x.com"]) assert.ok(flags(text), text);
+    for (const text of [...WHOLE, "jo@example｡com", "jo﹫example.com", "jo@example．com", "jo@example﹒com", "jo@example․com", "jo​@x.com", "j－o@x.com", "j＿o@x.com", "j＋o@x.com", "o’brien@x.com", "word​jo@x.com", "foo‌@bar.com", "jo@my–company.com", "j\u{E0041}o@x.com"]) assert.ok(flags(text), text);
     // The two that neither caught before 856.
     assert.equal(before("jo@example。com"), false);
     assert.equal(before("jo@example｡com"), false);
@@ -480,11 +511,158 @@ describe("the scrub and the guard see through look-alikes (DECISIONS.md 856)", (
     }
   });
 
+  test("857: a full stop after an address is a full stop, and prose joined by zero-width spaces is not joined to an address", () => {
+    const mask = (text: string, list: Iterable<Span>): string => [...hidden(text.length, [...list])].join("");
+    // The reviewer's twelve Japanese and Chinese sentences: each hides what the deployed step hid, the one
+    // admitted case aside.
+    const SENTENCES = [
+      "連絡先は jo@example.com。次の会議は月曜です。",
+      "連絡先はjo@example.com。次の会議は月曜です。",
+      "担当者のメールアドレスはtanaka@example.co.jp。よろしくお願いします。",
+      "請聯繫 wang@example.cn。我們明天見。",
+      "请发送邮件至support@example.com。谢谢",
+      "メールはyamada@corp.example.jpまで。返信は不要です。",
+      "管理者:admin@example.com。権限を確認してください。設定は後日。",
+      "サポート：help@example.jp。営業時間は9時から。",
+      "邮箱是li@example.com。电话是123。",
+      "送信元は noreply@example.com 。件名は請求書。",
+      "宛先 a@b.com。cc は c@d.com。以上",
+      "ユーザー名はjo@example.com。パスワードは別途。",
+    ];
+    // Its Thai, Khmer and Japanese text joined by zero-width spaces, and more of the same kind.
+    const JOINED = [
+      "ติดต่อ​ได้ที่​jo@example.com​ครับ",
+      "ឈ្មោះ​របស់​ខ្ញុំ​jo@example.com",
+      "これは​とても​長い​文章​です​jo@example.com",
+      "会議は月曜です。jo@example.com",
+      "请联系wang@example.cn——我们明天见",
+      "我们——wang@example.cn",
+      "連絡先はjo@example.com‎。次の会議",
+      "jo@example.com​。​次の文",
+      "jo@example．次の文です．",
+      "ภาษาไทย​jo@example.com​ภาษาไทย",
+    ];
+    for (const text of [...SENTENCES, ...JOINED]) {
+      const was = mask(text, reference854(text));
+      const now = mask(text, scrubEmailSpans(text));
+      if (text === "宛先 a@b.com。cc は c@d.com。以上") assert.equal(text.replace(new ScrubEmailPattern(), "[[email]]"), "宛先 [[email]] は [[email]]。以上");
+      else assert.equal(now, was, text);
+    }
+    // The hundred-sentence chain hides the address's 14 characters, not 319.
+    const chain = "jo@example.com。" + "次の文".repeat(100) + "。終わり";
+    assert.equal(chain.length, 319);
+    assert.deepEqual([...scrubEmailSpans(chain)], [[0, 14]]);
+    // Two hundred words joined by zero-width spaces: the address and the one word glued to it, as the deployed
+    // any-letters scan reads a word glued to a plain address; nothing after it.
+    const words = Array.from({ length: 200 }, (_, i) => "単語" + i).join("​") + "​jo@example.com";
+    assert.deepEqual([...scrubEmailSpans(words)].map(([s, e]) => words.slice(s, e)), ["単語199​jo@example.com"]);
+    // Hidden whole, where the deployed step left some or all of each in view.
+    for (const text of WHOLE) {
+      assert.deepEqual([...scrubEmailSpans(text)], [[0, text.length]], text);
+      assert.notDeepEqual(reference854(text), [[0, text.length]], text);
+    }
+    // Admitted (857): another script's last label after an ideographic full stop is not read into the address
+    // (the guard reports it); "cc" after "a@b.com。" is read as a label; a word after a dash's look-alike, in
+    // English letters, is read into the domain as a plain hyphen's would be.
+    const scrub = (text: string): string => text.replace(new ScrubEmailPattern(), "[[email]]");
+    assert.equal(scrub("jo@example。日本"), "jo@example。日本");
+    assert.ok(findNames("jo@example。日本", new Pseudonymiser()).some((l) => l.what === "email"));
+    assert.equal(scrub("a@b.com。cc は"), "[[email]] は");
+    assert.equal(scrub("jo@x.com—then"), "[[email]]");
+    // A character with no width next to anything but an address's own characters is not transparent.
+    for (const text of ["jo@x.com​次", "次​jo@x.com", "jo@x.com​ ", "é​jo@x.com", "jo@x.c​é", "ภ'​jo@x.com"]) assert.equal(mask(text, scrubEmailSpans(text)), mask(text, reference854(text)), text);
+  });
+
+  test("857: 2,000,000 strings of Japanese, Chinese and Thai with ideographic full stops, zero-width spaces and addresses", () => {
+    const ALPHABET = ["次", "の", "文", "会", "議", "我", "们", "ภ", "า", "ษ", "่", "ไ", "。", "。", "​", "​", " ", "、", "jo@example.com", "a@b.c", "jo", "com", "x", "@", ".", "-", "1"];
+    const nonAscii = /[^\x00-\x7f]/;
+    let compared = 0;
+    let changed = 0;
+    let local = 0;
+    let domain = 0;
+    let past = 0;
+    const examples: string[] = [];
+    const failures: string[] = [];
+    for (const text of generated(ALPHABET, 2_000_000, 8571, 14)) {
+      compared++;
+      const old = reference854(text);
+      const now = [...scrubEmailSpans(text)];
+      const was = hidden(text.length, old);
+      const is = hidden(text.length, now);
+      let more = false;
+      for (const [s, e] of now) {
+        for (let i = s; i < e; i++) {
+          if (was[i] || !is[i]) continue;
+          more = true;
+          if (!nonAscii.test(text[i]!) || !/\p{L}|\p{M}/u.test(text[i]!)) continue;
+          // A non-ASCII letter newly hidden: on which side of the span's at sign, and what joins its word to the
+          // address. The decision ends a full stop or a zero-width space doing that; what remains is a word glued
+          // straight to an English letter, digit, hyphen or dot of the address, which the deployed any-letters
+          // scan reads into a plain address too.
+          const at = text.indexOf("@", s);
+          const before = at === -1 || at >= e || i < at;
+          if (before) local++;
+          else domain++;
+          let j = i;
+          const word = /[\p{L}\p{M}]/u;
+          if (before) while (j + 1 < e && nonAscii.test(text[j + 1]!) && word.test(text[j + 1]!)) j++;
+          else while (j - 1 >= s && nonAscii.test(text[j - 1]!) && word.test(text[j - 1]!)) j--;
+          const joiner = text[before ? j + 1 : j - 1] ?? "";
+          if (/[。​]/.test(joiner)) {
+            past++;
+            if (failures.length < 5) failures.push(`${JSON.stringify(text[i])} at ${i} joined across a full stop or a zero-width space: ${JSON.stringify(text)}`);
+          }
+          if (examples.length < 3 && !examples.includes(text)) examples.push(text);
+        }
+      }
+      if (more) changed++;
+      for (let i = 0; i < text.length; i++) if (was[i] && !is[i] && failures.length < 5) failures.push(`854 hid ${i}, now shown: ${JSON.stringify(text)}`);
+    }
+    console.log(`857, CJK and Thai: ${compared} strings, ${changed} where more is hidden; non-ASCII letters newly hidden: ${local} before an at sign (a word glued to a local part), ${domain} after one, ${past} joined across a full stop or a zero-width space; e.g. ${examples.map((e) => JSON.stringify(e)).join(", ")}`);
+    assert.deepEqual(failures, []);
+    assert.equal(past, 0);
+  });
+
+  test("857: the shortcut's list covers everything the view reads differently", () => {
+    // Every code point, beside an address's characters: where the shortcut says the text needs no view, a view
+    // made anyway is the text itself, unit for unit.
+    const missed: string[] = [];
+    for (let cp = 0x80; cp <= 0x10ffff; cp++) {
+      if (cp >= 0xd800 && cp <= 0xdfff) continue;
+      const c = String.fromCodePoint(cp);
+      for (const text of [`a${c}b@x.com`, `jo@x${c}com`, `${c}`]) {
+        if (viewOf(text)) continue;
+        const forced = viewOf(text, true)!;
+        if ((forced.text !== text || forced.at.length !== text.length) && missed.length < 5) missed.push(`U+${cp.toString(16)}`);
+      }
+    }
+    assert.deepEqual(missed, []);
+    // And 1,000,000 generated strings the shortcut passes: a forced view finds exactly what the three scans find.
+    const ALPHABET = ["a", "b", "0", "é", "次", "ภ", "่", "\u{1D49C}", "\uD835", "\uDC00", "́", "͏", ".", "-", "_", "%", "+", "@", " ", "·", "、", "―", "x", "[at]", "a@b.c", "x@", "c"];
+    let passed = 0;
+    let withHit = 0;
+    const diffs: string[] = [];
+    for (const text of generated(ALPHABET, 1_000_000, 8572)) {
+      if (viewOf(text)) continue;
+      passed++;
+      const forced = viewOf(text, true)!;
+      const old = reference854(text);
+      if (old.length) withHit++;
+      const inView = IN_VIEW.flatMap((re) => spans(re, forced.text));
+      if ((forced.text !== text || JSON.stringify(merged([...raw(text), ...inView])) !== JSON.stringify(old)) && diffs.length < 5) diffs.push(JSON.stringify(text));
+    }
+    console.log(`857, shortcut: ${passed} strings with no character the view reads, ${withHit} with an address; a forced view finds nothing more`);
+    assert.deepEqual(diffs, []);
+    assert.ok(passed > 300_000 && withHit > 50_000, `${passed}, ${withHit}`);
+  });
+
   test("the worst cases at 1,000,000 characters take a moment, not seconds", () => {
     const step = new Pseudonymiser().scrubSteps().find(([re]) => re instanceof ScrubEmailPattern)![0];
     const p = new Pseudonymiser();
     p.label("user", "005000000000001AAA", "Alex Morgan");
-    const UNITS = ["​", "a​", "‍­", "a​@", "​a@b.c", "。", "a。", "a@b。", "@b。", "．", "＠", "a＠", "a＠b．", "a'", "a'b", "'", "’a", "o'brien@", "a'b@c。", "a'b@c.d ", "－", "j＿", "\uD835​", "_", "a@", "é@b.c "];
+    const UNITS = ["​", "a​", "‍­", "a​@", "​a@b.c", "。", "a。", "a@b。", "@b。", "．", "＠", "a＠", "a＠b．", "a'", "a'b", "'", "’a", "o'brien@", "a'b@c。", "a'b@c.d ", "－", "j＿", "\uD835​", "_", "a@", "é@b.c ",
+      // 857: only characters with no width (pairs among them), long Japanese with full stops and addresses, dashes, Thai joined by zero-width spaces.
+      "​‎­⁦\u{E0041}", "‎", "次の文です。", "連絡先はjo@example.com。次の会議は月曜です。", "jo@a。b。", "a—", "cn——我们", "ภาษา​", "a​@b。c ", "ｊｏ＠ｅｘ．ｃｏｍ "];
     const times: string[] = [];
     for (const unit of UNITS) {
       const text = fill(unit);
