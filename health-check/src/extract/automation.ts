@@ -229,6 +229,14 @@ async function readApex<R extends { Id: string }>(ctx: ExtractContext, object: "
   return { rows, lastChanged: { status: "refused", reason: refused.reason } };
 }
 
+/**
+ * Whether a read of ApexClass or ApexTrigger was refused because the org's
+ * edition has no Apex of its own: refused as not available, on an org read as
+ * Professional Edition. The Apex step and the code-lint step both ask it (DECISIONS.md 710, 823).
+ */
+export const apexRefusedByEdition = <T>(edition: string | undefined, rows: Sourced<T>): rows is Extract<Sourced<T>, { status: "unavailable" }> =>
+  rows.status === "unavailable" && edition === "Professional Edition" && /isn't available in this org/.test(rows.reason);
+
 export const apexExtractor: Extractor<ApexData> = {
   id: "apex",
   // 9: queries in loops count the WithBinds forms and cursors (DECISIONS.md 470).
@@ -267,8 +275,7 @@ export const apexExtractor: Extractor<ApexData> = {
     // gap. A real one read as if the check had failed.
     const org = ctx.get(orgExtractor);
     const edition = org?.status === "ok" ? org.data[0]?.OrganizationType : undefined;
-    const noApex = <T>(rows: Sourced<T>): Sourced<T> =>
-      rows.status === "unavailable" && edition === "Professional Edition" && /isn't available in this org/.test(rows.reason) ? { ...rows, reason: APEX_POINTER } : rows;
+    const noApex = <T>(rows: Sourced<T>): Sourced<T> => (apexRefusedByEdition(edition, rows) ? { ...rows, reason: APEX_POINTER } : rows);
     const classRows = stripBodies(classes.rows, "ApexClass", references);
     const triggerRows = stripBodies(triggers.rows, "ApexTrigger", references);
     // Kept only once every page of both is read, so a step stopped part way and

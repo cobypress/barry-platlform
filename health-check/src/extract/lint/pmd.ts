@@ -14,6 +14,8 @@ import { bound, MAX_SOURCE_CHARS, notRun, rulesSeen, tallyOf, type LintFinding, 
 
 export const PMD_VERSION = "7.29.0";
 export const PMD_NOT_INSTALLED = "PMD isn't installed on this worker.";
+/** PMD's note when it was handed no class or trigger at all. */
+export const NO_APEX_FILES = "There's no Apex code in this org to check.";
 /** Our ruleset, the only one PMD is ever given. */
 export const PMD_RULESET = fileURLToPath(new URL("./pmd-apex.xml", import.meta.url));
 export const PMD_TIME_LIMIT_MS = 5 * 60_000;
@@ -320,7 +322,7 @@ export async function runPmd(files: ApexFile[], install: PmdInstall, options: Pm
     else if (file.body.length > MAX_SOURCE_CHARS) skipped.tooLarge++;
     else handed.push(file);
   }
-  if (handed.length === 0) return notRun("pmd", files.length === 0 ? "There's no Apex code in this org to check." : "None of the org's Apex code could be handed to PMD: each class and trigger was unreadable or too large.");
+  if (handed.length === 0) return notRun("pmd", files.length === 0 ? NO_APEX_FILES : "None of the org's Apex code could be handed to PMD: each class and trigger was unreadable or too large.");
 
   const dir = mkdtempSync(join(base, LINT_TEMP_PREFIX));
   try {

@@ -1,8 +1,10 @@
 import { BudgetStopError } from "../salesforce/budget.ts";
 import { lintJavaScript, type EslintOptions } from "./lint/eslint.ts";
+import { apexRefusedByEdition } from "./automation.ts";
+import { orgExtractor } from "./configuration.ts";
 import { notRun, type ToolRun } from "./lint/findings.ts";
-import { PMD_NOT_INSTALLED, runPmd, type ApexFile, type PmdInstall, type PmdOptions } from "./lint/pmd.ts";
-import { readSoql, type Extractor, type Sourced } from "./types.ts";
+import { NO_APEX_FILES, PMD_NOT_INSTALLED, runPmd, type ApexFile, type PmdInstall, type PmdOptions } from "./lint/pmd.ts";
+import { readSoql, type ExtractContext, type Extractor, type Sourced } from "./types.ts";
 
 // PMD and ESLint beside our own code scan (DECISIONS.md 670). Six groups of
 // PMD's rules are shown in technical health, unscored, and every rule's counts
@@ -38,6 +40,16 @@ export const LINT_BUDGET_ROOM = 200;
 const BUDGET_SHORT = "The run's API budget hadn't clear room for reading the Apex code again, so PMD didn't run. Nothing else in the run is affected.";
 const BUDGET_HIT = "The run's API budget ran short while the Apex code was read again, so PMD didn't run. Nothing else in the run is affected.";
 
+/** The org's edition as the run read it, or undefined when it wasn't (or, in a test, there's no run). */
+function editionOf(ctx: ExtractContext): string | undefined {
+  try {
+    const org = ctx.get?.(orgExtractor);
+    return org?.status === "ok" ? org.data[0]?.OrganizationType : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The error's class name only: its message could quote what a tool read. */
 const className = (err: unknown): string => (err instanceof Error ? err.constructor.name : typeof err);
 
@@ -68,7 +80,17 @@ export const codeLintExtractor: Extractor<CodeLintData> = {
       if (err instanceof BudgetStopError) return { pmd: notRun("pmd", BUDGET_HIT), eslint };
       throw err;
     }
-    if (classes.status !== "ok" && triggers.status !== "ok") return { pmd: notRun("pmd", `The Apex code couldn't be read: ${classes.reason}`), eslint };
+    if (classes.status !== "ok" && triggers.status !== "ok") {
+      // Refused because the edition has none of its own, by the Apex step's own test, is its own cause (DECISIONS.md 823).
+      const edition = editionOf(ctx);
+      const cause = apexRefusedByEdition(edition, classes) && apexRefusedByEdition(edition, triggers) ? "edition" : undefined;
+      return { pmd: notRun("pmd", `The Apex code couldn't be read: ${classes.reason}`, cause), eslint };
+    }
+    // Both read whole and empty: the org has no class or trigger outside an installed package's namespace,
+    // which the queries' NamespacePrefix = null is. Only then is "no Apex of its own" true (DECISIONS.md 823).
+    if (classes.status === "ok" && triggers.status === "ok" && !classes.truncated && !triggers.truncated && classes.data.length === 0 && triggers.data.length === 0) {
+      return { pmd: notRun("pmd", NO_APEX_FILES, "no_own_apex"), eslint };
+    }
     const files: ApexFile[] = [
       ...(classes.status === "ok" ? classes.data.map((r) => ({ kind: "class" as const, name: r.Name, body: r.Body ?? "" })) : []),
       ...(triggers.status === "ok" ? triggers.data.map((r) => ({ kind: "trigger" as const, name: r.Name, body: r.Body ?? "" })) : []),

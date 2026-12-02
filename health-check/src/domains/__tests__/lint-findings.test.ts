@@ -8,7 +8,12 @@ import { LINT_GROUPS, LINT_RULE_IDS } from "../technical-health/lint.ts";
 import { overallScore, scoreDomains, UNSCORED_RULES } from "../scoring.ts";
 import { codeLintExtractor, type CodeLintData } from "../../extract/code-lint.ts";
 import { bound, notRun, rulesSeen, tallyOf, type LintFinding, type LintKind, type ToolRun } from "../../extract/lint/findings.ts";
-import { PMD_NOT_INSTALLED, PMD_RULES, PMD_VERSION } from "../../extract/lint/pmd.ts";
+import { NO_APEX_FILES, PMD_NOT_INSTALLED, PMD_RULES, PMD_VERSION } from "../../extract/lint/pmd.ts";
+import type { ExtractContext } from "../../extract/types.ts";
+import { orgExtractor } from "../../extract/configuration.ts";
+import { BudgetStopError } from "../../salesforce/budget.ts";
+import { SalesforceError } from "../../salesforce/client.ts";
+import { APEX_POINTER } from "../../salesforce/refusal-words.ts";
 import { NO_JAVASCRIPT } from "../../extract/lint/eslint.ts";
 import { LINT_TOTALS_FILE, LintTotals, lintTotals } from "../../extract/lint/totals.ts";
 import { runHealthCheck } from "../../engine/run.ts";
@@ -437,5 +442,119 @@ describe("every rule's totals, kept (decision 673)", () => {
       assert.match(f.evidence[0]!.note ?? "", /PMD's step failed, so nothing it found was kept\./);
     }
     assert.deepEqual(JSON.parse(readFileSync(join(result.dir, LINT_TOTALS_FILE), "utf8")), { version: 1, pmd: { status: "not_run" } });
+  });
+});
+
+describe("why there was nothing to check, as the step recorded it (decision 823)", () => {
+  const NONE_OWN = "There was nothing for us to check, because the org has no Apex classes or triggers of its own. We don't check code that comes with installed packages.";
+  const PRESENT = "We couldn't check this, because our code checker didn't run in this health check.";
+  const REFUSED = "The Apex code couldn't be read: ApexClass isn't available in this org, or to the connected user.";
+  type Rows = Array<{ Name: string; Body?: string }>;
+  /** The step's context: reads answered from rows, or refused as not available; the org read as `edition`. */
+  const stepContext = (o: { classes?: Rows; triggers?: Rows; refuse?: boolean; edition?: string; codeLint: ExtractContext["codeLint"]; room?: () => void }): ExtractContext =>
+    ({
+      client: {
+        budget: { assertCanSpend: o.room ?? (() => {}) },
+        query: async (soql: string) => {
+          const object = /FROM (ApexClass|ApexTrigger)\b/.exec(soql)![1]!;
+          if (o.refuse) throw new SalesforceError(400, "INVALID_TYPE", `sObject type '${object}' is not supported.`);
+          return { records: object === "ApexTrigger" ? (o.triggers ?? []) : (o.classes ?? []), truncated: false };
+        },
+      },
+      get: <T>(e: { id: string }): T => {
+        if (e.id !== orgExtractor.id || !o.edition) throw new Error(`Extractor "${e.id}" must run first`);
+        return { status: "ok", data: [{ OrganizationType: o.edition }] } as T;
+      },
+      codeLint: o.codeLint,
+    }) as unknown as ExtractContext;
+  const withPmd = async (): Promise<{ pmd: ReturnType<typeof fakePmd>; temp: string }> => {
+    const base = tempDir();
+    const temp = join(base, "tmp");
+    (await import("node:fs")).mkdirSync(temp);
+    return { pmd: fakePmd(base), temp };
+  };
+  const options = (outDir: string, extra = {}) => ({ provider: syntheticProvider, connectedUser: CONNECTED_USER, calibration: loadCalibration(), modules: SALES_CLOUD_MODULES, outDir, now: new Date(AS_OF), transport: new Simulator(), log: () => {}, ...extra });
+  const six = (data: CodeLintData, reason: string, note: string): void => {
+    const findings = analyse(data);
+    for (const id of LINT_RULE_IDS) {
+      const f = only(findings, id);
+      assert.equal(f.status, "not_measurable", id);
+      assert.equal(f.notMeasurableReason, reason, id);
+      assert.equal(f.evidence[0]!.note, `PMD: ${note}`, id);
+    }
+  };
+
+  test("(1) the step read the org and found no class or trigger of its own: all six say so, with no figure", async () => {
+    const { pmd, temp } = await withPmd();
+    const data = await codeLintExtractor.run(stepContext({ codeLint: { pmd, pmdOptions: { tempBase: temp } }, edition: "Enterprise Edition" }));
+    assert.equal(data.pmd.status === "not_run" && data.pmd.cause, "no_own_apex");
+    six(data, NONE_OWN, NO_APEX_FILES);
+    assert.ok(!/\d/.test(NONE_OWN));
+    // On a Professional Edition org that answered with none, the same: it was read, not refused.
+    six(await codeLintExtractor.run(stepContext({ codeLint: { pmd, pmdOptions: { tempBase: temp } }, edition: "Professional Edition" })), NONE_OWN, NO_APEX_FILES);
+  });
+
+  test("(1) not when only one kind was read: classes refused and no trigger is not \"no Apex of its own\"", async () => {
+    const { pmd, temp } = await withPmd();
+    const ctx = stepContext({ codeLint: { pmd, pmdOptions: { tempBase: temp } }, edition: "Enterprise Edition" });
+    const query = ctx.client.query.bind(ctx.client);
+    (ctx.client as { query: unknown }).query = async (soql: string) => {
+      if (/FROM ApexClass\b/.test(soql)) throw new SalesforceError(400, "INVALID_TYPE", "sObject type 'ApexClass' is not supported.");
+      return query(soql);
+    };
+    const data = await codeLintExtractor.run(ctx);
+    assert.equal(data.pmd.status === "not_run" && data.pmd.cause, undefined);
+    assert.equal(only(analyse(data), "tech.lint-tests").notMeasurableReason, PRESENT);
+  });
+
+  test("(2) Professional Edition, the reads refused as not available: all six give the edition's reason, word for word", async () => {
+    const { pmd, temp } = await withPmd();
+    const data = await codeLintExtractor.run(stepContext({ codeLint: { pmd, pmdOptions: { tempBase: temp } }, refuse: true, edition: "Professional Edition" }));
+    assert.equal(data.pmd.status === "not_run" && data.pmd.cause, "edition");
+    six(data, APEX_POINTER, REFUSED);
+  });
+
+  test("(3) the same refusal on another edition, or with the edition unread, is the present sentence", async () => {
+    const { pmd, temp } = await withPmd();
+    for (const edition of ["Enterprise Edition", undefined]) {
+      const data = await codeLintExtractor.run(stepContext({ codeLint: { pmd, pmdOptions: { tempBase: temp } }, refuse: true, ...(edition ? { edition } : {}) }));
+      six(data, PRESENT, REFUSED);
+    }
+  });
+
+  test("(3) no PMD on the worker, the API budget, a time limit, a thrown error: the present sentence, unchanged", async () => {
+    const { pmd, temp } = await withPmd();
+    const pro = { edition: "Professional Edition" };
+    six(await codeLintExtractor.run(stepContext({ ...pro, codeLint: { pmd: null, pmdMissing: PMD_NOT_INSTALLED } })), PRESENT, PMD_NOT_INSTALLED);
+    const short = await codeLintExtractor.run(stepContext({ ...pro, codeLint: { pmd, pmdOptions: { tempBase: temp } }, room: () => { throw new BudgetStopError("budget"); } }));
+    assert.equal(short.pmd.status === "not_run" && short.pmd.cause, undefined);
+    six(short, PRESENT, (short.pmd as { reason: string }).reason);
+    const hang = await codeLintExtractor.run(stepContext({ ...pro, classes: [{ Name: "Hang", Body: "public class Hang { // FAKE_PMD_HANG\n}" }], codeLint: { pmd, pmdOptions: { tempBase: temp, timeLimitMs: 1500 } } }));
+    assert.match((hang.pmd as { reason: string }).reason, /didn't finish within/);
+    six(hang, PRESENT, (hang.pmd as { reason: string }).reason);
+    // A temporary folder that is a file: runPmd throws, and the step says PMD couldn't be run.
+    const file = join(temp, "not-a-folder");
+    (await import("node:fs")).writeFileSync(file, "");
+    const thrown = await codeLintExtractor.run(stepContext({ ...pro, classes: [{ Name: "A", Body: "public class A {}" }], codeLint: { pmd, pmdOptions: { tempBase: file } } }));
+    assert.match((thrown.pmd as { reason: string }).reason, /^PMD couldn't be run here/);
+    six(thrown, PRESENT, (thrown.pmd as { reason: string }).reason);
+  });
+
+  test("a run whose code-lint step was kept before 823 and resumed after: no cause stored, so the present sentence", async () => {
+    const out = tempDir();
+    const { pmd, temp } = await withPmd();
+    const first = await runHealthCheck(options(out, { codeLint: { pmd, pmdOptions: { tempBase: temp } }, modules: [technicalHealthModule] }));
+    // The step's result as a pre-823 engine kept it for an org with no Apex: the note, and no cause.
+    const kept = join(first.dir, "checkpoints", "code-lint.json");
+    const old = { pmd: { status: "not_run", tool: "pmd", reason: NO_APEX_FILES }, eslint: { status: "not_run", tool: "eslint", reason: NO_JAVASCRIPT } };
+    (await import("node:fs")).writeFileSync(kept, JSON.stringify(old));
+    const resumed = await runHealthCheck(options(out, { resume: first.run.id, codeLint: { pmd, pmdOptions: { tempBase: temp } }, modules: [technicalHealthModule] }));
+    // Reused, not read again.
+    assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), old);
+    for (const id of LINT_RULE_IDS) {
+      const f = only(resumed.output!.findings, id);
+      assert.equal(f.notMeasurableReason, PRESENT, id);
+      assert.equal(f.evidence[0]!.note, `PMD: ${NO_APEX_FILES}`, id);
+    }
   });
 });
