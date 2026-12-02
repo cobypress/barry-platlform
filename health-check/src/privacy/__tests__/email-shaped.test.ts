@@ -6,6 +6,9 @@ import { EMAIL_SOURCE, EmailPattern, findUnicodeEmail, UNICODE_EMAIL_SOURCE } fr
 import { findNames } from "../names.ts";
 import { Pseudonymiser } from "../pseudonymiser.ts";
 import { indexReferences, type ReferenceIndex } from "../../extract/metadata-parse.ts";
+import { EMAIL_SPANS_SOURCE, emailSpans, extractFigures } from "../../numbercheck/extract.ts";
+import { LINK_OR_EMAIL_SOURCE, linkOrEmailSpans, maskText } from "../../render/repair.ts";
+import { addressShaped } from "../../worker/pulse-show.ts";
 
 // Every email-shaped pattern in the engine is scanned in linear time and matches
 // exactly what it matched before (DECISIONS.md 852). Each old pattern is kept
@@ -173,4 +176,99 @@ describe("the names guard's address pattern (DECISIONS.md 852, part 3)", () => {
       assert.ok(ms < 1000, `${unit}: ${ms.toFixed(0)} ms`);
     }
   });
+});
+
+/** Each text where `now` differs from the old pattern's matches, text and offset, up to five, with counts. */
+function compare(old: RegExp, now: (text: string) => Hit[], texts: Iterable<string>): { compared: number; withHit: number; diffs: string[] } {
+  let compared = 0;
+  let withHit = 0;
+  const diffs: string[] = [];
+  for (const text of texts) {
+    compared++;
+    const expected = hits(old, text);
+    if (expected.length) withHit++;
+    if (JSON.stringify(now(text)) !== JSON.stringify(expected) && diffs.length < 5) diffs.push(text);
+  }
+  return { compared, withHit, diffs };
+}
+const spansToHits = (text: string, spans: Iterable<readonly [number, number]>): Hit[] => [...spans].map(([a, b]) => [text.slice(a, b), a] as const);
+/** Each unit at 1,000,000 characters, under a second, with the times printed. */
+function timed(name: string, units: string[], run: (text: string) => unknown): void {
+  for (const unit of units) {
+    const text = fill(unit);
+    const ms = time(() => run(text));
+    console.log(`${name} ${JSON.stringify(unit)} x 1,000,000: ${ms.toFixed(1)} ms`);
+    assert.ok(ms < 1000, `${name} ${unit}: ${ms.toFixed(0)} ms`);
+  }
+}
+
+describe("a document repair's links and addresses (DECISIONS.md 852, part 4)", () => {
+  const OLD = new RegExp(LINK_OR_EMAIL_SOURCE, "gu");
+  const now = (text: string): Hit[] => spansToHits(text, linkOrEmailSpans(text));
+  test("hand cases, every short string over its pieces and 1,000,000 generated strings match as before", () => {
+    const CASES = ["see https://example.com/a?b=c) and jo@example.com", "www.example.com", "http://", "https://x", "xhttp://a@b.c", "a@b.chttp://x", "é@b.c_x@d.e", "jö.smith@exämple.com", "<http://a>", "\"www.a\"", "'http://a'", "http://\ud800x", "a@b", "", "www.@a.b", "https://\u{1D49C}@b.c"];
+    for (const text of CASES) assert.deepEqual(now(text), hits(OLD, text), JSON.stringify(text));
+    const pieces = ["www.", "http://", "https://", "a", "é", ".", "@", " ", ")", "-"];
+    const short = compare(OLD, now, exhaustive(pieces, 6));
+    const many = compare(OLD, now, generated([...pieces, "h", "t", "p", "s", ":", "/", "w", "<", ">", '"', "'", "_", "%", "+", "\u{1D49C}", "٣", "́", "\ud800", " ", "\n", "a@b.c"], 1_000_000, 8521));
+    console.log(`repair: exhaustive ${short.compared} (${short.withHit} with a match), generated ${many.compared} (${many.withHit} with a match), no difference`);
+    assert.deepEqual([...short.diffs, ...many.diffs], []);
+    assert.ok(many.withHit > 200_000);
+  });
+  test("a mask still stays out of a link or an address", () => {
+    const { text, masked } = maskText("18% at https://x.com/18% and jö18%@exämple.com, 18%", [/18%/g], "#");
+    assert.deepEqual([text, masked], ["# at https://x.com/18% and jö18%@exämple.com, #", 2]);
+  });
+  test("the worst cases take a moment", () => timed("repair", ["_", ".", "a", "é", "a@", "a.b", "a@b.", "w", "www.", "h", "http:/", "é@"], linkOrEmailSpans));
+});
+
+describe("a Show's chooser check (DECISIONS.md 852, part 4)", () => {
+  const OLD = /\S+@\S+/g;
+  const now = (text: string): Hit[] => {
+    const hit = addressShaped(text);
+    return hit ? [[text.slice(hit[0], hit[1]), hit[0]]] : [];
+  };
+  // The old pattern was used once, without g: its first match is what it had.
+  const first = (text: string): Hit[] => hits(OLD, text).slice(0, 1);
+  test("hand cases, every short string and 1,000,000 generated strings match as before", () => {
+    const CASES = ["coby@example.com", "a@b", "@a", "a@", "@", "a@@", "@@a", " a@b ", "x y@z w", " a@b﻿", "a @b", ""];
+    const firstNow = (text: string): Hit[] => now(text);
+    for (const text of CASES) assert.deepEqual(firstNow(text), first(text), JSON.stringify(text));
+    const alphabet = ["a", "@", " ", "\t", " ", "﻿", "\ud83d", "é"];
+    let compared = 0;
+    let withHit = 0;
+    const diffs: string[] = [];
+    const texts = function* () {
+      yield* exhaustive(alphabet, 7);
+      yield* generated(alphabet, 1_000_000, 8522, 24);
+    };
+    for (const text of texts()) {
+      compared++;
+      const expected = first(text);
+      if (expected.length) withHit++;
+      if (JSON.stringify(now(text)) !== JSON.stringify(expected) && diffs.length < 5) diffs.push(text);
+      assert.equal(addressShaped(text) !== null, /\S+@\S+/.test(text));
+    }
+    console.log(`pulse-show: ${compared} strings, ${withHit} with a match, no difference`);
+    assert.deepEqual(diffs, []);
+  });
+  test("the worst cases take a moment", () => timed("pulse-show", ["a", "@", "a@", " a", "aa@"], addressShaped));
+});
+
+describe("the number check's address reader (DECISIONS.md 852, part 4)", () => {
+  const OLD = new RegExp(EMAIL_SPANS_SOURCE, "g");
+  const now = (text: string): Hit[] => spansToHits(text, emailSpans(text));
+  test("hand cases, every short string and 1,000,000 generated strings match as before", () => {
+    const CASES = ["jane.doe@example.com", "a@b.c_x@d.e", "a@b.cc.d@e.f", "jo@example.comal@example.com", "a@b", "@name", "name@", "v2@3x", "a@b.", "a@.b", "a@b..c", "a@b.c..d", "..a@b.c", "a@@b.c", "é@b.c", "jöe@b.c", "Write to jane@example.com.", ""];
+    for (const text of CASES) assert.deepEqual(now(text), hits(OLD, text), JSON.stringify(text));
+    const short = compare(OLD, now, exhaustive(["a", "é", ".", "-", "_", "@", " "], 7));
+    const many = compare(OLD, now, generated(["a", "b", "Z", "0", "9", "-", "_", "%", "+", ".", "@", " ", ",", "(", '"', "é", "\n", "ab", "x.y", "a@b", "@b.c", "a@b.c", "..", "--"], 1_000_000, 8523));
+    console.log(`number check: exhaustive ${short.compared} (${short.withHit} with an address), generated ${many.compared} (${many.withHit} with an address), no difference`);
+    assert.deepEqual([...short.diffs, ...many.diffs], []);
+  });
+  test("an address is still one identifier", () => {
+    const figures = extractFigures("Mail jo2@example.com about the 12 deals").figures;
+    assert.deepEqual(figures.map((f) => [f.raw, f.kind]), [["jo2@example.com", "identifier"], ["12", "number"]]);
+  });
+  test("the worst cases take a moment", () => timed("number check", ["_", ".", "a", "a@", "a.b", "a@b.", "@a.a.a.a"], emailSpans));
 });

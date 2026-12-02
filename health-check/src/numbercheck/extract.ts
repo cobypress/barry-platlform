@@ -190,10 +190,55 @@ const fullYear = (raw: string): number => (raw.length === 2 ? 2000 + Number(raw)
 function scanIdentifiers(s: Scanner): void {
   s.each(/\[\[[^\]]*\]\]/g, (_m, a, b) => s.add(a, b, { kind: "token" }));
   s.each(/\b(?:https?:\/\/|www\.)[^\s)]+/gi, (_m, a, b) => s.add(a, b, { kind: "identifier" }));
-  s.each(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g, (_m, a, b) => s.add(a, b, { kind: "identifier" }));
+  // An address, read as EMAIL_SPANS_SOURCE in linear time; its matches never overlap, so each is still unclaimed.
+  for (const [a, b] of emailSpans(s.work)) s.add(a, b, { kind: "identifier" });
   // Before dates: a run id holds a date that isn't a claim about anything.
   s.each(/\bhc-\d{4}-\d{2}-\d{2}-[0-9a-f]{8}\b/g, (_m, a, b) => s.add(a, b, { kind: "identifier" }));
   s.each(/\bf-[0-9a-f]{12}\b/g, (_m, a, b) => s.add(a, b, { kind: "identifier" }));
+}
+
+/** What emailSpans matches as, by which it is tested. */
+export const EMAIL_SPANS_SOURCE = String.raw`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+`;
+const isLabelCode = (c: number): boolean => (c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a) || (c >= 0x30 && c <= 0x39) || c === 0x2d;
+const isLocalCode = (c: number): boolean => isLabelCode(c) || c === 0x2e || c === 0x5f || c === 0x25 || c === 0x2b;
+
+/**
+ * Every match of EMAIL_SPANS_SOURCE, as [start, end), in time that grows only
+ * with the text: the pattern itself backtracked over a long run of an address's
+ * characters (DECISIONS.md 852). An address from any place in a run of the local
+ * part's characters needs the "@" at the run's end and the domain after it, so
+ * the run is read once; the domain is read label by label, greedily, as the
+ * pattern reads it. The privacy scrub scans the same way (src/privacy/email.ts);
+ * this file keeps its own copy because the console copies it word for word.
+ */
+export function emailSpans(text: string): Array<readonly [number, number]> {
+  const out: Array<readonly [number, number]> = [];
+  let i = 0;
+  while (i < text.length) {
+    if (!isLocalCode(text.charCodeAt(i))) {
+      i++;
+      continue;
+    }
+    const start = i;
+    let runEnd = i + 1;
+    while (runEnd < text.length && isLocalCode(text.charCodeAt(runEnd))) runEnd++;
+    // When the run's first place gives no match, no place in it does.
+    i = runEnd;
+    if (runEnd >= text.length || text.charCodeAt(runEnd) !== 0x40) continue;
+    let d = runEnd + 1;
+    while (d < text.length && isLabelCode(text.charCodeAt(d))) d++;
+    if (d === runEnd + 1) continue;
+    let end = -1;
+    while (d + 1 < text.length && text.charCodeAt(d) === 0x2e && isLabelCode(text.charCodeAt(d + 1))) {
+      d += 2;
+      while (d < text.length && isLabelCode(text.charCodeAt(d))) d++;
+      end = d;
+    }
+    if (end === -1) continue;
+    out.push([start, end]);
+    i = end;
+  }
+  return out;
 }
 
 function scanAlphanumeric(s: Scanner): void {

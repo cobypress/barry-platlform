@@ -1,5 +1,6 @@
 import type { ReportInput } from "../narrative/sections.ts";
 import { extractFigures } from "../numbercheck/index.ts";
+import { cpWidth, uLocalWidth, uRun } from "../privacy/email.ts";
 import type { Finding, ManualStep, Metric } from "../schemas/index.ts";
 
 // Decision 682, item 4. A figure no output can trace that the engine's own data
@@ -69,11 +70,59 @@ export function heldPattern(raw: string): RegExp {
 }
 
 /** A web address or an email, which a mask never goes inside. */
-const LINK_OR_EMAIL = /(?:https?:\/\/|www\.)[^\s<>"')]+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+export const LINK_OR_EMAIL_SOURCE = String.raw`(?:https?:\/\/|www\.)[^\s<>"')]+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+`;
+
+const LINK_STOP = /^[\s<>"')]$/u;
+/** Where a link read from `i` ends, or -1: "http://", "https://" or "www." and at least one character that isn't a space, <, >, a quote or ")". */
+function linkEnd(text: string, i: number): number {
+  const prefix = text.startsWith("https://", i) ? 8 : text.startsWith("http://", i) ? 7 : text.startsWith("www.", i) ? 4 : 0;
+  if (!prefix) return -1;
+  let end = i + prefix;
+  while (end < text.length) {
+    const w = cpWidth(text, end);
+    if (LINK_STOP.test(text.slice(end, end + w))) break;
+    end += w;
+  }
+  return end > i + prefix ? end : -1;
+}
+
+/**
+ * Every match of LINK_OR_EMAIL_SOURCE (with g and u), as [start, end), scanned in
+ * linear time: the pattern backtracked over a long run of an address's characters
+ * (DECISIONS.md 852). At each place the link is tried first, as the alternation
+ * does; an address from any place in a run of its local characters needs the same
+ * "@" and domain, so the run is read once.
+ */
+export function linkOrEmailSpans(text: string): Array<readonly [number, number]> {
+  const out: Array<readonly [number, number]> = [];
+  let i = 0;
+  // The run of local characters `i` is in, read when the scan entered it.
+  let runEnd = -1;
+  let runMatch = -1;
+  while (i < text.length) {
+    const link = linkEnd(text, i);
+    if (link !== -1) {
+      out.push([i, link]);
+      i = link;
+      runEnd = -1;
+      continue;
+    }
+    const w = uLocalWidth(text, i);
+    if (w && i >= runEnd) ({ runEnd, end: runMatch } = uRun(text, i));
+    if (w && runMatch !== -1) {
+      out.push([i, runMatch]);
+      i = runMatch;
+      runEnd = -1;
+      continue;
+    }
+    i += w || cpWidth(text, i);
+  }
+  return out;
+}
 
 /** The text with each of these figures masked where it's written, and how many times. Never inside a link or an email. */
 export function maskText(text: string, patterns: RegExp[], mask = MASK): { text: string; masked: number } {
-  const links = [...text.matchAll(LINK_OR_EMAIL)].map((m) => [m.index, m.index + m[0].length] as const);
+  const links = linkOrEmailSpans(text);
   const inLink = (at: number, end: number): boolean => links.some(([a, b]) => at < b && end > a);
   let masked = 0;
   let out = text;
@@ -89,7 +138,7 @@ export function maskText(text: string, patterns: RegExp[], mask = MASK): { text:
       masked++;
     }
     out = rebuilt + out.slice(from);
-    links.splice(0, links.length, ...[...out.matchAll(LINK_OR_EMAIL)].map((m) => [m.index, m.index + m[0].length] as const));
+    links.splice(0, links.length, ...linkOrEmailSpans(out));
   }
   return { text: out, masked };
 }
