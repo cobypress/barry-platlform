@@ -1,3 +1,4 @@
+import { rescrubFinding } from "../engine/rescrub.ts";
 import { RULE_CHANGES_FILE } from "../progress/compare.ts";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { FACTS_FILE } from "../extract/facts.ts";
@@ -152,10 +153,12 @@ export function loadRun(dir: string, options: { baseline?: boolean; baselineRows
   const facts = readOptional<unknown>(join(dir, FACTS_FILE));
   const stageMeanings = readOptional<unknown>(join(dir, STAGE_MEANINGS_FILE));
   const rules = readOptional<unknown>(join(dir, RULES_FILE));
+  const pseudonyms = loadPseudonymMap(dir);
   const input: ReportInput = {
     run: Run.parse(read(join(dir, "run.json"))),
     calibration: Calibration.parse(read(join(dir, "calibration.json"))),
-    findings: z.array(Finding).parse(read(join(dir, "findings.json"))),
+    // Scrubbed again with the run's names, in case they were stored before a scrub that catches more (DECISIONS.md 824).
+    findings: z.array(Finding).parse(read(join(dir, "findings.json"))).map((f) => rescrubFinding(f, pseudonyms)),
     metrics: z.array(Metric).parse(read(join(dir, "metrics.json"))),
     manualSteps: z.array(ManualStep).parse(read(join(dir, "manual-steps.json"))),
     scores: z.array(Score).parse(readOptional(join(dir, "scores.json")) ?? []),
@@ -187,7 +190,7 @@ export function loadRun(dir: string, options: { baseline?: boolean; baselineRows
     baselineRowsUnread = loaded.rowsUnread;
     baselineGone = loaded.gone;
   }
-  return { input, pseudonyms: loadPseudonymMap(dir), baselineRowsUnread, baselineGone };
+  return { input, pseudonyms, baselineRowsUnread, baselineGone };
 }
 
 /**
