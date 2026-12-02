@@ -7,6 +7,8 @@
 // included) goes through guardPrompt() and sendPrompt() in src/narrative/guard.ts,
 // which also mask first names, surnames and other parts (src/privacy/names.ts).
 
+import { EmailPattern } from "./email.ts";
+
 export type PseudonymEntry ={ token: string; id: string; name: string; aliases: string[] };
 
 // A token's number is padded to four digits with no ceiling, so the 10,000th of a
@@ -84,7 +86,8 @@ function startsSentence(text: string): boolean {
   if (/\b(?:e\.g|i\.e|etc|vs)\.\s*$/i.test(before)) return false;
   return /(?:^|\n)\s*$/.test(before) || /[.!?]["'’”)\]]*\s+$/.test(before) || /(?:^|\n)\s*(?:[-*•]|\d+[.)]|#{1,6})\s+$/.test(before) || /(?:^|\n)[^\n.!?:]{1,60}:\s+$/.test(before);
 }
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+// The email pattern, scanned in linear time (DECISIONS.md 850): see ./email.ts.
+const EMAIL: RegExp = new EmailPattern();
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
