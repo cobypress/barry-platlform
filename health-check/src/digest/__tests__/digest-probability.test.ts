@@ -297,7 +297,7 @@ describe("withheld, never guessed, and never a reason to hold (DECISIONS.md 845)
 
 describe("only on a check made by code (DECISIONS.md 845)", () => {
   const named = probabilityFinding(deals(100, USUAL, 50), { calibration: real, probabilities: { Prospecting: 20, Discovery: 50, Proposal: 50, Negotiation: 80 } });
-  const pulse = (i: ReportInput, gated?: boolean): ReportInput => ({ ...i, run: { ...i.run, product: "pulse", ...(gated === undefined ? {} : { gated }) } });
+  const pulse = (i: ReportInput, gated?: true): ReportInput => ({ ...i, run: { ...i.run, product: "pulse", ...(gated ? { gated } : {}) } });
 
   test("a consultant-led check's and an ungated pulse's digests are byte for byte as without the block", () => {
     for (const [what, input] of [
