@@ -17,10 +17,12 @@ export function riskPage(r: Render, report: BuiltReport): string {
   if (risks.length === 0) return "";
   const shown: Finding[] = [];
   let used = 0;
+  // Measured as printed, a person's name in place of their token (DECISIONS.md 837); which risks, in what order, stays team-level.
   for (const f of risks.slice(0, RISK_ITEMS)) {
-    if (used + riskHeight(f) > RISK_BUDGET) break;
+    const height = riskHeight(r.measured(f));
+    if (used + height > RISK_BUDGET) break;
     shown.push(f);
-    used += riskHeight(f);
+    used += height;
   }
   const more = risks.length > shown.length ? `<p class="owner" style="margin-top:6px">${r.t("The full report has the rest.")}</p>` : "";
   const items = shown.map((f) => `<article class="issue"><div class="meta">${severityChip(f)}<span>Owner: ${r.t(f.owner)}</span>${r.ref(f.id)}</div><h3>${r.t(r.named(f).title)}</h3><p>${r.t(r.named(f).summary)}</p></article>`).join("");

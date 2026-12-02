@@ -1,7 +1,7 @@
 import { colour, page, tokensCss } from "../design/tokens.ts";
 import { DIFFICULTY_WORDS } from "../fix/difficulty.ts";
 import type { OverallScore } from "../domains/scoring.ts";
-import type { CustomerWords, Pseudonymiser } from "../privacy/pseudonymiser.ts";
+import { tokenSource, type CustomerWords, type Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import type { Finding, Run } from "../schemas/index.ts";
 import type { Chart } from "./charts.ts";
 import { fontFaces } from "./fonts.ts";
@@ -28,9 +28,16 @@ export type Render = {
   /**
    * The finding whose words a page prints for one it picked (DECISIONS.md 830): the same finding as stored, so its
    * title, summary, recommendation and subjects name a person where the team-level one says "one person". Picking,
-   * ordering and measuring for the layout stay on the finding given.
+   * ordering stay on the finding given.
    */
   named(f: Finding): Finding;
+  /**
+   * Words as a page prints them, for measuring (DECISIONS.md 837): each person's token as their name, so a page breaks
+   * on the words it prints. Every other token is left as it was, as the estimates were set on them.
+   */
+  measure(text: string): string;
+  /** The finding a page prints for one it picked (`named`), its words as `measure` gives them: what every height reads. */
+  measured(f: Finding): Finding;
 };
 
 /** A reference is a place in the raw notes, not a figure, so the number check passes over it. */
@@ -50,11 +57,23 @@ export function inDocumentOrder<T>(pseudonyms: Pseudonymiser, make: (words: Cust
 }
 
 /** `words` is the document's own, from inDocumentOrder: every document made here is the customer's, so an account we have no name for is never its id (DECISIONS.md 684). */
+const USER_TOKENS = new RegExp(tokenSource("user"), "g");
+
 export function renderContext(pseudonyms: Pseudonymiser, currency: string, draft: boolean, refs: Map<string, string> = new Map(), yearly: Map<string, number> = new Map(), words: CustomerWords = pseudonyms.customerWords(), named: (f: Finding) => Finding = (f) => f): Render {
   const say = words;
+  let people: Map<string, string> | null = null;
+  const measure = (text: string): string => {
+    people ??= new Map(pseudonyms.entries().filter((e) => e.token.startsWith("[[user:")).map((e) => [e.token, e.name]));
+    return text.replace(USER_TOKENS, (token) => people!.get(token) ?? token);
+  };
   return {
     pseudonyms,
     named,
+    measure,
+    measured: (f) => {
+      const n = named(f);
+      return { ...n, title: measure(n.title), summary: measure(n.summary), recommendation: measure(n.recommendation), ...(n.notMeasurableReason ? { notMeasurableReason: measure(n.notMeasurableReason) } : {}) };
+    },
     yearly: (findingId) => yearly.get(findingId),
     t: (text) => escapeXml(plainWords(ukDates(say(text)))),
     currency,

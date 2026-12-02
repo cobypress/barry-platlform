@@ -110,7 +110,9 @@ const planItemHeight =
   (f, quick) => {
     const refs = " ".repeat(REF_CHARS * (1 + (alsoFor[f.id]?.length ?? 0)));
     const unpriced = isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : "";
-    return 4 + PLAN_LINE * estimateLines(quick ? `${r.t(f.title)}.${refs}${unpriced} ${r.t(f.owner)}` : `${r.t(f.title)}.${refs} ${r.t(f.recommendation)}${unpriced} ${r.t(f.owner)}`, PLAN_CHARS);
+    // As printed: the title and recommendation the plan shows, a person's name in place of their token (DECISIONS.md 837).
+    const said = r.named(f);
+    return 4 + PLAN_LINE * estimateLines(quick ? `${r.t(said.title)}.${refs}${unpriced} ${r.t(f.owner)}` : `${r.t(said.title)}.${refs} ${r.t(said.recommendation)}${unpriced} ${r.t(f.owner)}`, PLAN_CHARS);
   };
 const phaseHeight = (itemHeight: ItemHeight, items: Finding[], more: boolean, quick = false): number => PHASE_HEAD + (quick ? 20 : 0) + (items.length ? items.reduce((sum, f) => sum + itemHeight(f, quick), 0) : 22) + (more ? 18 : 0);
 
@@ -218,8 +220,8 @@ function unmeasuredLine(r: Render, report: BuiltReport): string {
     !hasKinds(open)
       ? `Not measurable: ${open.map(title).join("; ")}. The full report's appendix says why for each.`
       : `${byKind(open).map((g) => `${g.heading}: ${g.findings.map(title).join("; ")}.`).join(" ")} The full report's appendix says why for each.`;
-  // Whether the titles fit is judged on the team-level line, so the choice is as it was; the titles printed are as stored (DECISIONS.md 830).
-  const fits = open.length <= 3 && line((f) => f.title).length <= UNMEASURED_LINE_CHARS;
+  // Whether the titles fit is judged on the line as printed, names in it (DECISIONS.md 837).
+  const fits = open.length <= 3 && line((f) => r.measured(f).title).length <= UNMEASURED_LINE_CHARS;
   const named = line((f) => r.named(f).title);
   // A thin org hears it once, here, rather than area by area (DECISIONS.md 450).
   const text = isThinData(report.teamFindings)
@@ -334,7 +336,7 @@ function executiveHtmlWith(report: BuiltReport, pseudonyms: Pseudonymiser, words
   // The first page also carries the introduction, so it has less room: counted as an item of its own (DECISIONS.md
   // 781's work: a drafted introduction at its word target pushed the cards past the page once a longer issue ranked third).
   const issuesIntroHeight = 12 + 20 * estimateLines(currentBody(built, "top_issues"), CHARS_PER_LINE);
-  const issuePages = paginate<{ intro: true } | (typeof ranked)[number]>([{ intro: true }, ...ranked], (x) => ("intro" in x ? issuesIntroHeight : issueHeight(x.f)), ISSUE_PAGE_BUDGET)
+  const issuePages = paginate<{ intro: true } | (typeof ranked)[number]>([{ intro: true }, ...ranked], (x) => ("intro" in x ? issuesIntroHeight : issueHeight(r.measured(x.f))), ISSUE_PAGE_BUDGET)
     .map((group) => group.filter((x): x is (typeof ranked)[number] => !("intro" in x)))
     .filter((group) => group.length > 0);
   if (issuePages.length === 0) add(`<div class="eyebrow">Top issues</div><h2>Top issues</h2><p>${r.t(currentBody(built, "top_issues"))}</p>`);

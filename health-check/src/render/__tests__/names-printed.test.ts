@@ -7,8 +7,11 @@ import { buildTickets, buildWorkbook, loadActionLists } from "../../actions/inde
 import { buildDigest } from "../../digest/build.ts";
 import { micrositePages } from "../../microsite/pages.ts";
 import { Intake } from "../../narrative/intake.ts";
-import { buildReport, type BuiltReport, type ReportInput } from "../../narrative/sections.ts";
-import { buildPlan, topIssues } from "../../narrative/select.ts";
+import { buildReport, namedOf, type BuiltReport, type ReportInput } from "../../narrative/sections.ts";
+import { buildPlan, issuesOf, topIssues } from "../../narrative/select.ts";
+import { chapterSlide } from "../chapter.ts";
+import { renderContext } from "../html.ts";
+import { escapeXml } from "../format.ts";
 import { Pseudonymiser, type PseudonymEntry } from "../../privacy/pseudonymiser.ts";
 import { buildPulseResult } from "../../pulse/result.ts";
 import { buildScanResult } from "../../scan/result.ts";
@@ -187,5 +190,88 @@ describe("which names a checked document may print (DECISIONS.md 834)", () => {
   test("a name the number check reads as a figure to trace is not printable; letters, or letters-and-digits words, are", () => {
     for (const name of ["Jo Ellis", "Maximilian Alexander Fitzgerald-Worthing", "Unit4 Okafor"]) assert.equal(printableName(name), true, name);
     for (const name of ["3M Li", "24 Seven Jones", "Agent 9173 Smith", "Bo 9173 Smith"]) assert.equal(printableName(name), false, name);
+  });
+});
+
+describe("a page is measured on the words it prints (DECISIONS.md 837)", () => {
+  const LONG_NAME = "Maximilian Alexander Fitzgerald-Worthing";
+  const long = new Pseudonymiser(pseudonyms.entries().map((e) => (e.token === JO.token ? { ...e, name: LONG_NAME } : e)));
+
+  test("what a height reads is the finding as printed, a person's name in place of their token, other tokens left as they were", () => {
+    const report = buildReport(planted());
+    const r = renderContext(long, "GBP", false, new Map(), new Map(), long.customerWords(), namedOf(report, long));
+    const f = report.teamFindings.find((x) => report.namedFindings.find((n) => n.id === x.id)!.recommendation.startsWith(`Ask ${JO.token}`))!;
+    assert.ok(f.recommendation.startsWith("Ask one person to lead this."), "picked from the team-level list");
+    assert.ok(r.measured(f).recommendation.startsWith(`Ask ${LONG_NAME} to lead this.`));
+    assert.equal(r.measure("[[account:A0001]] and [[user:U9999]]"), "[[account:A0001]] and [[user:U9999]]");
+  });
+
+  test("a 40-character name in every recommendation adds no layout problem to any PDF that the team-level words don't have", async () => {
+    // The reviewer's probe, recommendations only: before 837 the full health check ran two chapter slides past the page.
+    const input = { ...base, findings: base.findings.map((f) => (f.recommendation ? { ...f, orgWords: undefined, recommendation: `Ask ${JO.token} to lead this. ${f.recommendation}` } : f)) };
+    const report = buildReport(input);
+    const dataset = pageDataset(report.dataset, long);
+    const browser = await launchBrowser();
+    try {
+      const deck = deckRangeFor(report.input.run);
+      for (const [doc, make, range] of [
+        ["executive", (x: BuiltReport) => executiveHtml(x, long), { minPages: EXECUTIVE_PAGES.min, maxPages: executiveMaxPages(report), carryOver: true }],
+        ["full", (x: BuiltReport) => fullReportHtml(x, long), { minPages: deck.min, maxPages: deck.max, carryOver: true }],
+        ["one-pager", (x: BuiltReport) => onePagerHtml(x, long), { minPages: ONE_PAGER_PAGES.min, maxPages: ONE_PAGER_PAGES.max }],
+      ] as const) {
+        const html = make(report);
+        assert.ok(html.includes(`Ask ${LONG_NAME} to lead this.`), doc);
+        const named = await renderPdf(browser, html, { ...range, dataset });
+        const before = await renderPdf(browser, make(team(report)), { ...range, dataset });
+        const key = (x: { page: number; check: string }) => `${x.page}:${x.check}`;
+        const extra = named.layout.problems.filter((x) => !before.layout.problems.some((y) => key(y) === key(x)));
+        assert.deepEqual(extra, [], doc);
+      }
+    } finally {
+      await browser.close();
+    }
+  });
+});
+
+describe("the AI readiness slide quotes its finding's title as the slide prints it (DECISIONS.md 837)", () => {
+  const first = buildReport(base);
+  const pillar = first.readiness.pillars.find((p) => p.quoted)!;
+  const id = pillar.quoted!.findingId;
+  const report = buildReport({ ...base, findings: base.findings.map((f) => (f.id === id ? { ...f, orgWords: undefined, title: `${f.title.replace(/\.$/, "")} for ${JO.token}` } : f)) });
+  const reason = report.readiness.pillars.find((p) => p.key === pillar.key)!.reason;
+
+  test("on the PDF the reason names the person, as the fix list beneath does; the reason as built stays team-level", () => {
+    assert.ok(reason.endsWith("for a single person."), reason);
+    const html = fullReportHtml(report, pseudonyms);
+    const slide = html.split("Could an AI agent work safely here?")[1]!.split("</section>")[0]!;
+    const printed = escapeXml(`${reason.slice(0, pillar.quoted!.at)}${reason.slice(pillar.quoted!.at, -"a single person.".length)}${JO.name}.`);
+    assert.ok(slide.includes(printed), printed);
+    assert.ok(!slide.includes("a single person"));
+  });
+
+  test("the digest's readiness reason is the team-level one, byte for byte as printed at team level", () => {
+    const madeAt = "2026-11-04T18:00:00.000Z";
+    const digest = JSON.stringify(buildDigest({ report, pseudonyms, inventory: null, madeAt }));
+    assert.equal(digest, JSON.stringify(buildDigest({ report: team(report), pseudonyms, inventory: null, madeAt })));
+    assert.ok(digest.includes(JSON.stringify(reason)), "the reason as built");
+    assert.ok(!digest.includes(JO.name));
+  });
+});
+
+describe("an area's first steps keep the first finding of each recommendation (DECISIONS.md 837)", () => {
+  test("two issues whose team-level recommendations are the same print the first one's, named", () => {
+    const first = buildReport(base);
+    const domain = [...new Set(first.teamFindings.map((f) => f.domain))].find((d) => issuesOf(first.teamFindings.filter((f) => f.domain === d), first.added).length >= 2)!;
+    const [a, b] = issuesOf(first.teamFindings.filter((f) => f.domain === domain), first.added);
+    const other = people.find((p) => p.token !== JO.token)!;
+    const words = new Map([[a!.id, `Ask ${JO.token} to lead this.`], [b!.id, `Ask ${other.token} to lead this.`]]);
+    const report = buildReport({ ...base, findings: base.findings.map((f) => (words.has(f.id) ? { ...f, orgWords: undefined, recommendation: words.get(f.id)! } : f)) });
+    const [x, y] = issuesOf(report.teamFindings.filter((f) => f.domain === domain), report.added);
+    assert.deepEqual([x!.id, y!.id], [a!.id, b!.id], "the planted words leave the order alone");
+    assert.equal(x!.recommendation, y!.recommendation, "one recommendation at team level");
+    const r = renderContext(pseudonyms, "GBP", false, new Map(), new Map(), pseudonyms.customerWords(), namedOf(report, pseudonyms));
+    const steps = chapterSlide(r, report, domain).split("<h3>What to do first</h3>")[1]!.split("</ul>")[0]!;
+    assert.ok(steps.includes(`Ask ${JO.name} to lead this.`), steps);
+    assert.ok(!steps.includes(other.name));
   });
 });
