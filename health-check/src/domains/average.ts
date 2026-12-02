@@ -54,8 +54,52 @@ export const averageApart = (median: number, mean: number): boolean => Math.abs(
  * below (deals closed early), where "an average of" reads as a duration it isn't.
  */
 export function averageBeside(m: Metric | null | undefined): number | null {
-  if (!m || m.status !== "measured" || !DURATION_MEDIANS.has(m.id) || m.n < MIN_AVERAGE_VALUES || m.value <= 0) return null;
+  if (!m || m.status !== "measured" || !DURATION_MEDIANS.has(m.id)) return null;
   // A metric made by hand in a test may carry no stats at all.
-  const mean = (m.stats as Record<string, number> | undefined)?.mean;
-  return typeof mean === "number" && averageApart(m.value, mean) ? mean : null;
+  return shownAverage(m.value, m.n, (m.stats as Record<string, number> | undefined)?.mean);
 }
+
+/** The rule itself (averageBeside), for a median, the count it rests on and the average kept beside it. */
+export function shownAverage(median: number | null, n: number, mean: number | undefined): number | null {
+  if (median === null || n < MIN_AVERAGE_VALUES || median <= 0 || typeof mean !== "number") return null;
+  return averageApart(median, mean) ? mean : null;
+}
+
+/**
+ * The durations whose segments or series points carry their own average beside
+ * their own median (DECISIONS.md 844), each with the one part a document prints:
+ * open deals' age by stage (the open pipeline table), the time in each stage (the
+ * stage velocity chart), and the sales cycle by quarter (the quarterly table),
+ * "series" being its quarters. A part of any other dimension keeps no average,
+ * because no page shows it (DECISIONS.md 847).
+ */
+export const PART_MEDIANS: ReadonlyMap<string, string> = new Map([
+  ["current.open_median_age", "stage"],
+  ["historic.stage_velocity_won", "stage"],
+  ["historic.stage_velocity_lost", "stage"],
+  ["historic.quarterly_median_cycle", "series"],
+]);
+
+/**
+ * A part's average to keep beside its median, from exactly the values the median
+ * was taken from: only on the part a document prints for that measure, and only
+ * when 709's rule shows it (five values, more than 10% apart). What isn't printed
+ * isn't kept, so the number check can't register it and a draft isn't sent it
+ * (DECISIONS.md 847).
+ */
+export function partMean(id: string, dimension: string, median: number | null, values: number[]): { mean?: number } {
+  if (PART_MEDIANS.get(id) !== dimension) return {};
+  const { mean } = meanStat(values);
+  return mean !== undefined && shownAverage(median, values.length, mean) !== null ? { mean } : {};
+}
+
+type Part = { value: number | null; n: number; mean?: number | undefined };
+
+/** The average to show beside a segment's or a series point's median, or null, by averageBeside's rule. */
+export const partAverage = (p: Part | null | undefined): number | null => (p ? shownAverage(p.value, p.n, p.mean) : null);
+
+/** A part's average in brackets after its median, or nothing: "12 (average 20.5)" in a table whose heading says days. */
+export const partBracket = (p: Part | null | undefined): string => {
+  const average = partAverage(p);
+  return average === null ? "" : ` (average ${averageFigure(average)})`;
+};

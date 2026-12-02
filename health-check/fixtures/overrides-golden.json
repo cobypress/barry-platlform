@@ -27660,19 +27660,22 @@
       "date": "2025-04-01",
       "value": 66,
       "n": 21,
-      "notMeasurableReason": null
+      "notMeasurableReason": null,
+      "mean": 73.6
      },
      {
       "date": "2025-07-01",
       "value": 76,
       "n": 21,
-      "notMeasurableReason": null
+      "notMeasurableReason": null,
+      "mean": 88.1
      },
      {
       "date": "2025-10-01",
       "value": 69,
       "n": 26,
-      "notMeasurableReason": null
+      "notMeasurableReason": null,
+      "mean": 80.5
      },
      {
       "date": "2026-01-01",
@@ -27684,13 +27687,15 @@
       "date": "2026-04-01",
       "value": 73.5,
       "n": 26,
-      "notMeasurableReason": null
+      "notMeasurableReason": null,
+      "mean": 90.9
      },
      {
       "date": "2026-07-01",
       "value": 66,
       "n": 21,
-      "notMeasurableReason": null
+      "notMeasurableReason": null,
+      "mean": 86.1
      },
      {
       "date": "2026-10-01",
@@ -28747,7 +28752,8 @@
       "key": "Prospecting",
       "n": 164,
       "value": 18,
-      "notMeasurableReason": null
+      "notMeasurableReason": null,
+      "mean": 20.6
      },
      {
       "dimension": "stage",
@@ -28761,7 +28767,8 @@
       "key": "Discovery",
       "n": 161,
       "value": 17,
-      "notMeasurableReason": null
+      "notMeasurableReason": null,
+      "mean": 20.6
      },
      {
       "dimension": "stage",
@@ -28840,7 +28847,8 @@
       "key": "Prospecting",
       "n": 257,
       "value": 21,
-      "notMeasurableReason": null
+      "notMeasurableReason": null,
+      "mean": 35.1
      },
      {
       "dimension": "stage",
@@ -28868,7 +28876,8 @@
       "key": "Negotiation",
       "n": 74,
       "value": 10,
-      "notMeasurableReason": null
+      "notMeasurableReason": null,
+      "mean": 12
      },
      {
       "dimension": "stage",
@@ -30502,7 +30511,8 @@
       "key": "Discovery",
       "n": 22,
       "value": 64.5,
-      "notMeasurableReason": null
+      "notMeasurableReason": null,
+      "mean": 74.4
      },
      {
       "dimension": "stage",
