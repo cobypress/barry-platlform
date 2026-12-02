@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { approvedReport, renderReleased, type ApprovedRun, type DocumentKey, type HeldFigure, type ReleasedDocuments } from "../../render/render-released.ts";
 import { loadRun, OUTPUT_FILES } from "../../render/render-run.ts";
-import { buildReport } from "../../narrative/sections.ts";
+import { buildReport, CONSULTANT_STATED_UNLINKED } from "../../narrative/sections.ts";
 import { executiveHtml } from "../../render/executive.ts";
 import { fullReportHtml } from "../../render/full-report.ts";
 import { onePagerHtml } from "../../render/one-pager.ts";
@@ -464,6 +464,8 @@ describe("the words check: Claude's text and the page's frame only (DECISIONS.md
       `<h3>${CONSULTANT_NEXT_STEPS.first.title}</h3><p>We&#39;ll take your team through what we found, answer their questions, and agree what matters most to you.</p>`,
       `<p>${CONSULTANT_NEXT_STEPS.closing}</p>`,
       "<p>We&#39;ll look at your Salesforce again after 90 days, so you can see what has improved and what still needs work.</p>",
+      // A consultant-led run's wait for its consultant's links (DECISIONS.md 860).
+      "<p>A consultant hasn&#39;t yet linked the stated problems to&nbsp;findings.</p>",
     ]) assert.ok(forbiddenInFrame(html).length > 0, html);
   });
   test("the engine's words and the org's never trip the frame", () => {
@@ -496,9 +498,33 @@ describe("the words check: Claude's text and the page's frame only (DECISIONS.md
       visit(source);
     }
     assert.ok(texts > 3000, `${texts} texts`);
-    const frame = [/Draft, not approved for release/, /^Prepared by X, Black Cloud$/, /^Prepared by Black Cloud$/, /^by X, Black Cloud$/, /Walk through it together/, /We'll take your team through what we found/, /Your consultant will talk you through/, /We'll look at your Salesforce again after 90 days/];
+    const frame = [/Draft, not approved for release/, /^Prepared by X, Black Cloud$/, /^Prepared by Black Cloud$/, /^by X, Black Cloud$/, /Walk through it together/, /We'll take your team through what we found/, /Your consultant will talk you through/, /We'll look at your Salesforce again after 90 days/, /^A consultant hasn't yet linked the stated problems to findings\.$/];
     for (const hit of hits) assert.ok(frame.some((f) => f.test(hit)), `an engine text trips the frame: ${hit.slice(0, 160)}`);
     // And a section of the engine's own text is never read for Claude's words, whatever it says: only a version Claude drafted is.
+  });
+});
+
+describe("a page holding a consultant-led run's wait for links is held for us (DECISIONS.md 860)", async () => {
+  const deps = await releasedAutomaticRun();
+  const store = deps.store;
+  const pages: Record<string, string> = {};
+  portalDeps(deps, pages, {});
+  // As an automatic run's engine text read before 860: our own wording, so only the frame check reads it.
+  store.addDocumentsJob(inputOf(store, (i) => {
+    const section = i.sections.find((s) => s.output === "full_health_check" && s.key === "stated_vs_actual")!;
+    Object.assign(i.versions.find((v) => v.id === section.currentVersionId)!, { body: CONSULTANT_STATED_UNLINKED, source: "engine" });
+  }));
+  const outcome = await createJobHandler(deps)(PORTAL, { final: true });
+
+  test("the full health check that prints it is held, with no servable bytes; the other two are sealed", () => {
+    assert.equal(outcome.outcome, "done", outcome.detail);
+    assert.ok(forbiddenInFrame(pages.full!).includes("consultant's link"));
+    const [exec, full, ceo] = rowsOf(store);
+    assert.equal(full!.heldForUs, true);
+    assert.ok(full!.sealed.equals(HELD_PLACEHOLDER));
+    assert.equal(exec!.heldForUs, false);
+    assert.equal(ceo!.heldForUs, false);
+    assert.deepEqual(store.flagsOf(RUN_ID), ["documents_held"]);
   });
 });
 

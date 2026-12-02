@@ -419,9 +419,12 @@ function rawNotesSpecs(input: ReportInput, overall: OverallScore, comparisons: C
   const notMeasurable = findings.filter((f) => f.status === "not_measurable");
   const domains = domainsInOrder(findings).filter((d) => findings.some((f) => f.domain === d));
   return [
-    intake
+    intake && intakeText(intake)
       ? { key: "intake_summary", title: "Intake summary", body: intakeText(intake), sources: [INTAKE] }
-      : { key: "intake_summary", title: "Intake summary", body: "No intake has been recorded for this run.", needsInput: true },
+      : intake
+        ? // Only an automatic run's intake can hold nothing the customer said (DECISIONS.md 860).
+          { key: "intake_summary", title: "Intake summary", body: AUTOMATIC_NO_STATED_PROBLEMS, needsInput: true }
+        : { key: "intake_summary", title: "Intake summary", body: "No intake has been recorded for this run.", needsInput: true },
     { key: "assumptions", title: "Assumptions", body: calibrationText(run, calibration, factsLines(input, findings)), sources: [SOURCE.run, CALIBRATION] },
     ...(progress ? [{ key: "progress", title: "Since your last health check", body: progressText(progress, calibration.currency), sources: [PROGRESS] }] : []),
     { key: "barometer_score", title: "Barometer score", body: overallText(overall), sources: [OVERALL] },
@@ -624,13 +627,41 @@ const planFindings = (plan: Plan): Finding[] => [...plan.phases, { findings: pla
 /** What an automatic run's report says where a consultant-led one waits for the customer's stated problems (DECISIONS.md 693). */
 export const AUTOMATIC_NO_STATED_PROBLEMS = "You haven't told us what problems you see yet, so there's nothing here to set against what we found.";
 
+/** A consultant-led run's text until its consultant links the stated problems. Never on an automatic run: a page holding it is kept back (FRAME_FORBIDDEN). */
+export const CONSULTANT_STATED_UNLINKED = "A consultant hasn't yet linked the stated problems to findings.";
+
+/**
+ * What an automatic run's report says where the customer has told us problems but nothing links them to findings
+ * (DECISIONS.md 860): code never makes that link, and no person comes to make it, so nobody is promised.
+ */
+export const AUTOMATIC_STATED_UNLINKED = "We don't match the problems you told us about to particular findings, so read them beside the issues in this report.";
+
+const statementOf = (line: string): string => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim();
+
+/**
+ * An automatic run's intake as the customer's own words (DECISIONS.md 860): on a
+ * check made by code nobody records problems for the customer, so only those they
+ * raised (`raisedBy: "customer"`) are stated problems. Any other, such as the
+ * console's own line every automatic check starts with, goes, and so does each
+ * paragraph of the summary made only of those lines, whatever the console sent.
+ * The summary may come out empty: what reads it leaves an empty one out.
+ */
+export function customersOwn(intake: Intake): Intake {
+  const ours = new Set(intake.statedProblems.filter((p) => p.raisedBy !== "customer").map((p) => statementOf(p.statement)));
+  const onlyOurs = (paragraph: string): boolean => {
+    const said = paragraph.split(/\r?\n/).map(statementOf).filter(Boolean);
+    return said.length > 0 && said.every((s) => ours.has(s));
+  };
+  return { ...intake, summary: intake.summary.split("\n\n").filter((p) => !onlyOurs(p)).join("\n\n"), statedProblems: intake.statedProblems.filter((p) => p.raisedBy === "customer") };
+}
+
 /** Stated vs actual. Claude may draft it from the stated problems and the issues; a consultant's own links and assessment come first. */
 function statedVsActualSpec(intake: Intake | null | undefined, team: Finding[], automatic = false): Spec {
   const key = "stated_vs_actual";
   const title = "Stated vs actual";
   const stated = intake?.statedProblems ?? [];
-  // No consultant comes to an automatic run (DECISIONS.md 693): the customer's own answer is what fills it.
-  const placeholder = automatic && stated.length === 0 ? AUTOMATIC_NO_STATED_PROBLEMS : "A consultant hasn't yet linked the stated problems to findings.";
+  // No consultant comes to an automatic run (DECISIONS.md 693, 860): the customer's own answer is what fills it, and no person links it.
+  const placeholder = automatic ? (stated.length === 0 ? AUTOMATIC_NO_STATED_PROBLEMS : AUTOMATIC_STATED_UNLINKED) : CONSULTANT_STATED_UNLINKED;
   if (stated.length === 0) return { key, title, body: placeholder, needsInput: true };
   const linked = stated.filter((p) => p.findingIds.length > 0);
   const linkedIds = [...new Set(linked.flatMap((p) => p.findingIds))];
@@ -987,7 +1018,9 @@ export function buildReport(all: ReportInput): BuiltReport {
   const given: ReportInput = { ...all, findings: all.findings.filter((f) => !INSIGHT_RULES.has(f.ruleId)), metrics: all.metrics.filter((m) => !INSIGHT_METRICS.has(m.id)) };
   // The team survey's figures sit with the org's. They're built here, not when the
   // org is read, because answers keep arriving after that (DECISIONS.md 141).
-  const input: ReportInput = { ...given, metrics: [...given.metrics.filter((m) => !SURVEY_METRIC_IDS.includes(m.id)), ...surveyMetrics(given.survey, given.run.asOf)] };
+  // An automatic run's intake is only what the customer said (DECISIONS.md 860), for every section, page and prompt built from here.
+  const own = given.intake && given.run.reviewMode === "automatic" ? { intake: customersOwn(given.intake) } : {};
+  const input: ReportInput = { ...given, ...own, metrics: [...given.metrics.filter((m) => !SURVEY_METRIC_IDS.includes(m.id)), ...surveyMetrics(given.survey, given.run.asOf)] };
   const { run, calibration, findings, metrics, manualSteps, scores = [], overrides = [], intake = null } = input;
   const now = input.now ?? new Date(run.asOf);
   const effective = applyOverrides(findings, metrics, overrides);
@@ -1048,7 +1081,7 @@ export function buildReport(all: ReportInput): BuiltReport {
     extraText: [
       { source: CALIBRATION, text: calibrationText(run, calibration, factsLines(input, effective.findings)) },
       // The customer's words and names, never ours: the digest's check reads no figure from them (DECISIONS.md 764).
-      ...(intake ? [{ source: INTAKE, text: intakeText(intake), org: true as const }] : []),
+      ...(intake && intakeText(intake) ? [{ source: INTAKE, text: intakeText(intake), org: true as const }] : []),
       // The cover's customer name, which can be a reference such as "ACME-02", and
       // the consultant's, which can read as a number ("Ten Eyck"). No section's scope includes it.
       { source: COVER, text: [intake?.customerName, run.customerRef, input.preparedBy].filter(Boolean).join("\n"), org: true as const },
