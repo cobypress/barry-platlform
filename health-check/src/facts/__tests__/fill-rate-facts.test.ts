@@ -35,6 +35,19 @@ function shown(r: TransportRequest): string {
 }
 
 const clean = await facts();
+
+/** Fifty more countable fields on Account's describe, taking it to 208. */
+const widen = (sim: Simulator): Transport => {
+  const extra = Array.from({ length: 50 }, (_, i) => ({ name: `Extra_${String(i).padStart(3, "0")}__c`, type: "string", calculated: false, aggregatable: true, nillable: true, custom: true }));
+  return {
+    send: async (req) => {
+      const res = await sim.send(req);
+      if (!req.url.endsWith("/sobjects/Account/describe")) return res;
+      const body = JSON.parse(res.text) as { fields: Json[] };
+      return { ...res, text: JSON.stringify({ ...body, fields: [...body.fields, ...extra] }) };
+    },
+  };
+};
 /** The requests `hc facts` sends after the facts step's own: the four core describes on are the readings'. */
 const added = (sim: Simulator): string[] => {
   const all = sim.requests.map(shown);
@@ -87,15 +100,7 @@ describe("hc facts on the synthetic org", () => {
   test("the bound is reached, never passed, with every call the readings can make", async () => {
     // Fifty more countable fields on Account's describe take it past 200, so (b) sends all five sizes;
     // 75 refused sends the gap; both type columns refused, with two pages of field list, are (c)'s five.
-    const extra = Array.from({ length: 50 }, (_, i) => ({ name: `Extra_${String(i).padStart(3, "0")}__c`, type: "string", calculated: false, aggregatable: true, nillable: true, custom: true }));
-    const out = await facts({ pageSize: 120, maxCountsPerQuery: { limit: 60, errorCode: "MALFORMED_QUERY" }, requiredFields: allRequired, dropFields: { EntityParticle: ["DataType", "IsCalculated"] } }, (sim) => ({
-      send: async (req) => {
-        const res = await sim.send(req);
-        if (!req.url.endsWith("/sobjects/Account/describe")) return res;
-        const body = JSON.parse(res.text) as { fields: Json[] };
-        return { ...res, text: JSON.stringify({ ...body, fields: [...body.fields, ...extra] }) };
-      },
-    }));
+    const out = await facts({ pageSize: 120, maxCountsPerQuery: { limit: 60, errorCode: "MALFORMED_QUERY" }, requiredFields: allRequired, dropFields: { EntityParticle: ["DataType", "IsCalculated"] } }, widen);
     const b = out.reading("b");
     assert.deepEqual([b.observed.countable, b.observed.fieldCounts200, b.observed.fieldCounts208, b.observed.gapFields], [208, "MALFORMED_QUERY", "MALFORMED_QUERY", 25]);
     // Three refusals, then the names alone in two pages (the second page's address is the cursor's).
@@ -195,7 +200,8 @@ describe("(a) how a composite batch is charged", () => {
   test("not settled when only three rounds were read, however they agree", async () => {
     const r = (await facts({}, busy(5))).reading("a");
     assert.equal(r.outcome, "open");
-    assert.equal(r.detail, "Not settled: only 3 of the eight batches of 5 counts gave Salesforce's usage figure before and after, fewer than four; they moved it by unread, unread, unread, unread, unread, 1, 1 and 1.");
+    assert.equal(r.detail, "Not settled: only 3 of the eight batches of 5 counts gave Salesforce's usage figure before and after, fewer than four; those 3 moved it by 1, 1 and 1, and five gave no figure.");
+    assert.doesNotMatch(r.detail, /unread/);
   });
 });
 
@@ -240,12 +246,42 @@ describe("(b) how many counts a query takes", () => {
     assert.deepEqual(namesIn(r), []);
   });
 
-  test("the gap sent is at most fifty fields, and from none where 50 itself is refused", async () => {
-    const r = (await facts({ maxCountsPerQuery: { limit: 20, errorCode: "MALFORMED_QUERY" } })).reading("b");
+  test("50 itself refused: nothing more is sent, and nothing is concluded", async () => {
+    const out = await facts({ maxCountsPerQuery: { limit: 20, errorCode: "MALFORMED_QUERY" } });
+    const r = out.reading("b");
+    assert.equal(r.outcome, "contradicted");
+    // The four sizes and nothing after them: the same calls as the clean run.
+    assert.equal(out.facts.fillRateCalls, clean.facts.fillRateCalls);
+    assert.deepEqual(added(out.sim).filter((q) => /counts FROM Account\]$/.test(q)).length, 4);
+    assert.equal(
+      r.detail,
+      "Account, each query with the record count as well: 50 field counts refused with MALFORMED_QUERY; 75 field counts refused with MALFORMED_QUERY; 100 field counts refused with MALFORMED_QUERY; 158 field counts refused with MALFORMED_QUERY. Account has 158 countable fields, so 50, 75, 100 and 158 were tried. Nothing more was sent: no smaller size was accepted, and the same fields again would be the refused query itself.",
+    );
+    assert.doesNotMatch(r.detail.split(" were tried.")[1]!, /\bso\b|not a field|whatever the number/);
+    assert.deepEqual(Object.keys(r.observed).filter((k) => k.startsWith("gap")), []);
+  });
+
+  // Two hundred and eight countable fields on Account, so 200 is sent, and the gap below it is more than fifty.
+  const wider = (fail: SimulatorOptions) => facts({ maxCountsPerQuery: { limit: 150, errorCode: "MALFORMED_QUERY" }, ...fail }, widen);
+
+  test("100 accepted, 200 refused, and the first 50 between accepted alone: not settled, the rest not sent", async () => {
+    const out = await wider({});
+    const r = out.reading("b");
     assert.equal(GAP_MAX_FIELDS, 50);
-    assert.match(r.detail, / Then the 50 fields in the first 50, sent by themselves with the record count, were refused with MALFORMED_QUERY too/);
-    const wide = (await facts({ maxCountsPerQuery: { limit: 120, errorCode: "MALFORMED_QUERY" } })).reading("b");
-    assert.match(wide.detail, / Then the first 50 of the 58 fields between 100 and 158, sent by themselves with the record count, were accepted, so it was the number of counts that was refused, not a field\.$/);
+    assert.equal(r.outcome, "contradicted");
+    assert.match(r.detail, /; 100 field counts accepted; 200 field counts refused with MALFORMED_QUERY; 208 field counts refused with MALFORMED_QUERY\. Then the first 50 of the 100 fields between 100 and 200, sent by themselves with the record count, were accepted and the other 50 were not sent, so whether the number of counts or a field was refused is not settled\.$/);
+    assert.doesNotMatch(r.detail, /not a field/);
+    assert.deepEqual([r.observed.gapAfter, r.observed.gapFields, r.observed.gapAnswer], [100, 50, "accepted"]);
+  });
+
+  test("100 accepted, 200 refused, and the first 50 between refused alone: a field among those sent is", async () => {
+    // The 200-count query's 111th field: in the gap sent, not in 100.
+    const all200 = (await wider({})).sim.requests.map((q) => decodeURIComponent(q.body ?? "")).find((q) => (q.match(/COUNT\(/g)?.length ?? 0) === 201)!;
+    const bad = [...all200.matchAll(/COUNT\(([A-Za-z0-9_]+)\) f\d+/g)].map((m) => m[1]!)[110]!;
+    const r = (await wider({ failQuery: (q) => (q.includes(`COUNT(${bad})`) ? { errorCode: "INVALID_FIELD", message: "x" } : null) })).reading("b");
+    assert.match(r.detail, /; 100 field counts accepted; 200 field counts refused with INVALID_FIELD;/);
+    assert.match(r.detail, / Then the first 50 of the 100 fields between 100 and 200, sent by themselves with the record count, were refused with INVALID_FIELD too, so a field among those sent is refused, whatever the number\.$/);
+    assert.equal(r.observed.gapAnswer, "INVALID_FIELD");
   });
 
   test("refused with Salesforce's code, never its words", async () => {

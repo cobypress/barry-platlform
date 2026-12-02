@@ -156,7 +156,7 @@ async function batchCharge(client: SalesforceClient): Promise<Fact> {
   const batches = `${inWords(moved.length)} batches of ${counts.length} counts`;
   if (read.length === 0) return fact(r, "not_checked", `No batch gave Salesforce's usage figure before and after it${why}.`, observed);
   if (read.length < CHARGE_MIN_READ) {
-    return fact(r, "open", `Not settled: only ${read.length} of the ${batches} gave Salesforce's usage figure before and after, fewer than ${inWords(CHARGE_MIN_READ)}; they moved it by ${listed(shown)}${why}.`, observed);
+    return fact(r, "open", `Not settled: only ${read.length} of the ${batches} gave Salesforce's usage figure before and after, fewer than ${inWords(CHARGE_MIN_READ)}; ${read.length === 1 ? "that one" : `those ${read.length}`} moved it by ${listed(read)}${moved.length > read.length ? `, and ${inWords(moved.length - read.length)} gave no figure` : ""}${why}.`, observed);
   }
   // Exactly 1 or exactly five, in at least three of four rounds read: other traffic only ever adds, so the rest are said beside it.
   for (const [each, outcome, says] of [
@@ -199,12 +199,15 @@ async function querySize(client: SalesforceClient, described: Map<string, Descri
   for (const size of sizes) results.push({ size, ...(await send(widest.fields.slice(0, size))) });
   const code = (x: Sent): string | null => (x.accepted === null ? null : x.accepted ? "accepted" : x.answer.replace(/^refused with /, ""));
   // Where a size is refused, the fields it added over the largest size accepted
-  // below it, sent once by themselves: accepted, the size was refused; refused,
-  // a field among them is. Which fields is never said.
+  // below it, at most GAP_MAX_FIELDS of them, sent once by themselves (DECISIONS.md 820).
+  // Refused, a field among them is: that many counts were accepted in the size below.
+  // Accepted, the size was refused only where the whole gap was sent; else not settled.
+  // Where no size below was accepted, nothing more is sent: the same fields again
+  // would be the refused query itself. Which fields is never said.
   const smallestRefused = results.find((x) => x.accepted === false);
+  const from = smallestRefused ? Math.max(0, ...results.filter((x) => x.accepted && x.size < smallestRefused.size).map((x) => x.size)) : 0;
   let gap: (Sent & { from: number; to: number; of: number }) | null = null;
-  if (smallestRefused) {
-    const from = Math.max(0, ...results.filter((x) => x.accepted && x.size < smallestRefused.size).map((x) => x.size));
+  if (smallestRefused && from > 0) {
     const to = Math.min(smallestRefused.size, from + GAP_MAX_FIELDS);
     gap = { from, to, of: smallestRefused.size - from, ...(await send(widest.fields.slice(from, to))) };
   }
@@ -219,15 +222,21 @@ async function querySize(client: SalesforceClient, described: Map<string, Descri
   const asked = all < QUERY_SIZES.at(-1)! ? ` ${widest.object} has ${all} countable fields, so ${listed(sizes)} were tried.` : "";
   let alone = "";
   if (gap && smallestRefused) {
-    const which = gap.to - gap.from < gap.of ? `the first ${gap.to - gap.from} of the ${gap.of} fields` : `the ${gap.of} fields`;
-    const where = `${which} ${gap.from ? `between ${gap.from} and ${smallestRefused.size}` : `in the first ${smallestRefused.size}`}, sent by themselves with the record count,`;
+    const sent = gap.to - gap.from;
+    const part = sent < gap.of;
+    const which = part ? `the first ${sent} of the ${gap.of} fields` : `the ${gap.of} fields`;
+    const where = `${which} between ${gap.from} and ${smallestRefused.size}, sent by themselves with the record count,`;
     const meant =
       gap.accepted === true
-        ? `were accepted, so it was the number of counts that was refused, not a field`
+        ? part
+          ? `were accepted and the other ${gap.of - sent} were not sent, so whether the number of counts or a field was refused is not settled`
+          : `were accepted, so it was the number of counts that was refused, not a field`
         : gap.accepted === false
-          ? `were ${gap.answer} too, so a field among them is refused, whatever the number`
+          ? `were ${gap.answer} too, so a field among ${part ? "those sent" : "them"} is refused, whatever the number`
           : `gave no answer we could read (${gap.answer}), so we can't say whether the number or a field was refused`;
     alone = ` Then ${where} ${meant}.`;
+  } else if (smallestRefused) {
+    alone = ` Nothing more was sent: no smaller size was accepted, and the same fields again would be the refused query itself.`;
   }
   const detail = `${widest.object}, each query with the record count as well: ${results.map((x) => `${x.size} field counts ${x.answer}`).join("; ")}.${asked}${alone}`;
   if (results.every((x) => x.accepted === null)) return fact(r, "not_checked", detail, observed);
