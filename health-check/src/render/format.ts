@@ -128,8 +128,6 @@ const PLAIN: Array<[RegExp, string | ((...groups: string[]) => string)]> = [
   [/, or the connected user may not have access to (it|them)/g, ", or the access we were given may not include $1"],
   [/isn't switched on in this org, or the connected user can't see it/g, "isn't switched on in this org, or the access we were given doesn't include it"],
   [/(Private reports) the connected user can't see/g, "$1 kept by individual users"],
-  [/\bthe connected user\b/g, "the person who connected Salesforce"],
-  [/\bThe connected user\b/g, "The person who connected Salesforce"],
   [/OpportunityHistory has no rows\./g, "There's no stage history for your deals yet."],
   [/Every check in this domain was not measurable \(\d+ rules\)\./g, "We couldn't measure this area."],
   [/No check in this domain produced a result\./g, "We couldn't assess this area."],

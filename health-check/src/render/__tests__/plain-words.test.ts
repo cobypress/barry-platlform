@@ -64,38 +64,37 @@ const REFUSAL_TABLE: ReadonlyArray<readonly [string, string]> = [
   // domains/utilisation: Einstein Activity Capture, and the reports rule's exclusion.
   ["Einstein Activity Capture isn't switched on in this org, or the connected user can't see it, so there's nothing to check.", "Einstein Activity Capture isn't switched on in this org, or the access we were given doesn't include it, so there's nothing to check."],
   ["Private reports the connected user can't see", "Private reports kept by individual users"],
-  // domains/adoption partialHistory, at a sentence's start and after words already begun.
-  ["The login history shows logins for 3 of the 12 people who logged in during the window, so the connection can probably see only its own logins. Give the connected user the Monitor Login History permission, then run the check again.", "The login history shows logins for 3 of the 12 people who logged in during the window, so the connection can probably see only its own logins. Give the person who connected Salesforce the Monitor Login History permission, then run the check again."],
-  // domains/historic-pipeline/probability: the probabilities refused, or answered as not there.
-  ["Salesforce refused the connected user the probability set on each stage, so there's nothing to hold how often deals are won against.", "Salesforce refused the person who connected Salesforce the probability set on each stage, so there's nothing to hold how often deals are won against."],
-  ["Salesforce didn't give us the probability set on each stage: it answered that the field isn't there for the connected user, so there's nothing to hold how often deals are won against.", "Salesforce didn't give us the probability set on each stage: it answered that the field isn't there for the person who connected Salesforce, so there's nothing to hold how often deals are won against."],
-  // domains/lead-funnel: no Lead Status history.
-  ["We couldn't measure first responses: we found no recorded change to Lead Status on any of the 40 leads converted in the window. Either Salesforce isn't keeping a history of that field, or we can't see it. A lead answered only by a change of status would look unanswered. Check that field history tracking is on for Lead Status and that the connected user can see the field. Later runs will measure from the day it's kept.", "We couldn't measure first responses: we found no recorded change to Lead Status on any of the 40 leads converted in the window. Either Salesforce isn't keeping a history of that field, or we can't see it. A lead answered only by a change of status would look unanswered. Check that field history tracking is on for Lead Status and that the person who connected Salesforce can see the field. Later runs will measure from the day it's kept."],
-  // extract/report-definitions.ts: private reports uncounted.
-  ["Only a user who can manage all private reports can count other people's, and the connected user can't.", "Only a user who can manage all private reports can count other people's, and the person who connected Salesforce can't."],
-  // extract/inventory.ts.
-  [NOT_SEEN_WHOLE, "The person who connected Salesforce can't see every record, so a count would show only part."],
-  [COUNTS_DISAGREE, "Salesforce's record count and the records the person who connected Salesforce can count differ by more than a tenth, so some records may be hidden from them."],
-  ["We couldn't tell whether the connected user sees every record: No permission set assignments were visible for the connected user.", "We couldn't tell whether the person who connected Salesforce sees every record: No permission set assignments were visible for the person who connected Salesforce."],
-  [ONLY_OWN_TOKENS, "The person who connected Salesforce can only see its own authorisations."],
-  // extract/record-types.ts accessOf: why the user's access is unknown.
-  ["We couldn't look the connected user up by their username: User couldn't be read, because Salesforce refused this read.", "We couldn't look the person who connected Salesforce up by their username: User couldn't be read, because Salesforce refused this read."],
-  ["We couldn't find the connected user by their username.", "We couldn't find the person who connected Salesforce by their username."],
-  ["The connected user's id isn't the shape of a Salesforce id.", "The person who connected Salesforce's id isn't the shape of a Salesforce id."],
-  ["The connected user's permission set assignments couldn't be read: PermissionSetAssignment couldn't be read, because Salesforce refused this read.", "The person who connected Salesforce's permission set assignments couldn't be read: PermissionSetAssignment couldn't be read, because Salesforce refused this read."],
-  ["No permission set assignments were visible for the connected user.", "No permission set assignments were visible for the person who connected Salesforce."],
-  ["The connected user's object permissions couldn't be read: ObjectPermissions couldn't be read, because Salesforce refused this read.", "The person who connected Salesforce's object permissions couldn't be read: ObjectPermissions couldn't be read, because Salesforce refused this read."],
-  // domains/data-quality record-type use: the access evidence, its exclusion, and the reasons.
-  ["We couldn't tell which objects the connected user sees every record of. The run wasn't told which user connected.", "We couldn't tell which objects the person who connected Salesforce sees every record of. The run wasn't told which user connected."],
-  [`Objects the connected user holds View All Records on. They hold View All Data, so they see every record on the objects we count. View All Data read with: ${VIEW_ALL_DATA}`, `Objects the person who connected Salesforce holds View All Records on. They hold View All Data, so they see every record on the objects we count. View All Data read with: ${VIEW_ALL_DATA.replace("<the connected user>", "<the person who connected Salesforce>")}`],
-  ["Objects the connected user holds View All Records on. They don't hold View All Data, so we count only objects among these, and they see every record on the objects we count.", "Objects the person who connected Salesforce holds View All Records on. They don't hold View All Data, so we count only objects among these, and they see every record on the objects we count."],
-  ["Objects where the connected user can't see every record: 2 (Empty_Object__c and Invoice__c)", "Objects where the person who connected Salesforce can't see every record: 2 (Empty_Object__c and Invoice__c)"],
-  ["We couldn't tell which records the connected user can see, so finding none on a record type would prove nothing. The run wasn't told which user connected.", "We couldn't tell which records the person who connected Salesforce can see, so finding none on a record type would prove nothing. The run wasn't told which user connected."],
-  ["None of your 6 record types could be judged: the connected user can't see every record on 4 objects.", "None of your 6 record types could be judged: the person who connected Salesforce can't see every record on 4 objects."],
-  // extract/org-profile.ts: where the Metadata API's presence comes from.
-  ["Professional Edition includes the Metadata API; whether the connected user may use it is learned by reading.", "Professional Edition includes the Metadata API; whether the person who connected Salesforce may use it is learned by reading."],
   // Not the connected user: connected apps' users stay as they are.
   ["All 4 connected users are healthy.", "All 4 connected users are healthy."],
+];
+
+// The other engine sentences holding "the connected user" (adoption, the stage
+// probabilities, the lead funnel, report definitions, inventory, record types,
+// record-type use, the org profile). 829's catch-all rule for them was
+// withdrawn (DECISIONS.md 833), so each prints exactly as the engine writes it.
+const UNCHANGED: readonly string[] = [
+  "The login history shows logins for 3 of the 12 people who logged in during the window, so the connection can probably see only its own logins. Give the connected user the Monitor Login History permission, then run the check again.",
+  "Salesforce refused the connected user the probability set on each stage, so there's nothing to hold how often deals are won against.",
+  "Salesforce didn't give us the probability set on each stage: it answered that the field isn't there for the connected user, so there's nothing to hold how often deals are won against.",
+  "We couldn't measure first responses: we found no recorded change to Lead Status on any of the 40 leads converted in the window. Either Salesforce isn't keeping a history of that field, or we can't see it. A lead answered only by a change of status would look unanswered. Check that field history tracking is on for Lead Status and that the connected user can see the field. Later runs will measure from the day it's kept.",
+  "Only a user who can manage all private reports can count other people's, and the connected user can't.",
+  NOT_SEEN_WHOLE,
+  COUNTS_DISAGREE,
+  "We couldn't tell whether the connected user sees every record: No permission set assignments were visible for the connected user.",
+  ONLY_OWN_TOKENS,
+  "We couldn't look the connected user up by their username: User couldn't be read, because Salesforce refused this read.",
+  "We couldn't find the connected user by their username.",
+  "The connected user's id isn't the shape of a Salesforce id.",
+  "The connected user's permission set assignments couldn't be read: PermissionSetAssignment couldn't be read, because Salesforce refused this read.",
+  "No permission set assignments were visible for the connected user.",
+  "The connected user's object permissions couldn't be read: ObjectPermissions couldn't be read, because Salesforce refused this read.",
+  "We couldn't tell which objects the connected user sees every record of. The run wasn't told which user connected.",
+  `Objects the connected user holds View All Records on. They hold View All Data, so they see every record on the objects we count. View All Data read with: ${VIEW_ALL_DATA}`, `Objects the person who connected Salesforce holds View All Records on. They hold View All Data, so they see every record on the objects we count. View All Data read with: ${VIEW_ALL_DATA}`,
+  "Objects the connected user holds View All Records on. They don't hold View All Data, so we count only objects among these, and they see every record on the objects we count.",
+  "Objects where the connected user can't see every record: 2 (Empty_Object__c and Invoice__c)",
+  "We couldn't tell which records the connected user can see, so finding none on a record type would prove nothing. The run wasn't told which user connected.",
+  "None of your 6 record types could be judged: the connected user can't see every record on 4 objects.",
+  "Professional Edition includes the Metadata API; whether the connected user may use it is learned by reading.",
 ];
 
 describe("what a customer reads when Salesforce won't say whether a thing is missing or hidden (DECISIONS.md 829)", () => {
@@ -104,6 +103,10 @@ describe("what a customer reads when Salesforce won't say whether a thing is mis
       assert.equal(plainWords(engine), printed);
       assert.doesNotMatch(printed, /the connected user|  | ,|exist may/i);
     });
+  }
+
+  for (const engine of UNCHANGED) {
+    test(`unchanged: ${engine}`, () => assert.equal(plainWords(engine), engine));
   }
 
   test("the engine's sentences are its own: the table holds them as rules know them", () => {
