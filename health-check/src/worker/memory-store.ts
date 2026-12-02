@@ -1,4 +1,5 @@
 import { isMyDomainHost } from "../connect/instance-host.ts";
+import type { SealedWording } from "./portal-wording.ts";
 import { StoreError, type OrgStage } from "../connect/org-stages.ts";
 import type { ScanResult } from "../scan/result.ts";
 import type { PulseResult } from "../pulse/result.ts";
@@ -99,7 +100,7 @@ export class MemoryWorkerStore implements WorkerStore {
     for (const s of output.sections) assertChecks(sectionCheckRow(s), CONSOLE_CHECKS.sectionApproved, CONSOLE_CHECKS.sectionApproval);
     if (output.automatic && run.run.status === "failed") throw new RunClosedError(runId, "failed");
     if (output.automatic) this.#checkAutomatic(run, output);
-    const { progress, runDir, overall, digest, automatic, ...rest } = structuredClone(output);
+    const { progress, runDir, overall, digest, automatic, namedWording, ...rest } = structuredClone(output);
     run.run = Run.parse({ ...run.run, ...progress });
     run.runDir = runDir;
     run.output = rest;
@@ -110,7 +111,7 @@ export class MemoryWorkerStore implements WorkerStore {
     // As the Postgres store's own statements: null where there's no score, untouched where none was given.
     if (overall !== undefined && !this.#withoutNewerColumns) Object.assign(run, { overallScore: overall?.score ?? null, overallGrade: overall?.grade ?? null });
     if (rest.handbookSummaries) this.#saveSummaries(runId, rest.handbookSummaries);
-    if (digest !== undefined) this.#saveDigest(runId, digest);
+    if (digest !== undefined) this.#saveWording(runId, this.#saveDigest(runId, digest) ? (namedWording ?? null) : null, digest);
     this.writes.push({ method: "saveRunOutput", id: runId, detail: progress.status });
     if (automatic) this.#writeAutomatic(run, automatic);
     // As the Postgres store: a held pulse's earlier result goes, and its flags are raised (746).
@@ -271,14 +272,33 @@ export class MemoryWorkerStore implements WorkerStore {
    * out with the rest saved; and with none to write, or one holding a string
    * jsonb refuses, any earlier row deleted, so a stale digest is never served.
    */
-  #saveDigest(runId: string, digest: RunDigest | null): void {
-    if (!this.digestTable) return;
+  #saveDigest(runId: string, digest: RunDigest | null): boolean {
+    if (!this.digestTable) return false;
     if (digest && !unstorableAt(digest, [], DIGEST_KEYS)) {
       this.digests.set(runId, structuredClone({ madeAt: digest.madeAt, version: digest.version, digest }));
       this.writes.push({ method: "saveRunDigest", id: runId });
-      return;
+      return true;
     }
     if (this.digests.delete(runId)) this.writes.push({ method: "deleteRunDigest", id: runId });
+    // Its wording goes with it, as the console's key does (ON DELETE CASCADE).
+    this.wordings.delete(runId);
+    return false;
+  }
+
+  /** The console's HealthCheckPortalWording, keyed by run id (DECISIONS.md 840): sealed, never opened here. */
+  readonly wordings = new Map<string, SealedWording>();
+  /** False stands in for a console without the wording's table: the wording is left out and everything else saves. */
+  wordingTable = true;
+
+  /** As the Postgres store's savepoint: written beside the digest it was made with, else any earlier row deleted. */
+  #saveWording(runId: string, wording: SealedWording | null, digest: RunDigest | null): void {
+    if (!this.wordingTable) return;
+    if (wording && digest && wording.digestMadeAt === digest.madeAt) {
+      this.wordings.set(runId, structuredClone(wording));
+      this.writes.push({ method: "savePortalWording", id: runId });
+      return;
+    }
+    if (this.wordings.delete(runId)) this.writes.push({ method: "deletePortalWording", id: runId });
   }
 
   /** The digest a run has, or null: what the console's tolerant reader returns. */
@@ -577,13 +597,13 @@ export class MemoryWorkerStore implements WorkerStore {
     return true;
   }
 
-  async saveDocuments(runId: string, made: DocumentsMade, digest?: RunDigest | null, surveyMetrics?: Metric[]): Promise<boolean> {
+  async saveDocuments(runId: string, made: DocumentsMade, digest?: RunDigest | null, surveyMetrics?: Metric[], namedWording?: SealedWording | null): Promise<boolean> {
     const doc = this.documents.get(runId);
     if (doc?.input.state !== "making") return false;
     Object.assign(doc, { made: structuredClone(made), error: null });
     Object.assign(doc.input, { state: "done", driveFolderId: made.driveFolderId, files: structuredClone(made.files) });
     this.writes.push({ method: "saveDocuments", id: runId, detail: made.folderName });
-    if (digest !== undefined) this.#saveDigest(runId, digest);
+    if (digest !== undefined) this.#saveWording(runId, this.#saveDigest(runId, digest) ? (namedWording ?? null) : null, digest);
     // As the Postgres store's: the run's survey rows replaced by the printed report's (DECISIONS.md 645).
     const output = this.runs.get(runId)?.output;
     if (surveyMetrics !== undefined && output) {
@@ -724,6 +744,8 @@ export class MemoryWorkerStore implements WorkerStore {
       }
     }
     if (deleted) this.writes.push({ method: "deleteExpiredPortalDocuments", id: "portal", detail: deleted });
+    // The named wording's beside them (840), a missing table costing nothing.
+    if (this.wordingTable) for (const [runId, row] of this.wordings) if (Date.parse(row.expiresAt) < Date.parse(now)) this.wordings.delete(runId);
     return deleted;
   }
 

@@ -28,7 +28,7 @@ import { digestPaths, PATHS_CODE_PATHS, pathsWords } from "./paths.ts";
 const TOKEN = /\[\[[a-z]+[:\]]/;
 const EMAIL = /@/;
 /** A Salesforce id's shape, 15 or 18 letters and digits with at least one digit. */
-const SALESFORCE_ID = /\b(?=[a-zA-Z0-9]*\d)[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?\b/;
+export const SALESFORCE_ID = /\b(?=[a-zA-Z0-9]*\d)[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?\b/;
 
 /** Words run together in an API name, apart: "ReedExportJob" as "Reed Export Job", so a name inside one is seen. */
 const camelApart = (text: string): string => text.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2");

@@ -12,7 +12,7 @@ import { runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers } from "../../testing/replay.ts";
 import { processDocumentsJob } from "../documents-job.ts";
 import type { DocumentDrive, DriveItem } from "../drive.ts";
-import { PostgresWorkerStore, RUN_DIGEST_DELETE_SQL, RUN_DIGEST_SQL, type SqlClient, type SqlPool, type SqlResult } from "../postgres-store.ts";
+import { PORTAL_WORDING_DELETE_SQL, PostgresWorkerStore, RUN_DIGEST_DELETE_SQL, RUN_DIGEST_SQL, type SqlClient, type SqlPool, type SqlResult } from "../postgres-store.ts";
 import { digestOf } from "../run-job.ts";
 import { MemoryWorkerStore } from "../memory-store.ts";
 import type { ApprovedRun, DocumentKey } from "../../render/render-released.ts";
@@ -32,6 +32,9 @@ const DIGEST: RunDigest = buildDigest({ report: buildReport(loaded.input), pseud
 const last = { final: true };
 
 type Handler = (text: string, values: unknown[]) => SqlResult | undefined;
+
+/** With no named wording to write, any earlier row is deleted straight after the digest, in its own savepoint (DECISIONS.md 840). */
+const WORDING_DELETED = ["SAVEPOINT portal_wording", PORTAL_WORDING_DELETE_SQL, "RELEASE SAVEPOINT portal_wording"];
 
 class FakePool implements SqlPool {
   readonly statements: Array<{ text: string; values: unknown[] }> = [];
@@ -127,7 +130,7 @@ describe("the digest's savepoint with a check's documents (DECISIONS.md 632)", (
   test("with one, both commit together, the digest in its own savepoint", async () => {
     const pool = new FakePool();
     await new PostgresWorkerStore(pool).saveDocuments(RUN_ID, MADE, DIGEST);
-    assert.deepEqual(pool.texts().map((t) => (isDocuments(t) ? "documents" : t === RUN_DIGEST_SQL ? "digest" : t)), ["BEGIN", "documents", "SAVEPOINT run_digest", "digest", "RELEASE SAVEPOINT run_digest", "COMMIT"]);
+    assert.deepEqual(pool.texts().map((t) => (isDocuments(t) ? "documents" : t === RUN_DIGEST_SQL ? "digest" : t)), ["BEGIN", "documents", "SAVEPOINT run_digest", "digest", "RELEASE SAVEPOINT run_digest", ...WORDING_DELETED, "COMMIT"]);
   });
 
   test("a console without the table (42P01) or refusing the row (23502) keeps the documents done, and says so", async () => {
@@ -318,7 +321,7 @@ describe("a stale digest is never served (DECISIONS.md 632, fix round)", () => {
   test("a make with no digest deletes the run's row with the documents' row, in its own savepoint", async () => {
     const pool = new FakePool();
     await new PostgresWorkerStore(pool).saveDocuments(RUN_ID, MADE, null);
-    assert.deepEqual(pool.texts().map((t) => (t.startsWith(`UPDATE "HealthCheckDocuments"`) ? "documents" : t === RUN_DIGEST_DELETE_SQL ? "delete" : t)), ["BEGIN", "documents", "SAVEPOINT run_digest", "delete", "RELEASE SAVEPOINT run_digest", "COMMIT"]);
+    assert.deepEqual(pool.texts().map((t) => (t.startsWith(`UPDATE "HealthCheckDocuments"`) ? "documents" : t === RUN_DIGEST_DELETE_SQL ? "delete" : t)), ["BEGIN", "documents", "SAVEPOINT run_digest", "delete", "RELEASE SAVEPOINT run_digest", ...WORDING_DELETED, "COMMIT"]);
   });
 
   test("a delete a console without the table refuses costs nothing; a lost connection rolls the make back", async () => {

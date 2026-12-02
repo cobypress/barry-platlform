@@ -1,4 +1,5 @@
 import type { OrgStage } from "../connect/org-stages.ts";
+import type { SealedWording } from "./portal-wording.ts";
 import type { StepTiming } from "../engine/run.ts";
 import type { OverallScore } from "../domains/scoring.ts";
 import type { Inventory } from "../schemas/inventory.ts";
@@ -164,6 +165,12 @@ export type RunOutputRecord = {
    * Left out for every other run: a check's is written when its documents are made.
    */
   digest?: RunDigest | null;
+  /**
+   * The portal's named wording of that digest (DECISIONS.md 840), sealed, written
+   * straight after it in a savepoint of its own; null or left out deletes any
+   * earlier row. Only with a digest; never a reason the save fails.
+   */
+  namedWording?: SealedWording | null;
   /**
    * An automatic run's release or hold (DECISIONS.md 693), written in the same
    * transaction as everything above, after it. Released: the digest (never
@@ -598,7 +605,7 @@ export interface WorkerStore {
    * done, so the caller knows these were written (a console that moved the row
    * on meanwhile gets none of it).
    */
-  saveDocuments(runId: string, made: DocumentsMade, digest?: RunDigest | null, surveyMetrics?: Metric[]): Promise<boolean>;
+  saveDocuments(runId: string, made: DocumentsMade, digest?: RunDigest | null, surveyMetrics?: Metric[], namedWording?: SealedWording | null): Promise<boolean>;
   /** A reason the console can show. Never a token or a name. */
   failDocuments(runId: string, reason: string, at: string): Promise<void>;
   /**

@@ -38,7 +38,17 @@ const TOKEN = new RegExp(tokenSource(), "g");
 export const isIdLabelled = (entry: PseudonymEntry): boolean => entry.name === entry.id;
 
 /** What a customer reads in place of an unnamed record's token, and the tokens it has met, in order (DECISIONS.md 684). */
-export type CustomerWords = ((text: string) => string) & { readonly met: readonly string[] };
+export type CustomerWords = ((text: string) => string) & { readonly met: readonly string[]; readonly steps: ReadonlyArray<CustomerWordsStep> };
+
+/**
+ * One of customerWords' replacements, as scrubSteps' are (DECISIONS.md 840): a
+ * global pattern and, for each match as String.replace gives it, what it
+ * becomes as two parts, `lead` (the writer's own words kept before it) and
+ * `said`, with `name` true when `said` is a record's own name put back (the
+ * org's words) and false when it is our noun ("one account"). The function is
+ * exactly these, so a caller can carry a sentence's org-word marks through.
+ */
+export type CustomerWordsStep = readonly [RegExp, (match: string, lead: string | undefined, token: string, offset: number, whole: string) => { lead: string; said: string; name: boolean } | null];
 
 const kindOf = (token: string): string => token.slice(2, token.indexOf(":"));
 
@@ -386,24 +396,36 @@ export class Pseudonymiser {
     // Fixed by the order: a kind with two or more in it is lettered throughout.
     const lettered = new Set([...counted].filter(([, n]) => n >= 2).map(([kind]) => kind));
     const met: string[] = [];
-    const words = (text: string): string => {
-      const byToken = new Map([...this.#byId.values()].map((e) => [e.token, e]));
-      return text.replace(UNNAMED, (match: string, lead: string | undefined, token: string, offset: number, whole: string) => {
-        const entry = byToken.get(token);
-        if (!entry) return match;
-        if (!isIdLabelled(entry)) return `${lead ?? ""}${entry.name}`;
-        if (!met.includes(token)) met.push(token);
-        const kind = kindOf(token);
-        const n = placeOf(token);
-        const noun = UNNAMED_NOUNS[kind] ?? kind;
-        // Without an order, or for one it didn't hold, a second account is lettered from where it falls, so it never reads as the first.
-        const said = lettered.has(kind) || n > 0 ? `${noun} ${letters(n)}` : `one ${noun}`;
-        // "account" before a token of another kind is the writer's own word, kept: the plain words follow it mid-sentence.
-        if (lead && kind !== "account") return `${lead}${said}`;
-        return startsSentence(whole.slice(0, offset)) ? `${said.charAt(0).toUpperCase()}${said.slice(1)}` : said;
-      });
+    // The entries as they stand when the words are said, as before the steps were apart: once a text, or once a match when a caller runs the steps.
+    const entriesNow = () => new Map([...this.#byId.values()].map((e) => [e.token, e]));
+    let byToken: Map<string, PseudonymEntry> | null = null;
+    // Null leaves the match as it stands: a token no entry has.
+    const step = (_match: string, lead: string | undefined, token: string, offset: number, whole: string): { lead: string; said: string; name: boolean } | null => {
+      const entry = (byToken ?? entriesNow()).get(token);
+      if (!entry) return null;
+      if (!isIdLabelled(entry)) return { lead: lead ?? "", said: entry.name, name: true };
+      if (!met.includes(token)) met.push(token);
+      const kind = kindOf(token);
+      const n = placeOf(token);
+      const noun = UNNAMED_NOUNS[kind] ?? kind;
+      // Without an order, or for one it didn't hold, a second account is lettered from where it falls, so it never reads as the first.
+      const said = lettered.has(kind) || n > 0 ? `${noun} ${letters(n)}` : `one ${noun}`;
+      // "account" before a token of another kind is the writer's own word, kept: the plain words follow it mid-sentence.
+      if (lead && kind !== "account") return { lead, said, name: false };
+      return { lead: "", said: startsSentence(whole.slice(0, offset)) ? `${said.charAt(0).toUpperCase()}${said.slice(1)}` : said, name: false };
     };
-    return Object.assign(words, { met });
+    const words = (text: string): string => {
+      byToken = entriesNow();
+      try {
+        return text.replace(UNNAMED, (match: string, lead: string | undefined, token: string, offset: number, whole: string) => {
+          const out = step(match, lead, token, offset, whole);
+          return out ? `${out.lead}${out.said}` : match;
+        });
+      } finally {
+        byToken = null;
+      }
+    };
+    return Object.assign(words, { met, steps: [[UNNAMED, step]] as const });
   }
 
   entries(): PseudonymEntry[] {

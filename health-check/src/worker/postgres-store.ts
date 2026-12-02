@@ -1,4 +1,5 @@
 import { isMyDomainHost } from "../connect/instance-host.ts";
+import type { SealedWording } from "./portal-wording.ts";
 import type { StepTiming } from "../engine/run.ts";
 import { StoreError, type OrgStage } from "../connect/org-stages.ts";
 import type { Inventory } from "../schemas/inventory.ts";
@@ -465,6 +466,17 @@ export const RUN_DIGEST_MIGRATION = "20261201_health_check_run_digest.sql";
 /** One statement, so a second delivery or a remake replaces the row rather than failing on its key. */
 export const RUN_DIGEST_DELETE_SQL = `DELETE FROM "HealthCheckRunDigest" WHERE "runId" = $1`;
 export const RUN_DIGEST_SQL = `INSERT INTO "HealthCheckRunDigest" ("runId", "madeAt", "version", "digest") VALUES ($1, $2::timestamp(3), $3, $4::jsonb) ON CONFLICT ("runId") DO UPDATE SET "madeAt" = EXCLUDED."madeAt", "version" = EXCLUDED."version", "digest" = EXCLUDED."digest"`;
+/**
+ * The portal's named wording of the run's digest (DECISIONS.md 840): sealed, tied to the digest row by its key
+ * (ON DELETE CASCADE) and to the digest it was made with by "digestMadeAt", which the console's view and the
+ * seal's associated data both hold it to. The worker's only two statements on the table.
+ */
+export const PORTAL_WORDING_SQL =
+  `INSERT INTO "HealthCheckPortalWording" ("runId","digestMadeAt","version","sealed","madeAt","expiresAt") VALUES ($1,$2::timestamp(3),$3,$4,$5::timestamp(3),$6::timestamp(3)) ` +
+  `ON CONFLICT ("runId") DO UPDATE SET "digestMadeAt" = EXCLUDED."digestMadeAt", "version" = EXCLUDED."version", "sealed" = EXCLUDED."sealed", "madeAt" = EXCLUDED."madeAt", "expiresAt" = EXCLUDED."expiresAt"`;
+export const PORTAL_WORDING_DELETE_SQL = `DELETE FROM "HealthCheckPortalWording" WHERE "runId" = $1`;
+/** Its rows past their 12 months, beside the portal documents' sweep, in UTC as the view compares them. */
+export const PORTAL_WORDING_EXPIRED_SQL = `DELETE FROM "HealthCheckPortalWording" WHERE "expiresAt" < (now() AT TIME ZONE 'UTC')`;
 /** The run's team survey metric rows, by id, before the documents write the printed report's (DECISIONS.md 645). */
 export const SURVEY_METRICS_DELETE_SQL = `DELETE FROM "HealthCheckMetric" WHERE "runId" = $1 AND "id" = ANY($2::text[])`;
 /** The console's migration that adds the run's overall score and grade and the link's host (DECISIONS.md 626). */
@@ -933,7 +945,10 @@ export class PostgresWorkerStore implements WorkerStore {
       if (output.inventory) await this.#writeInventory(client, runId, output.inventory);
       if (output.complexity) await this.#writeComplexity(client, runId, output.complexity);
       // A release writes its digest itself, with nothing to fall back to (DECISIONS.md 693).
-      if (output.digest !== undefined && output.automatic?.decision !== "release") await this.#writeDigest(client, runId, output.digest);
+      if (output.digest !== undefined && output.automatic?.decision !== "release") {
+        const written = await this.#writeDigest(client, runId, output.digest);
+        await this.#writeWording(client, runId, written ? (output.namedWording ?? null) : null, written ? output.digest : null);
+      }
       // Last, and each alone, so a console without the columns saves as before (DECISIONS.md 626).
       if (output.overall !== undefined) {
         const said = { subject: `Run ${runId}`, table: "HealthCheckRun", kept: "its results are" };
@@ -977,6 +992,8 @@ export class PostgresWorkerStore implements WorkerStore {
     const bad = unstorableAt(digest, [], DIGEST_KEYS);
     if (bad) throw new Error(`Run ${runId}'s digest holds ${bad.what} at ${bad.at}, which the console's database can't store, so it isn't released`);
     await client.query(RUN_DIGEST_SQL, [runId, digest.madeAt, digest.version, JSON.stringify(digest)]);
+    // In a savepoint of its own: a wording the console can't take costs the wording, never the release (840).
+    await this.#writeWording(client, runId, output.namedWording ?? null, digest);
     for (const r of a.releases) {
       if (r.kind !== "automatic" || r.releasedBy !== null) throw new Error(`Run ${runId}'s release rows must be automatic and name nobody`);
       await client.query(RELEASE_ROW_SQL, [r.id, runId, r.output, r.sectionIds, r.releasedAt]);
@@ -1198,17 +1215,53 @@ export class PostgresWorkerStore implements WorkerStore {
    * written, any earlier row is deleted the same way, so the connector never
    * serves figures the run's results or documents no longer hold.
    */
-  async #writeDigest(client: SqlClient, runId: string, digest: RunDigest | null): Promise<void> {
+  async #writeDigest(client: SqlClient, runId: string, digest: RunDigest | null): Promise<boolean> {
     if (digest) {
       const bad = unstorableAt(digest, [], DIGEST_KEYS);
       if (bad) this.#log(`Run ${runId}: its digest holds ${bad.what} at ${bad.at}, which the console's database can't store, so the digest isn't saved; its results are.`);
       else {
         const code = await this.#digestStatement(client, runId, RUN_DIGEST_SQL, [runId, digest.madeAt, digest.version, JSON.stringify(digest)]);
         // Written, or no table to hold an earlier one.
-        if (code === null || code === "42P01") return;
+        if (code === null) return true;
+        if (code === "42P01") return false;
       }
     }
     await this.#digestStatement(client, runId, RUN_DIGEST_DELETE_SQL, [runId]);
+    return false;
+  }
+
+  /**
+   * The portal's named wording (DECISIONS.md 840), straight after its digest,
+   * in a savepoint of its own as the digest's is: a console without the table
+   * (class 42), one that refuses the row (23) or a value (22) costs the wording
+   * only, said by the run's id, the table and the SQLSTATE; anything else rolls
+   * the whole save back to be tried again. With no wording, or no digest
+   * written, any earlier row is deleted the same way, a missing table (42P01)
+   * said by nobody: until the console's migration, there is none to delete from.
+   * A wording made with another digest than the one written is never written.
+   */
+  async #writeWording(client: SqlClient, runId: string, wording: SealedWording | null, digest: RunDigest | null): Promise<void> {
+    if (wording && digest && wording.digestMadeAt === digest.madeAt) {
+      const code = await this.#wordingStatement(client, runId, PORTAL_WORDING_SQL, [runId, wording.digestMadeAt, wording.version, wording.sealed, wording.madeAt, wording.expiresAt], true);
+      if (code === null || code === "42P01") return;
+    }
+    await this.#wordingStatement(client, runId, PORTAL_WORDING_DELETE_SQL, [runId], false);
+  }
+
+  /** One wording statement in its own savepoint: null when it ran, else the SQLSTATE it was skipped for. */
+  async #wordingStatement(client: SqlClient, runId: string, text: string, values: unknown[], write: boolean): Promise<string | null> {
+    await client.query("SAVEPOINT portal_wording");
+    try {
+      await client.query(text, values);
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code;
+      if (typeof code !== "string" || !/^(42|23|22)[0-9A-Z]{3}$/.test(code)) throw err;
+      await client.query("ROLLBACK TO SAVEPOINT portal_wording");
+      if (write || code !== "42P01") this.#sideTableSkipped(runId, "HealthCheckPortalWording", code, "portal wording");
+      return code;
+    }
+    await client.query("RELEASE SAVEPOINT portal_wording");
+    return null;
   }
 
   /** One digest statement in its own savepoint: null when it ran, else the SQLSTATE it was skipped for. */
@@ -1642,7 +1695,7 @@ export class PostgresWorkerStore implements WorkerStore {
     return result.rowCount === 1;
   }
 
-  async saveDocuments(runId: string, made: DocumentsMade, digest?: RunDigest | null, surveyMetrics?: Metric[]): Promise<boolean> {
+  async saveDocuments(runId: string, made: DocumentsMade, digest?: RunDigest | null, surveyMetrics?: Metric[], namedWording?: SealedWording | null): Promise<boolean> {
     const text = `UPDATE "HealthCheckDocuments" SET "status" = 'done', "finishedAt" = $2::timestamp(3), "error" = NULL, "warnings" = $3::jsonb, "clientName" = $4, "folderName" = $5, "driveFolderId" = $6, "driveFolderUrl" = $7, "files" = $8::jsonb WHERE "runId" = $1 AND "status" = 'making'`;
     const values = [runId, made.at, JSON.stringify(made.warnings), made.clientName, made.folderName, made.driveFolderId, made.driveFolderUrl, JSON.stringify(made.files)];
     if (digest === undefined && surveyMetrics === undefined) return (await this.#pool.query(text, values)).rowCount === 1;
@@ -1654,7 +1707,10 @@ export class PostgresWorkerStore implements WorkerStore {
     await this.#transaction(async (client) => {
       marked = (await client.query(text, values)).rowCount === 1;
       if (!marked) return;
-      if (digest !== undefined) await this.#writeDigest(client, runId, digest);
+      if (digest !== undefined) {
+        const written = await this.#writeDigest(client, runId, digest);
+        await this.#writeWording(client, runId, written ? (namedWording ?? null) : null, written ? digest : null);
+      }
       if (surveyMetrics !== undefined) await this.#writeSurveyMetrics(client, runId, surveyMetrics, true);
     });
     return marked;
@@ -1738,12 +1794,32 @@ export class PostgresWorkerStore implements WorkerStore {
       return await this.#transaction(async (client) => {
         await client.query(PORTAL_SWEEP_LOCK_TIMEOUT_SQL);
         await client.query(PORTAL_SWEEP_STATEMENT_TIMEOUT_SQL);
-        return (await client.query(PORTAL_EXPIRED_SQL)).rowCount ?? 0;
+        const deleted = (await client.query(PORTAL_EXPIRED_SQL)).rowCount ?? 0;
+        await this.#sweepWording(client);
+        return deleted;
       });
     } catch (err) {
       if ((err as { code?: string }).code === "42P01") return null;
       throw err;
     }
+  }
+
+  /**
+   * The named wording's expired rows (840), in a savepoint that every error
+   * goes back to (842): a missing table, a refused privilege, a timeout or a
+   * lock costs this sweep only, and the documents' deletion still commits.
+   * Said by the table and the SQLSTATE alone: the message can quote a value.
+   */
+  async #sweepWording(client: SqlClient): Promise<void> {
+    await client.query("SAVEPOINT portal_wording_sweep");
+    try {
+      await client.query(PORTAL_WORDING_EXPIRED_SQL);
+    } catch (err) {
+      await client.query("ROLLBACK TO SAVEPOINT portal_wording_sweep");
+      this.#log(`The sweep of HealthCheckPortalWording's expired rows was skipped (Postgres error ${sqlState((err as { code?: unknown } | null)?.code)}); the expired portal documents' deletion stands.`);
+      return;
+    }
+    await client.query("RELEASE SAVEPOINT portal_wording_sweep");
   }
 
   async failDocuments(runId: string, reason: string, at: string): Promise<void> {

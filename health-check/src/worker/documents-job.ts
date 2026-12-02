@@ -1,6 +1,10 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { digestDataset } from "../digest/checked.ts";
+import { buildNamedWording } from "../digest/named.ts";
+import type { RunDigest } from "../schemas/digest.ts";
+import { sealedWording, type SealedWording } from "./portal-wording.ts";
 import { join } from "node:path";
-import type { ReportOutputKey } from "../narrative/sections.ts";
+import type { BuiltReport, ReportOutputKey } from "../narrative/sections.ts";
 import { refusalReason, refusalSummary } from "../narrative/overrides.ts";
 import type { BenchmarkInput } from "../benchmark/compare.ts";
 import { AlreadyContributed, CONSENT_FILE, contributeBenchmark } from "../benchmark/export.ts";
@@ -608,7 +612,7 @@ async function documentsLocked(runId: string, deps: WorkerDeps, attempt: Attempt
     // The summaries are the handbook's alone: the reports are never given them.
     // The inventory as the run's results gave it to the console, so the digest withholds the names that row shows (DECISIONS.md 632). Silent: the run's save logged its faults.
     const inventory = inventoryOf(dir, () => {}, { runId, madeAt: input.run.asOf, scope: input.run.scope });
-    const printed = await (deps.renderReleased ?? renderReleased)(dir, { ...job, benchmark, digest: { inventory, madeAt: now() } }, join(dir, "documents"));
+    const printed = await (deps.renderReleased ?? renderReleased)(dir, { ...job, benchmark, digest: { inventory, madeAt: now(), ...(deps.micrositeKey ? { wording: wordingMaker(runId, deps.micrositeKey, log) } : {}) } }, join(dir, "documents"));
     // A correction we can't carry stops the make before a file is written, and so before Drive, sharing, the
     // microsite and the benchmark. Not thrown, as for a held figure: the same overrides would fail the same way.
     if ("refused" in printed) {
@@ -685,8 +689,9 @@ async function documentsLocked(runId: string, deps: WorkerDeps, attempt: Attempt
     if (printed.digest && !printed.digest.ok) log(`Run ${runId}'s digest couldn't be made (${printed.digest.error}), so the connector has none for it.`);
     // None to write takes away an earlier make's, whose figures these documents may have corrected.
     const digest = printed.digest?.ok ? printed.digest.digest : null;
+    const namedWording = printed.digest?.ok ? (printed.digest.namedWording ?? null) : null;
     // The survey's metrics as these documents print them, with their row: a run drafted before the run's results held them gets them now (DECISIONS.md 645).
-    const saved = await deps.store.saveDocuments(runId, { at: now(), clientName, folderName: folder.name, driveFolderId: folder.id, driveFolderUrl: folder.url, files, warnings: [...repairWarnings(printed.fellBack ?? [], leftOut, printed.micrositeHeld), ...printed.warnings, ...(handbook.ok ? [] : [handbook.warning])] }, digest, printed.surveyMetrics);
+    const saved = await deps.store.saveDocuments(runId, { at: now(), clientName, folderName: folder.name, driveFolderId: folder.id, driveFolderUrl: folder.url, files, warnings: [...repairWarnings(printed.fellBack ?? [], leftOut, printed.micrositeHeld), ...printed.warnings, ...(handbook.ok ? [] : [handbook.warning])] }, digest, printed.surveyMetrics, namedWording);
     // The folder follows the rows, and only once they're written: a row the console moved on meanwhile changed neither.
     if (saved && printed.surveyMetrics) keepSurveyMetrics(dir, printed.surveyMetrics);
     log(`Documents for ${runId} are in Drive${printed.warnings.length ? `, with ${printed.warnings.length} layout warnings` : ""}.`);
@@ -701,4 +706,14 @@ async function documentsLocked(runId: string, deps: WorkerDeps, attempt: Attempt
     if (!attempt.final) throw new Error(reason);
     return fail(`The documents couldn't be made: ${reason}`);
   }
+}
+
+/**
+ * A consultant-led run's portal wording (DECISIONS.md 840), made from the
+ * approved, masked report its digest is made from and sealed at once: its
+ * digest serves sentences without marks, so the wording keeps a field whose
+ * marks are unknown, as the digest does.
+ */
+function wordingMaker(runId: string, key: Buffer, log: (line: string) => void): (report: BuiltReport, digest: RunDigest, pseudonyms: Pseudonymiser) => SealedWording | null {
+  return (report, digest, pseudonyms) => sealedWording(runId, digest, key, () => buildNamedWording({ report, digest, pseudonyms, set: digestDataset(report, pseudonyms), marksRequired: false }), log);
 }

@@ -13,6 +13,7 @@ import { PATHS_CODE_PATHS } from "./paths.ts";
 import { spansIfCurrent, type MarkedSentence } from "../engine/org-words.ts";
 import type { NamedValues, NotFigures } from "../engine/named.ts";
 import { strictShadow, type StrictShadow } from "./strict.ts";
+import { buildNamedWording, type NamedOutcome } from "./named.ts";
 
 // An automatic run's digest, checked before the run is released (DECISIONS.md
 // 693). The portal shows the digest and nothing else of an automatic run, and
@@ -60,6 +61,14 @@ export type CheckedDigest = {
    * shadow couldn't be worked out, which costs the run nothing. Absent with no digest.
    */
   strictShadow?: { ok: true; shadow: StrictShadow } | { ok: false; failed: string };
+  /**
+   * The portal's named wording (DECISIONS.md 840), only when asked for: from the
+   * final, masked report and the settled digest, with unknown marks left out
+   * (rule 10). Never read by a count, a mask or `held`, so the release is decided
+   * exactly as without it. Plaintext: the worker seals it at once and keeps it
+   * nowhere else. Null when nothing is left to name, or it couldn't be made.
+   */
+  named?: NamedOutcome | null;
 };
 
 export type CheckedDigestFor = {
@@ -76,6 +85,8 @@ export type CheckedDigestFor = {
   notFigures?: NotFigures;
   /** How the strict shadow is worked out. strictShadow unless a test says otherwise. */
   strict?: typeof strictShadow;
+  /** Make the portal's named wording too (DECISIONS.md 840): only with a key to seal it under. */
+  wording?: boolean;
 };
 
 /**
@@ -439,7 +450,7 @@ function shadowOf(strict: typeof strictShadow, digest: RunDigest, report: BuiltR
   }
 }
 
-export function checkedDigest({ input, pseudonyms, inventory, madeAt, build = buildReport, named = {}, notFigures = {}, strict = strictShadow }: CheckedDigestFor): CheckedDigest {
+export function checkedDigest({ input, pseudonyms, inventory, madeAt, build = buildReport, named = {}, notFigures = {}, strict = strictShadow, wording = false }: CheckedDigestFor): CheckedDigest {
   const none: CheckedDigest = { digest: null, masks: 0, unmatched: 0, unmarked: 0, held: "no_digest", readinessWithheld: 0 };
   let report: BuiltReport;
   let digest: RunDigest;
@@ -455,9 +466,12 @@ export function checkedDigest({ input, pseudonyms, inventory, madeAt, build = bu
   const shadow = shadowOf(strict, digest, report, set, named, notFigures);
   // Every count reads the digest without AI readiness, so the block can never change one, nor what is masked (742).
   const raws = untraced(counted(digest), set);
+  // The report the digest is finally made from, masks in it: the named wording reads its findings as stored (840).
+  let final = report;
   if (raws.length > 0) {
     try {
       const masked = build(maskInput(input, raws).input);
+      final = masked;
       digest = remarked(digest, buildDigest({ report: masked, pseudonyms, inventory, madeAt }), raws);
     } catch {
       return none;
@@ -476,5 +490,14 @@ export function checkedDigest({ input, pseudonyms, inventory, madeAt, build = bu
   const masks = masksIn(counted(digest)) + enforced.dropped;
   const unmarked = enforced.unmarked;
   const held = unmatched > 0 || masks > HELD_FOR_US_MASKS || unmarked > 0 ? "digest_held" : null;
-  return { digest, masks, unmatched, unmarked, held, readinessWithheld: settled.withheld, ...(hadPaths ? { pathsWithheld: paths.withheld } : {}), strictShadow: shadow };
+  return { digest, masks, unmatched, unmarked, held, readinessWithheld: settled.withheld, ...(hadPaths ? { pathsWithheld: paths.withheld } : {}), strictShadow: shadow, ...(wording ? { named: namedOrNull(final, digest, pseudonyms, set) } : {}) };
+}
+
+/** The named wording of an automatic run or gated pulse, caught whole: whatever goes wrong in it costs the wording only (840). */
+function namedOrNull(report: BuiltReport, digest: RunDigest, pseudonyms: Pseudonymiser, set: FigureSet): NamedOutcome | null {
+  try {
+    return buildNamedWording({ report, digest, pseudonyms, set, marksRequired: true });
+  } catch {
+    return null;
+  }
 }
