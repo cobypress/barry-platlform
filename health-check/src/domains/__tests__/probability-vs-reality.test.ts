@@ -738,11 +738,24 @@ describe("the synthetic org keeps the comparison in its files and serves none of
     assert.equal(metric.value, 1);
   });
 
-  test("the digest of a consultant-led, an automatic and a pulse run is byte for byte the one without it", () => {
+  test("the digest of a consultant-led run and its ungated pulse is byte for byte the one without it, and an automatic run's and its gated pulse's are apart from their probability block", () => {
     for (const runDir of [dir, automatic.dir]) {
       const loaded = loadRun(runDir);
       for (const input of [loaded.input, { ...loaded.input, run: { ...loaded.input.run, product: "pulse" as const } }]) {
-        const [withIt, without] = [input, withoutOurs(input)].map((i) => JSON.stringify(checkedDigest({ input: i, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT })));
+        // A digest checked by code, the automatic run's and its gated pulse's, serves the comparison in its own probability block (DECISIONS.md 845, 848); everything else is unchanged.
+        const apart = runDir === automatic.dir;
+        const checked = (i: typeof input): string => {
+          const result = checkedDigest({ input: i, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT });
+          if (!apart) return JSON.stringify(result);
+          const { digest, probabilityWithheld: _w, strictShadow, ...counts } = result;
+          const { probability: _p, ...rest } = digest ?? {};
+          // The strict shadow only counts (DECISIONS.md 848): apart from the block, it is the shadow of every other figure, kind by kind.
+          const shadow = strictShadow?.ok
+            ? { ok: true, figures: strictShadow.shadow.figures.filter((f) => f.ruleId !== PROBABILITY_RULE), byKind: Object.entries(strictShadow.shadow.byKind).filter(([kind]) => kind !== "other") }
+            : strictShadow;
+          return JSON.stringify({ digest: digest ? rest : null, ...counts, shadow });
+        };
+        const [withIt, without] = [input, withoutOurs(input)].map(checked);
         assert.equal(withIt, without);
         assert.doesNotMatch(withIt!, /probability-vs-reality|stage_probability_vs_won/);
         assert.equal(JSON.stringify(buildPulseResult(buildReport(input))), JSON.stringify(buildPulseResult(buildReport(withoutOurs(input)))));
