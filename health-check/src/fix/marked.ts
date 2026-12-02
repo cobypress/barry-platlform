@@ -1,4 +1,5 @@
 import type { OrgSpan } from "../engine/org-words.ts";
+import type { Pseudonymiser } from "../privacy/pseudonymiser.ts";
 
 // Text with the characters the org chose marked, for the fix prompt (DECISIONS.md
 // 672). The prompt is put together from these pieces, so its marks are made where
@@ -54,6 +55,8 @@ export function sliceMarked(m: Marked, from: number, to: number): Marked {
 const touches = (spans: readonly OrgSpan[], from: number, to: number): boolean => spans.some((s) => s.start < to && s.end > from);
 /** Whether an org span crosses either end of `from` to `to`, so a rewrite of it would cut the org's value. */
 const cuts = (spans: readonly OrgSpan[], from: number, to: number): boolean => spans.some((s) => (s.start < from && s.end > from) || (s.start < to && s.end > to));
+/** Whether `from` to `to` lies wholly inside one org span. */
+const within = (spans: readonly OrgSpan[], from: number, to: number): boolean => spans.some((s) => s.start <= from && to <= s.end);
 
 /**
  * `text.replace(pattern, by)` for a global pattern, carrying the marks. With
@@ -63,8 +66,14 @@ const cuts = (spans: readonly OrgSpan[], from: number, to: number): boolean => s
  * keeps part of the match, so only the characters that change are new, and they
  * may replace only the engine's characters. Anything else is unknown. The
  * replacer is called once per match, in order, as String.replace calls it.
+ *
+ * With `inside`, a rewrite that lies wholly inside one org span stays inside it,
+ * the span's end moving by the difference (DECISIONS.md 822): a user's name
+ * scrubbed out of an app's name, and the token said as "one person", are still
+ * the org's value, so the sentence keeps its marks. One that straddles a span's
+ * edge is still unknown.
  */
-export function replaceMarked(m: Marked, pattern: RegExp, by: string | Marked | ((match: string, ...groups: string[]) => string), fixed: boolean): Marked {
+export function replaceMarked(m: Marked, pattern: RegExp, by: string | Marked | ((match: string, ...groups: string[]) => string), fixed: boolean, inside = false): Marked {
   if (!pattern.global) throw new Error("replaceMarked takes a global pattern");
   // A replacement string could hold $ patterns, which would echo the match: worked out by String.replace, unknown.
   if (typeof by === "string" && by.includes("$")) return unknown(m.text.replace(pattern, by));
@@ -78,8 +87,9 @@ export function replaceMarked(m: Marked, pattern: RegExp, by: string | Marked | 
     parts.push(sliceMarked(m, at, from));
     at = to;
     if (fixed) {
-      if (m.spans && cuts(m.spans, from, to)) known = false;
-      parts.push(typeof made === "string" ? ours(made) : made);
+      const kept = inside && m.spans !== null && cuts(m.spans, from, to) && within(m.spans, from, to);
+      if (m.spans && cuts(m.spans, from, to) && !kept) known = false;
+      parts.push(kept ? theirs(typeof made === "string" ? made : made.text) : typeof made === "string" ? ours(made) : made);
       continue;
     }
     // Only fixed rewrites take marked text.
@@ -90,10 +100,21 @@ export function replaceMarked(m: Marked, pattern: RegExp, by: string | Marked | 
     while (head < match.length && head < out.length && match[head] === out[head]) head++;
     let tail = 0;
     while (tail < match.length - head && tail < out.length - head && match[match.length - 1 - tail] === out[out.length - 1 - tail]) tail++;
-    if (m.spans && touches(m.spans, from + head, to - tail)) known = false;
-    parts.push(sliceMarked(m, from, from + head), ours(out.slice(head, out.length - tail)), sliceMarked(m, to - tail, to));
+    const changed = out.slice(head, out.length - tail);
+    const kept = inside && m.spans !== null && touches(m.spans, from + head, to - tail) && within(m.spans, from + head, to - tail);
+    if (m.spans && touches(m.spans, from + head, to - tail) && !kept) known = false;
+    parts.push(sliceMarked(m, from, from + head), kept ? theirs(changed) : ours(changed), sliceMarked(m, to - tail, to));
   }
   parts.push(sliceMarked(m, at, m.text.length));
   const whole = cat(...parts);
   return known ? whole : unknown(whole.text);
+}
+
+/**
+ * `pseudonyms.scrub(text)`, carrying the marks (DECISIONS.md 822): each name the
+ * scrub replaces inside one org value stays inside it, one outside them all is
+ * ours, and one across a value's edge leaves the text unknown.
+ */
+export function scrubMarked(m: Marked, pseudonyms: Pseudonymiser): Marked {
+  return pseudonyms.scrubSteps().reduce((out, [pattern, by]) => replaceMarked(out, pattern, by, true, true), m);
 }

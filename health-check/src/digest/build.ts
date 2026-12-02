@@ -417,7 +417,7 @@ export function buildDigest({ report, pseudonyms, inventory, madeAt }: DigestFor
     ...(paths ? { paths } : {}),
   };
   orgValues = orgValuesOf({ metrics: report.metrics, findings: report.input.findings, stages: report.input.calibration.stages.map((s) => s.name) });
-  const guarded = guardDigest(raw, pseudonyms);
+  const guarded = guardDigest(raw, pseudonyms, "", "", digestOurs(orgValues));
   const findings = guarded.findings.map((f, i) => withValueWords(afterGuard(raw.findings[i]!, f)));
   // The score's caveat and the edition's note, ours while each reads exactly as we write it (DECISIONS.md 710).
   const said = (guarded.overall as { caveat?: string }).caveat;
@@ -662,11 +662,48 @@ export const READINESS_CODE_PATHS: ReadonlySet<string> = new Set([
 /** Keyed by finding id, each holding finding ids: ids all the way down. */
 export const ID_MAPS: ReadonlySet<string> = new Set(["alsoFor"]);
 
-/** Every string in the digest outside STRUCTURAL_KEYS, through digestText: the one route text takes into a digest. */
-export function guardDigest<T>(value: T, pseudonyms: Pseudonymiser, key = "", path = ""): T {
+/** Whether a text, at its path in the digest and beside its owner's fields, is wholly a constant of ours. */
+export type OursAsWritten = (path: string, text: string, owner: Readonly<Record<string, unknown>> | undefined) => boolean;
+
+/**
+ * A text that is exactly a constant of ours for its slot (DECISIONS.md 822): it
+ * holds nothing from the org, so it can name nobody, and the guard is not put
+ * over it. Each is known by equality, never by a part: an area's label with its
+ * domain's in DOMAIN_LABELS, a phase's title with its key's in PHASE_TITLES, a
+ * value group's label with its id's in GROUPS, the score's caveat by
+ * isScoreCaveat (our words and our area labels only) and the edition note by
+ * isEditionNote; and any other text the engine's source writes whole, with no
+ * slot in it and equal to no value the org chose (engineOwn, the generated
+ * engine-texts.ts), which covers a metric's label, definition, assumptions and
+ * exclusions. A sentence with a slot in it is guarded as before.
+ */
+export function digestOurs(orgValues: ReadonlySet<string>): OursAsWritten {
+  return (path, text, owner) => {
+    const at = (field: string): string | undefined => (typeof owner?.[field] === "string" ? (owner[field] as string) : undefined);
+    const domain = at("domain");
+    const key = at("key");
+    const id = at("id");
+    if (path === "areas[].label" && domain !== undefined && Object.hasOwn(DOMAIN_LABELS, domain) && DOMAIN_LABELS[domain] === text) return true;
+    if (path === "plan.phases[].title" && key !== undefined && Object.hasOwn(PHASE_TITLES, key) && PHASE_TITLES[key as keyof typeof PHASE_TITLES] === text) return true;
+    if (path === "value.groups[].label" && id !== undefined && Object.hasOwn(GROUPS, id) && GROUPS[id]!.label === text) return true;
+    if (path === "overall.caveat" && isScoreCaveat(text)) return true;
+    if (path === "editionNote" && isEditionNote(text)) return true;
+    return engineOwn(text, orgValues);
+  };
+}
+
+/**
+ * Every string in the digest outside STRUCTURAL_KEYS, through digestText: the
+ * one route text takes into a digest. `ours` names the texts that are wholly
+ * constants of ours (digestOurs), served as written; by default there are none.
+ */
+export function guardDigest<T>(value: T, pseudonyms: Pseudonymiser, key = "", path = "", ours: OursAsWritten = () => false, owner?: Readonly<Record<string, unknown>>): T {
   if (STRUCTURAL_KEYS.has(key) || ID_MAPS.has(key) || READINESS_CODE_PATHS.has(path) || PATHS_CODE_PATHS.has(path)) return value;
-  if (typeof value === "string") return digestText(value, pseudonyms) as T;
-  if (Array.isArray(value)) return value.map((v) => guardDigest(v, pseudonyms, key, `${path}[]`)) as T;
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, guardDigest(v, pseudonyms, k, path ? `${path}.${k}` : k)])) as T;
+  if (typeof value === "string") return (ours(path, value, owner) ? value : digestText(value, pseudonyms)) as T;
+  if (Array.isArray(value)) return value.map((v) => guardDigest(v, pseudonyms, key, `${path}[]`, ours, owner)) as T;
+  if (value && typeof value === "object") {
+    const self = value as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(self).map(([k, v]) => [k, guardDigest(v, pseudonyms, k, path ? `${path}.${k}` : k, ours, self)])) as T;
+  }
   return value;
 }

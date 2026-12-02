@@ -99,7 +99,8 @@ export function teamLevelFinding(f: Finding): Finding {
  * A finding's org-word marks carried through the team-level rewrite, as the fix
  * prompt's are (DECISIONS.md 672): each rewrite says fixed words of ours, so the
  * org's characters in what it replaces go, and one that would cut an org value
- * leaves the sentence unknown. Without this the digest served every rewritten
+ * leaves the sentence unknown, while one inside a single org value stays inside
+ * it (DECISIONS.md 822). Without this the digest served every rewritten
  * sentence unmarked, and an automatic run is released only with the org's
  * words marked (rule 10, DECISIONS.md 693). A sentence the rewrite didn't
  * touch keeps its marks as they were.
@@ -110,7 +111,8 @@ function teamLevelMarks(f: Finding, team: Pick<Finding, "title" | "summary" | "r
     if (team[key] === f[key]) continue;
     const spans = spansIfCurrent(f[key], marks[key]);
     let out: Marked = { text: f[key], spans };
-    if (spans) for (const [pattern, by, fixed] of teamLevelSteps(key === "title" ? "title" : "text")) out = replaceMarked(out, pattern, by, fixed);
+    // A token inside an org value (an app named after a user) said as "one person" is still inside it (DECISIONS.md 822).
+    if (spans) for (const [pattern, by, fixed] of teamLevelSteps(key === "title" ? "title" : "text")) out = replaceMarked(out, pattern, by, fixed, true);
     if (out.spans && out.text === team[key]) marks[key] = { spans: out.spans, textSha256: textSha256(out.text) };
     else delete marks[key];
   }

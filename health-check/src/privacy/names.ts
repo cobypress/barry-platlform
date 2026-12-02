@@ -1,4 +1,4 @@
-import { tokenCode, type PseudonymEntry, type Pseudonymiser } from "./pseudonymiser.ts";
+import { isSalesforceUserName, tokenCode, type PseudonymEntry, type Pseudonymiser } from "./pseudonymiser.ts";
 
 // Rule 7, for free text. scrub() replaces whole names, usernames, emails and
 // ids. People write "Sam said the forecast is a guess", so this replaces the
@@ -196,6 +196,10 @@ export function nameIndex(pseudonyms: Pseudonymiser): NameIndex {
   let maxRun = 1;
   for (const entry of pseudonyms.entries()) {
     if (entry.id.startsWith(SHARED_NAME_PREFIX)) continue;
+    // Salesforce's own users ("Security User", "Automated Process") are nobody, and scrub() already leaves their
+    // names alone (DECISIONS.md 822): indexed, "Security User" made "Security" a name part and blanked our own
+    // "Security and access". Their ids and usernames are still caught, by scrub() and the id checks below.
+    if (isSalesforceUserName(entry.name)) continue;
     const person = PERSON_KINDS.has(entry.token.slice(2, entry.token.indexOf(":")));
     for (const { text, derived } of variantsOf(entry, person)) {
       const words = text.split(" ");

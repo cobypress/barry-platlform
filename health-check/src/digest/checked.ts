@@ -6,7 +6,7 @@ import { pageDataset } from "../render/page-dataset.ts";
 import { heldPattern, MASK, maskInput } from "../render/repair.ts";
 import { replaceMarked, type Marked } from "../fix/marked.ts";
 import { HELD_FOR_US_MASKS } from "../render/render-released.ts";
-import { RunDigest, type SentenceOrgWords } from "../schemas/digest.ts";
+import { NAMED_PEOPLE_SENTENCE, RunDigest, type SentenceOrgWords } from "../schemas/digest.ts";
 import type { Inventory } from "../schemas/inventory.ts";
 import { buildDigest, READINESS_CODE_PATHS } from "./build.ts";
 import { PATHS_CODE_PATHS } from "./paths.ts";
@@ -287,7 +287,8 @@ function remarked(before: RunDigest, after: RunDigest, raws: string[]): RunDiges
  * other text with none is counted as unmarked, and the digest is held. AI
  * readiness's texts are settled apart (settleReadiness, DECISIONS.md 742).
  */
-export function enforceMarks(digest: RunDigest): { digest: RunDigest; withheld: number; dropped: number; unmarked: number } {
+export function enforceMarks(given: RunDigest): { digest: RunDigest; withheld: number; dropped: number; unmarked: number } {
+  const digest = guardSentenceMarked(given);
   const out = structuredClone(digest);
   let withheld = 0;
   let unmarked = 0;
@@ -306,6 +307,25 @@ export function enforceMarks(digest: RunDigest): { digest: RunDigest; withheld: 
   out.metrics = out.metrics.filter((_m, i) => !dropped.has(i));
   const parsed = RunDigest.safeParse(out);
   return parsed.success ? { digest: parsed.data, withheld, dropped: dropped.size, unmarked } : { digest, withheld: 0, dropped: 0, unmarked: unmarked + withheld + dropped.size };
+}
+
+/**
+ * The guard's own sentence marked as ours wherever it lands (DECISIONS.md 822),
+ * as findings, readiness and the paths already mark it: it is our words, every
+ * character, with nothing of the org's, so a slot the guard filled is never
+ * counted unmarked or withheld for want of marks. Marks only: no text changes,
+ * and a slot already marked keeps its marks.
+ */
+export function guardSentenceMarked(digest: RunDigest): RunDigest {
+  const at = digestTextsAt(digest).filter((t) => t.text === NAMED_PEOPLE_SENTENCE && !marksOf(digest, t));
+  if (at.length === 0) return digest;
+  const out = structuredClone(digest);
+  for (const t of at) {
+    const slot = TEXT_SLOTS[t.path];
+    if (slot && slot !== "fixed") slot.set(out, t.at, OURS);
+  }
+  const parsed = RunDigest.safeParse(out);
+  return parsed.success ? parsed.data : digest;
 }
 
 /** Puts a text in place by its path. */
