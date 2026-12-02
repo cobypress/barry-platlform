@@ -1103,7 +1103,8 @@ describe("a measure's figure carried, printed, and put back (decision 517, items
     const [executive, full] = [page(executiveHtml(report, pseudonyms)), page(fullReportHtml(report, pseudonyms))];
     const [executiveAsRead, fullAsRead] = [page(executiveHtml(asBuilt, pseudonyms)), page(fullReportHtml(asBuilt, pseudonyms))];
     assert.ok(fullAsRead.includes("Slippage rate R22.9 79.8%") && full.includes("Slippage rate R22.9 71.8%") && !full.includes("79.8%"), "the percent");
-    assert.ok(fullAsRead.includes("101.5 21 39%") && full.includes("101.5 19 39%"), "the count");
+    // The total row's median age carries its average since decision 844.
+    assert.ok(fullAsRead.includes("101.5 (average 131.5) 21 39%") && full.includes("101.5 (average 131.5) 19 39%"), "the count");
     assert.ok(executiveAsRead.includes("£1.55m Weighted by") && executive.includes("£1.4m Weighted by") && !executive.includes("£1.55m") && !full.includes("£1.55m"), "the currency");
     for (const [id, asRead, last] of [["historic.slippage_rate", 79.8, 71.8], ["current.open_past_close", 21, 19], ["current.weighted_pipeline", 1551731, 1396558]] as const) {
       assert.ok(!valuesFrom(report.dataset, id).includes(asRead) && valuesFrom(report.dataset, id).includes(last), id);

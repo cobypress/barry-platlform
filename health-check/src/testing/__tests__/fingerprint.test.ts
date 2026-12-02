@@ -34,13 +34,24 @@ import { DURATION_MEDIANS } from "../../domains/average.ts";
 // Decision 827 moved both runs' raw-notes.md, and only that: the API-only step describes PermissionSet before its two
 // queries, so each run makes one more API call (178 to 179 on the recorded run), which the notes count. No finding,
 // metric, score or other file moved.
+// Decision 844 moved both runs' metrics.json and raw-notes.md, and only those: four durations keep an average beside each
+// segment's or quarter's median, and a lead's first response keeps the stat `mean`, which the raw notes print in its
+// detail line ("mean 36.4" on the recorded run, its only change). With them taken out, metrics.json is as before 844.
 const GOLDEN: Record<string, Record<string, string>> = {
-  recorded: { "findings.json": "199072eda91c62b2", "metrics.json": "87676a86874e3782", "scores.json": "40b8f071a87dab6c", "manual-steps.json": "c4daf1ca86584a33", "action-lists.json": "6106519e281c82ce", "raw-notes.md": "082c75fad02a07df", "handbook.json": "64dcafcf493eef42" },
-  generated: { "findings.json": "a6e76700b523e5aa", "metrics.json": "62f60ac3038fa4b5", "scores.json": "c9421c594040f3de", "manual-steps.json": "15ae87c4fd76d7b6", "action-lists.json": "e125ff977e0093bc", "raw-notes.md": "78a536402484baec", "handbook.json": "23c075e2337e23a8" },
+  recorded: { "findings.json": "199072eda91c62b2", "metrics.json": "3b23e0366c945cb3", "scores.json": "40b8f071a87dab6c", "manual-steps.json": "c4daf1ca86584a33", "action-lists.json": "6106519e281c82ce", "raw-notes.md": "887d42027e20eb39", "handbook.json": "64dcafcf493eef42" },
+  generated: { "findings.json": "a6e76700b523e5aa", "metrics.json": "d83e977d47fd8307", "scores.json": "c9421c594040f3de", "manual-steps.json": "15ae87c4fd76d7b6", "action-lists.json": "e125ff977e0093bc", "raw-notes.md": "d0b5b5d047e41446", "handbook.json": "23c075e2337e23a8" },
 };
 
 // findings.json before decision 714 put a difficulty on each issue: that key is all that moved it, and nothing else moved.
 const BEFORE_714: Record<string, string> = { recorded: "f965a8c3049fe4aa", generated: "998e50194fd092df" };
+
+// Before decision 844 kept an average beside each part of four durations and a lead's first response: with those taken
+// out, metrics.json hashes as it did. raw-notes.md moved too, by the first response's average in its detail line, which
+// can't be taken out of the file, so it is held at the new golden. findings.json and scores.json never moved.
+const BEFORE_844: Record<string, { "metrics.json": string }> = {
+  recorded: { "metrics.json": "87676a86874e3782" },
+  generated: { "metrics.json": "62f60ac3038fa4b5" },
+};
 
 // Before decision 709 kept each duration's average beside its median: with the stat taken out, metrics.json hashes as
 // it did. findings.json and scores.json never moved; raw-notes.md gains the stat in each measure's detail line.
@@ -83,8 +94,29 @@ const generatedDir = async () =>
 const recorded = async () => fingerprint(await recordedDir());
 const generated = async () => fingerprint(await generatedDir());
 
-/** The run's metrics.json with decision 709's average taken out of each duration's stats. */
+/**
+ * The run's metrics.json with decision 844's averages taken out: each segment's and series point's, and the stat on a
+ * lead's first response, the one duration 844 added to 709's set.
+ */
+function withoutPartAverages(dir: string): void {
+  const path = join(dir, "metrics.json");
+  type Part = { mean?: number };
+  const metrics = (JSON.parse(readFileSync(path, "utf8")) as Array<{ id: string; stats?: Record<string, number>; segments?: Part[]; series?: Part[] }>).map((m) => {
+    const out: typeof m = { ...m };
+    if (m.segments) out.segments = m.segments.map(({ mean: _m, ...s }) => s);
+    if (m.series) out.series = m.series.map(({ mean: _m, ...p }) => p);
+    if (m.stats && m.id === "lead.median_response_hours") {
+      const { mean: _m, ...stats } = m.stats;
+      out.stats = stats;
+    }
+    return out;
+  });
+  writeFileSync(path, `${JSON.stringify(metrics, null, 2)}\n`);
+}
+
+/** The run's metrics.json with decision 709's average taken out of each duration's stats, and 844's after it. */
 function withoutAverages(dir: string): void {
+  withoutPartAverages(dir);
   const path = join(dir, "metrics.json");
   const metrics = (JSON.parse(readFileSync(path, "utf8")) as Array<{ id: string; stats?: Record<string, number> }>).map((m) => {
     if (!m.stats || !DURATION_MEDIANS.has(m.id)) return m;
@@ -204,6 +236,17 @@ test("decision 709 moved metrics.json by the averages alone: without them it is 
     // some org-word marks as unknown (decision 655's store), so it isn't compared here.
     const { "findings.json": _f, ...rest } = fingerprint(dir);
     const { "findings.json": _g, ...expected }: Record<string, string> = { ...GOLDEN[name], ...BEFORE_709[name] };
+    assert.deepEqual(rest, expected, name);
+  }
+});
+
+test("decision 844 moved metrics.json by its averages alone, and the raw notes by the first response's: without them metrics.json is as it was", async () => {
+  for (const [name, dir] of [["recorded", await recordedDir()], ["generated", await generatedDir()]] as const) {
+    const metrics = JSON.parse(readFileSync(join(dir, "metrics.json"), "utf8")) as Array<{ id: string; segments?: Array<{ mean?: number }>; series?: Array<{ mean?: number }> }>;
+    assert.ok(metrics.some((m) => [...(m.segments ?? []), ...(m.series ?? [])].some((p) => typeof p.mean === "number")), name);
+    withoutPartAverages(dir);
+    const { "findings.json": _f, ...rest } = fingerprint(dir);
+    const { "findings.json": _g, ...expected }: Record<string, string> = { ...GOLDEN[name], ...BEFORE_844[name] };
     assert.deepEqual(rest, expected, name);
   }
 });
