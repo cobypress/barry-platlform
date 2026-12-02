@@ -145,7 +145,7 @@ function addMetric(notes: Notes, m: Metric, ref: string, calibration: Calibratio
     notes.labelled("Definition", m.definition);
     return;
   }
-  notes.heading(`${ref} ${m.label}: ${m.value}${m.unit === "percent" ? "%" : m.unit === "days" ? " days" : m.unit === "hours" ? " hours" : ""}`, 3);
+  notes.heading(`${ref} ${m.label}: ${m.value}${m.unit === "percent" ? "%" : m.unit === "days" ? " days" : m.unit === "hours" ? (m.value === 1 ? " hour" : " hours") : ""}`, 3);
   notes.labelled("Definition", m.definition);
   notes.labelled("Sample", `${m.n}${m.dateRange ? `, ${m.dateRange.from} to ${m.dateRange.to}` : ""}`);
   if (m.id === OBJECT_INVENTORY) notes.labelled("In short", inventoryLine(m) ?? "");

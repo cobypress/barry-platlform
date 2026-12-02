@@ -377,7 +377,8 @@ describe("refusalLines (decision 532, item 1)", () => {
     // Decision 709 added eight averages to the run's measures; one is refused, 58.5 being "60" rounded in the sales cycle's assumption.
     // Decision 726: int.api-usage's DailyApiRequestsMax of 100,000 is refused, its async Apex now printed as 96%, which may be it rounded in thousands.
     // 623 and 244 since decision 781: the lead journey's check and metrics in every run, stuck-in-stage a pass.
-    assert.deepEqual([runFigures.length, runRefusals.length, handRefusals.length, allHandRefusals.length], [623, 244, 60, 63]);
+    // 624 since decision 853: a lead's first response keeps its average, 36.4 hours, which no correction refuses.
+    assert.deepEqual([runFigures.length, runRefusals.length, handRefusals.length, allHandRefusals.length], [624, 244, 60, 63]);
     for (const r of [...runRefusals, ...handRefusals]) {
       assert.deepEqual(refusalLines([r]), oldLines([r]));
       assert.equal(refusalLines([r])[1], oldLines([r])[1]);
@@ -519,6 +520,7 @@ describe("measured: a figure's verdict is the same with another figure of its fi
     }
     assert.deepEqual(differ, []);
     // Decision 709's averages add 50 pairs within measures that already had two figures, none the console corrects.
-    assert.deepEqual({ items, pairs, consoleItems, consolePairs }, { items: 169, pairs: 2714, consoleItems: 91, consolePairs: 1176 });
+    // Decision 853's average of a lead's first response makes that measure's two figures three: 4 more pairs, none the console corrects.
+    assert.deepEqual({ items, pairs, consoleItems, consolePairs }, { items: 169, pairs: 2718, consoleItems: 91, consolePairs: 1176 });
   });
 });

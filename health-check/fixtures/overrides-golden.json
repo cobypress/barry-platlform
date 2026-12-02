@@ -31415,7 +31415,7 @@
     "domain": "lead_funnel",
     "label": "First response time",
     "definition": "Median hours from a lead's creation to its first task, event or status change. The unit is hours.",
-    "unit": "count",
+    "unit": "hours",
     "evidence": [
      {
       "kind": "soql",
@@ -31514,7 +31514,9 @@
     ],
     "segmentExemptReason": null,
     "series": [],
-    "stats": {}
+    "stats": {
+     "mean": 36.4
+    }
    },
    {
     "status": "measured",

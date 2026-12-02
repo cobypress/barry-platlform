@@ -13,6 +13,9 @@ import { AS_OF, CONNECTED_USER } from "../synthetic-org.ts";
 import { ENGINE_STAGES_SOQL, STAGES_SOQL } from "../../extract/opportunities.ts";
 import { DURATION_MEDIANS } from "../../domains/average.ts";
 
+/** The measures decision 853 typed hours. */
+const HOURS_MEASURES = ["lead.median_response_hours", "survey.admin_hours", "survey.rekeying_hours", "survey.hours_lost"];
+
 // What the engine concludes, held still while how it gets there changes
 // (DECISIONS.md 341). A change made for memory or speed must leave every
 // file here byte for byte the same. A change that means to move a finding,
@@ -37,9 +40,18 @@ import { DURATION_MEDIANS } from "../../domains/average.ts";
 // Decision 844 moved both runs' metrics.json, and only that: three places keep an average beside a stage's or a
 // quarter's median, only on the part a page prints and only where 709's rule shows it (DECISIONS.md 847). With them
 // taken out, metrics.json is as before 844. raw-notes.md doesn't print a part's average, so it never moved.
+// Decision 853 moved both runs' metrics.json and raw-notes.md, and only those: a lead's first response is typed hours
+// and keeps its average (the stat mean) by 709's rule, so its raw notes heading says "hours" and its detail line gives
+// the mean. With the unit put back to count and the mean taken out, metrics.json is as before 853 (BEFORE_853).
 const GOLDEN: Record<string, Record<string, string>> = {
-  recorded: { "findings.json": "199072eda91c62b2", "metrics.json": "29153491b879fc74", "scores.json": "40b8f071a87dab6c", "manual-steps.json": "c4daf1ca86584a33", "action-lists.json": "6106519e281c82ce", "raw-notes.md": "082c75fad02a07df", "handbook.json": "64dcafcf493eef42" },
-  generated: { "findings.json": "a6e76700b523e5aa", "metrics.json": "3df0f8883346fe36", "scores.json": "c9421c594040f3de", "manual-steps.json": "15ae87c4fd76d7b6", "action-lists.json": "e125ff977e0093bc", "raw-notes.md": "78a536402484baec", "handbook.json": "23c075e2337e23a8" },
+  recorded: { "findings.json": "199072eda91c62b2", "metrics.json": "4f2998580f5b1eb4", "scores.json": "40b8f071a87dab6c", "manual-steps.json": "c4daf1ca86584a33", "action-lists.json": "6106519e281c82ce", "raw-notes.md": "0e385a1fa656ba93", "handbook.json": "64dcafcf493eef42" },
+  generated: { "findings.json": "a6e76700b523e5aa", "metrics.json": "76b76e03dc36ccf5", "scores.json": "c9421c594040f3de", "manual-steps.json": "15ae87c4fd76d7b6", "action-lists.json": "e125ff977e0093bc", "raw-notes.md": "36de4446fa1501fa", "handbook.json": "23c075e2337e23a8" },
+};
+
+// Before decision 853 typed the four hours measures hours: metrics.json and raw-notes.md as they were.
+const BEFORE_853: Record<string, { "metrics.json": string; "raw-notes.md": string }> = {
+  recorded: { "metrics.json": "29153491b879fc74", "raw-notes.md": "082c75fad02a07df" },
+  generated: { "metrics.json": "3df0f8883346fe36", "raw-notes.md": "78a536402484baec" },
 };
 
 // findings.json before decision 714 put a difficulty on each issue: that key is all that moved it, and nothing else moved.
@@ -106,8 +118,20 @@ function withoutPartAverages(dir: string): void {
   writeFileSync(path, `${JSON.stringify(metrics, null, 2)}\n`);
 }
 
-/** The run's metrics.json with decision 709's average taken out of each duration's stats, and 844's after it. */
+/** The run's metrics.json as before decision 853: the hours measures back to count, with no average kept. */
+function withoutHours(dir: string): void {
+  const path = join(dir, "metrics.json");
+  const metrics = (JSON.parse(readFileSync(path, "utf8")) as Array<{ id: string; unit: string; stats?: Record<string, number> }>).map((m) => {
+    if (!HOURS_MEASURES.includes(m.id)) return m;
+    const { mean: _m, ...stats } = m.stats ?? {};
+    return { ...m, unit: "count", ...(m.stats ? { stats } : {}) };
+  });
+  writeFileSync(path, `${JSON.stringify(metrics, null, 2)}\n`);
+}
+
+/** The run's metrics.json with decision 709's average taken out of each duration's stats, and 844's and 853's after it. */
 function withoutAverages(dir: string): void {
+  withoutHours(dir);
   withoutPartAverages(dir);
   const path = join(dir, "metrics.json");
   const metrics = (JSON.parse(readFileSync(path, "utf8")) as Array<{ id: string; stats?: Record<string, number> }>).map((m) => {
@@ -236,10 +260,28 @@ test("decision 844 moved metrics.json by its averages alone: without them it is 
   for (const [name, dir] of [["recorded", await recordedDir()], ["generated", await generatedDir()]] as const) {
     const metrics = JSON.parse(readFileSync(join(dir, "metrics.json"), "utf8")) as Array<{ id: string; segments?: Array<{ mean?: number }>; series?: Array<{ mean?: number }> }>;
     assert.ok(metrics.some((m) => [...(m.segments ?? []), ...(m.series ?? [])].some((p) => typeof p.mean === "number")), name);
+    // BEFORE_844 was taken before decision 853, so 853's change is taken out too.
+    withoutHours(dir);
     withoutPartAverages(dir);
     const { "findings.json": _f, ...rest } = fingerprint(dir);
     const { "findings.json": _g, ...expected }: Record<string, string> = { ...GOLDEN[name], ...BEFORE_844[name] };
     assert.deepEqual(rest, expected, name);
+  }
+});
+
+test("decision 853 moved metrics.json by the hours measures' unit and average alone: without them it is as it was", async () => {
+  for (const [name, dir] of [["recorded", await recordedDir()], ["generated", await generatedDir()]] as const) {
+    const metrics = JSON.parse(readFileSync(join(dir, "metrics.json"), "utf8")) as Array<{ id: string; unit: string; stats?: Record<string, number> }>;
+    const lead = metrics.find((m) => m.id === "lead.median_response_hours");
+    assert.equal(lead?.unit, "hours", name);
+    assert.equal(typeof lead?.stats?.mean, "number", name);
+    withoutHours(dir);
+    const { "findings.json": _f, ...rest } = fingerprint(dir);
+    const { "findings.json": _g, "raw-notes.md": _r, ...expected }: Record<string, string> = { ...GOLDEN[name], ...BEFORE_853[name] };
+    const { "raw-notes.md": notes, ...others } = rest;
+    assert.deepEqual(others, expected, name);
+    // The raw notes are written by the run, so they keep 853's lines: the heading's unit and the detail's mean.
+    assert.equal(notes, GOLDEN[name]!["raw-notes.md"], name);
   }
 });
 

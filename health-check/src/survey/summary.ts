@@ -1,4 +1,5 @@
 import { pct } from "../engine/rule.ts";
+import { meanStat } from "../domains/average.ts";
 import { median, quantile, round1 } from "../domains/historic-pipeline/metrics.ts";
 import type { Evidence, Metric, MetricSegment } from "../schemas/index.ts";
 import { BLOCKERS, readAnswers, ROLE_BANDS, type Survey, type SurveyAnswers } from "./questions.ts";
@@ -31,9 +32,9 @@ const DEFS: Record<keyof typeof SURVEY, Pick<Metric, "id" | "label" | "unit" | "
   responses: { id: SURVEY.responses, label: "People who answered the team survey", unit: "count", definition: "Anonymous answers to the team survey. Each person answers once, and no name is asked." },
   ease: { id: SURVEY.ease, label: "How easy Salesforce is to use", unit: "count", definition: "The median answer, from 1 (very hard) to 5 (very easy), to how easy Salesforce is to use as it's set up." },
   trust: { id: SURVEY.trust, label: "Trust in the pipeline figures", unit: "count", definition: "The median answer, from 1 (not at all) to 5 (completely), to how much people trust the pipeline figures in Salesforce." },
-  admin: { id: SURVEY.admin, label: "Hours a week on admin that doesn't help sell", unit: "count", definition: "The median hours a week people say they spend on Salesforce admin that doesn't help them sell, with the upper quartile." },
-  rekeying: { id: SURVEY.rekeying, label: "Hours a week typing data in again", unit: "count", definition: "The median hours a week people say they spend typing data in again or keeping a spreadsheet alongside Salesforce, with the upper quartile." },
-  lost: { id: SURVEY.lost, label: "Hours a week lost, all told", unit: "count", definition: "Each person's admin and re-typing hours added together, then the median and upper quartile of those totals." },
+  admin: { id: SURVEY.admin, label: "Hours a week on admin that doesn't help sell", unit: "hours", definition: "The median hours a week people say they spend on Salesforce admin that doesn't help them sell, with the upper quartile." },
+  rekeying: { id: SURVEY.rekeying, label: "Hours a week typing data in again", unit: "hours", definition: "The median hours a week people say they spend typing data in again or keeping a spreadsheet alongside Salesforce, with the upper quartile." },
+  lost: { id: SURVEY.lost, label: "Hours a week lost, all told", unit: "hours", definition: "Each person's admin and re-typing hours added together, then the median and upper quartile of those totals." },
   blockers: { id: SURVEY.blockers, label: "People held back by something", unit: "percent", definition: "The share of people naming at least one thing that gets in their way, with the share naming each." },
   recommend: { id: SURVEY.recommend, label: "Would recommend Salesforce as it's set up", unit: "percent", definition: "The share answering 9 or 10, from 0 to 10, to how likely they are to recommend Salesforce as it's set up here to a colleague. The would recommend score is that share less the share answering 0 to 6. It's in the style of a net promoter score, and isn't one." },
 };
@@ -105,6 +106,7 @@ export function surveyMetrics(survey: Survey | null | undefined, capturedAt: str
   const med = (pick: (a: Answer) => number) => (group: Answer[]) => round1(median(group.map(pick)));
   const p75 = (pick: (a: Answer) => number) => round1(quantile(answers.map(pick), 0.75));
   const lost = (a: Answer): number => a.admin_hours + a.rekeying_hours;
+  // The hours keep their average beside the median by 709's rule, from the same answers, never a role's (DECISIONS.md 853).
   const promoters = (group: Answer[]) => pct(group.filter((a) => a.recommend >= 9).length, group.length);
   const detractors = (group: Answer[]) => pct(group.filter((a) => a.recommend <= 6).length, group.length);
   const held = (group: Answer[]) => pct(group.filter((a) => a.blockers.some((b) => b !== "nothing")).length, group.length);
@@ -114,9 +116,9 @@ export function surveyMetrics(survey: Survey | null | undefined, capturedAt: str
     measured("responses", n, byRole(answers, roles, (g) => g.length), { comments: commented }),
     measured("ease", med((a) => a.ease)(answers), byRole(answers, roles, med((a) => a.ease))),
     measured("trust", med((a) => a.trust)(answers), byRole(answers, roles, med((a) => a.trust))),
-    measured("admin", med((a) => a.admin_hours)(answers), byRole(answers, roles, med((a) => a.admin_hours)), { p75: p75((a) => a.admin_hours) }),
-    measured("rekeying", med((a) => a.rekeying_hours)(answers), byRole(answers, roles, med((a) => a.rekeying_hours)), { p75: p75((a) => a.rekeying_hours) }),
-    measured("lost", med(lost)(answers), byRole(answers, roles, med(lost)), { p75: p75(lost) }),
+    measured("admin", med((a) => a.admin_hours)(answers), byRole(answers, roles, med((a) => a.admin_hours)), { p75: p75((a) => a.admin_hours), ...meanStat(answers.map((a) => a.admin_hours)) }),
+    measured("rekeying", med((a) => a.rekeying_hours)(answers), byRole(answers, roles, med((a) => a.rekeying_hours)), { p75: p75((a) => a.rekeying_hours), ...meanStat(answers.map((a) => a.rekeying_hours)) }),
+    measured("lost", med(lost)(answers), byRole(answers, roles, med(lost)), { p75: p75(lost), ...meanStat(answers.map(lost)) }),
     measured(
       "blockers",
       held(answers),

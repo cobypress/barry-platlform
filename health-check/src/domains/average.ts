@@ -25,6 +25,12 @@ export const DURATION_MEDIANS: ReadonlySet<string> = new Set([
   "service.resolution_days",
   // The lead journey (DECISIONS.md 770): days from a won deal's first lead to its close.
   "lead.days_to_won",
+  // In hours (DECISIONS.md 853): a lead's first response, and the team survey's
+  // three hours a week, each a median of one answer per person.
+  "lead.median_response_hours",
+  "survey.admin_hours",
+  "survey.rekeying_hours",
+  "survey.hours_lost",
 ]);
 
 const round1 = (n: number): number => Math.round(n * 10) / 10;

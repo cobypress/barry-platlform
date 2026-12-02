@@ -54,10 +54,12 @@ describe("a part's average, by 709's rule", () => {
     assert.equal(partBracket({ value: 50, n: 5, mean: 1204.5 }), " (average 1,204.5)");
     assert.equal(partBracket({ value: 50, n: 4, mean: 1204.5 }), "");
   });
-  test("a lead's first response is a median alone, as before 844 (DECISIONS.md 847): its unit is a count", () => {
-    assert.equal(DURATION_MEDIANS.has("lead.median_response_hours"), false);
-    const hours: Metric = { id: "lead.median_response_hours", status: "measured", value: 50, n: 30, unit: "count", stats: { mean: 80 } } as unknown as Metric;
-    assert.equal(averageBeside(hours), null);
+  test("a lead's first response has its average beside its median now its unit is hours (DECISIONS.md 853; 847 left it out while it was a count)", () => {
+    assert.equal(DURATION_MEDIANS.has("lead.median_response_hours"), true);
+    const hours: Metric = { id: "lead.median_response_hours", status: "measured", value: 50, n: 30, unit: "hours", stats: { mean: 80 } } as unknown as Metric;
+    assert.equal(averageBeside(hours), 80);
+    assert.equal(averageBeside({ ...hours, stats: { mean: 54 } } as Metric), null, "within 10%");
+    assert.equal(averageBeside({ ...hours, n: 4 } as Metric), null, "under five values");
   });
 });
 
@@ -358,10 +360,12 @@ describe("what a draft is sent", () => {
     }
     assert.deepEqual(means, ["historic.stage_velocity_won Prospecting 20.6", "historic.stage_velocity_won Discovery 20.6", "historic.stage_velocity_lost Prospecting 35.1", "historic.stage_velocity_lost Negotiation 12", "current.open_median_age Discovery 74.4"]);
   });
-  test("a lead's first response is sent without an average", () => {
-    const lead = byId.get("lead.median_response_hours");
+  test("a lead's first response is sent its average, which its raw notes and digest show (DECISIONS.md 853), and no part's", () => {
+    const lead = byId.get("lead.median_response_hours") as Measured;
     assert.equal(lead?.status, "measured");
-    assert.equal("mean" in (metricSource(lead!) as unknown as { stats: Record<string, number> }).stats, false);
-    assert.equal("mean" in (lead as Measured).stats, false);
+    assert.equal(lead.unit, "hours");
+    assert.equal((metricSource(lead) as unknown as { stats: Record<string, number> }).stats.mean, lead.stats.mean);
+    assert.equal(averageBeside(lead), lead.stats.mean);
+    assert.ok(lead.segments.every((s) => !("mean" in s)));
   });
 });
