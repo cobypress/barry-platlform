@@ -8,11 +8,13 @@ import { analyse } from "../../engine/evaluate.ts";
 import { Pseudonymiser } from "../../privacy/pseudonymiser.ts";
 import { Calibration, type Metric } from "../../schemas/index.ts";
 import { historicPipelineModule } from "../historic-pipeline/index.ts";
-import { averageBeside, partAverage, partBracket, PART_MEDIANS } from "../average.ts";
+import { averageBeside, DURATION_MEDIANS, partAverage, partBracket, partMean, PART_MEDIANS } from "../average.ts";
+import { segment } from "../historic-pipeline/metrics.ts";
+import type { Deal } from "../historic-pipeline/cohort.ts";
 import { metricSource } from "../../narrative/prompt.ts";
 import { buildReport } from "../../narrative/sections.ts";
 import { fullReportHtml } from "../../render/full-report.ts";
-import { stageVelocityChart } from "../../render/charts.ts";
+import { HALF_WIDTH, MIN_TRACK, pairedBarChart, stageVelocityChart } from "../../render/charts.ts";
 import { loadRun } from "../../render/render-run.ts";
 import { pageDataset } from "../../render/page-dataset.ts";
 import { launchBrowser, renderPdf } from "../../render/pdf.ts";
@@ -52,12 +54,43 @@ describe("a part's average, by 709's rule", () => {
     assert.equal(partBracket({ value: 50, n: 5, mean: 1204.5 }), " (average 1,204.5)");
     assert.equal(partBracket({ value: 50, n: 4, mean: 1204.5 }), "");
   });
-  test("a lead's first response, in hours, takes the whole metric's rule like any duration", () => {
-    const hours = (n: number, mean: number): Metric => ({ id: "lead.median_response_hours", status: "measured", value: 50, n, unit: "count", stats: { mean } }) as unknown as Metric;
-    assert.equal(averageBeside(hours(4, 80)), null);
-    assert.equal(averageBeside(hours(5, 80)), 80);
-    assert.equal(averageBeside(hours(5, 55)), null, "exactly 10%");
-    assert.equal(averageBeside(hours(5, 55.1)), 55.1);
+  test("a lead's first response is a median alone, as before 844 (DECISIONS.md 847): its unit is a count", () => {
+    assert.equal(DURATION_MEDIANS.has("lead.median_response_hours"), false);
+    const hours: Metric = { id: "lead.median_response_hours", status: "measured", value: 50, n: 30, unit: "count", stats: { mean: 80 } } as unknown as Metric;
+    assert.equal(averageBeside(hours), null);
+  });
+});
+
+describe("a part's average is kept only where a document prints it (DECISIONS.md 847)", () => {
+  test("each measure names the one part a document prints", () => {
+    assert.deepEqual([...PART_MEDIANS.entries()].sort(), [["current.open_median_age", "stage"], ["historic.quarterly_median_cycle", "series"], ["historic.stage_velocity_lost", "stage"], ["historic.stage_velocity_won", "stage"]]);
+  });
+  test("on that part, from five values not four, and only more than 10% from the median", () => {
+    const five = [10, 20, 30, 40, 150];
+    assert.deepEqual(partMean("current.open_median_age", "stage", 30, five), { mean: 50 });
+    assert.deepEqual(partMean("current.open_median_age", "stage", 25, [10, 20, 30, 150]), {}, "four values");
+    assert.deepEqual(partMean("current.open_median_age", "stage", 30, [10, 20, 30, 40, 50]), {}, "the average is the median");
+    assert.deepEqual(partMean("current.open_median_age", "stage", 50, [50, 50, 50, 50, 75]), {}, "exactly 10% apart (55)");
+    assert.deepEqual(partMean("current.open_median_age", "stage", 50, [50, 50, 50, 50, 75.5]), { mean: 55.1 }, "just over");
+    assert.deepEqual(partMean("current.open_median_age", "stage", null, five), {}, "a part not measured");
+  });
+  test("never on another dimension, another measure, or a series where a measure prints stages", () => {
+    const five = [10, 20, 30, 40, 150];
+    for (const dimension of ["team", "record type", "owner", "type"]) assert.deepEqual(partMean("current.open_median_age", dimension, 30, five), {}, dimension);
+    assert.deepEqual(partMean("current.open_median_age", "series", 30, five), {});
+    assert.deepEqual(partMean("historic.quarterly_median_cycle", "stage", 30, five), {});
+    assert.deepEqual(partMean("historic.sales_cycle_won", "stage", 30, five), {});
+  });
+  test("segment() keeps it on the stage cut alone, from the cut's own values", () => {
+    const deals = [10, 20, 30, 40, 150].map((age, i) => ({ Id: `D${i}`, StageName: "A", team: "UK", age })) as unknown as Array<Deal & { team: string; age: number }>;
+    const ages = (group: Deal[]): number[] => group.map((d) => (d as unknown as { age: number }).age);
+    const median = (group: Deal[]): number => [...ages(group)].sort((a, b) => a - b)[Math.floor(group.length / 2)]!;
+    const dims = { stage: (d: Deal) => d.StageName, team: (d: Deal) => (d as unknown as { team: string }).team };
+    const out = segment(deals, dims, 1, median, { id: "current.open_median_age", values: ages });
+    assert.deepEqual(out.map((s) => [s.dimension, s.key, s.value, s.mean]), [["stage", "A", 30, 50], ["team", "UK", 30, undefined]]);
+    assert.equal("mean" in out[1]!, false);
+    const four = segment(deals.slice(0, 4), dims, 1, median, { id: "current.open_median_age", values: ages });
+    assert.ok(four.every((s) => !("mean" in s)), "four values");
   });
 });
 
@@ -118,10 +151,9 @@ function quartersOf(cycles: number[], april: number[]): Measured["series"] {
 const less = (d: number): number => Math.round((d - 0.375) * 10) / 10;
 
 describe("a quarter's sales cycle, from the deals", () => {
-  test("five deals keep their average beside the median, from the same deals", () => {
+  test("five deals keep their average beside the median, from the same deals, where it is shown", () => {
     const q = quarterOf([10, 20, 30, 40, 50]);
-    assert.deepEqual([q.value, q.mean, q.n], [less(30), less(30), 5]);
-    assert.equal(partAverage(q), null, "the same figure twice is one figure");
+    assert.deepEqual([q.value, q.n, "mean" in q], [less(30), 5, false], "the same figure twice is one figure, so none is kept");
     const far = quarterOf([10, 20, 30, 40, 70]);
     assert.deepEqual([far.value, far.mean], [less(30), less(34)]);
     assert.equal(partAverage(far), less(34));
@@ -156,18 +188,52 @@ after(async () => {
 });
 
 describe("the synthetic org: what is kept", () => {
-  test("open deals' age, time in each stage and the cycle by quarter keep an average on every measured part from five values", () => {
+  test("open deals' age, time in each stage and the cycle by quarter keep an average on a printed part only where 709's rule shows it", () => {
     const parts = (id: string): Array<[string, number | null, number | undefined]> => {
       const m = measured(byId.get(id));
       return m.series.length ? m.series.map((p) => [p.date, p.value, p.mean]) : m.segments.filter((s) => s.dimension === "stage").map((s) => [s.key, s.value, s.mean]);
     };
-    assert.deepEqual(parts("current.open_median_age"), [["Discovery", 64.5, 74.4], ["Negotiation", 101, 101.9], ["Proposal", 85, 88.1], ["Prospecting", 109, 102.3], ["Qualified", null, undefined]]);
-    assert.deepEqual(parts("historic.stage_velocity_won"), [["Prospecting", 18, 20.6], ["Qualified", null, undefined], ["Discovery", 17, 20.6], ["Proposal", 17.1, 18.4], ["Negotiation", 18, 19.7], ["Legal Review", null, undefined]]);
-    assert.deepEqual(parts("historic.stage_velocity_lost"), [["Prospecting", 21, 35.1], ["Qualified", null, undefined], ["Discovery", 13, 13.4], ["Proposal", 12.8, 13.1], ["Negotiation", 10, 12], ["Legal Review", null, undefined]]);
-    assert.deepEqual(parts("historic.quarterly_median_cycle"), [["2025-01-01", 69.5, 71.9], ["2025-04-01", 66, 73.6], ["2025-07-01", 76, 88.1], ["2025-10-01", 69, 80.5], ["2026-01-01", 64.5, 69], ["2026-04-01", 73.5, 90.9], ["2026-07-01", 66, 86.1], ["2026-10-01", null, undefined]]);
-    assert.deepEqual([...PART_MEDIANS].sort(), ["current.open_median_age", "historic.quarterly_median_cycle", "historic.stage_velocity_lost", "historic.stage_velocity_won"]);
-    // No other metric's parts carry one.
-    for (const m of report.metrics) if (m.status === "measured" && !PART_MEDIANS.has(m.id)) assert.ok([...m.segments, ...m.series].every((p) => p.mean === undefined), m.id);
+    // Before 847 every part from five values kept one: Negotiation's 101.9, Proposal's 88.1 and Prospecting's 102.3
+    // here, 18.4, 19.7, 13.4 and 13.1 in the stages, 71.9 and 69 in the quarters, all within 10% and not printed.
+    assert.deepEqual(parts("current.open_median_age"), [["Discovery", 64.5, 74.4], ["Negotiation", 101, undefined], ["Proposal", 85, undefined], ["Prospecting", 109, undefined], ["Qualified", null, undefined]]);
+    assert.deepEqual(parts("historic.stage_velocity_won"), [["Prospecting", 18, 20.6], ["Qualified", null, undefined], ["Discovery", 17, 20.6], ["Proposal", 17.1, undefined], ["Negotiation", 18, undefined], ["Legal Review", null, undefined]]);
+    assert.deepEqual(parts("historic.stage_velocity_lost"), [["Prospecting", 21, 35.1], ["Qualified", null, undefined], ["Discovery", 13, undefined], ["Proposal", 12.8, undefined], ["Negotiation", 10, 12], ["Legal Review", null, undefined]]);
+    assert.deepEqual(parts("historic.quarterly_median_cycle"), [["2025-01-01", 69.5, undefined], ["2025-04-01", 66, 73.6], ["2025-07-01", 76, 88.1], ["2025-10-01", 69, 80.5], ["2026-01-01", 64.5, undefined], ["2026-04-01", 73.5, 90.9], ["2026-07-01", 66, 86.1], ["2026-10-01", null, undefined]]);
+    // No other metric's parts carry one, and no other dimension of these: open deals' age by record type and team among them.
+    for (const m of report.metrics) {
+      if (m.status !== "measured") continue;
+      const printed = PART_MEDIANS.get(m.id);
+      for (const s of m.segments) assert.ok(s.mean === undefined || (s.dimension === printed && partAverage(s) === s.mean), `${m.id} ${s.dimension} ${s.key}`);
+      for (const p of m.series) assert.ok(p.mean === undefined || (printed === "series" && partAverage(p) === p.mean), `${m.id} ${p.date}`);
+    }
+    const age = measured(byId.get("current.open_median_age"));
+    const others = age.segments.filter((s) => s.dimension !== "stage");
+    assert.ok(others.some((s) => s.dimension === "record type") && others.some((s) => s.dimension === "team"), JSON.stringify([...new Set(others.map((s) => s.dimension))]));
+    assert.ok(others.every((s) => !("mean" in s)));
+  });
+  test("every part average the number check registers is printed in the full report, and every one printed is registered", () => {
+    const kept: number[] = [];
+    for (const m of report.metrics) if (m.status === "measured") for (const p of [...m.segments, ...m.series]) if (p.mean !== undefined) kept.push(p.mean);
+    assert.equal(kept.length, 10);
+    const text = html.replace(/<[^>]+>/g, " ");
+    for (const mean of kept) assert.ok(text.includes(`(average ${mean})`), String(mean));
+    // Every average the full report prints in brackets is one of these or one of 709's whole-measure averages, each
+    // registered (709's as the stat mean); not every one of 709's is on a page of the full report.
+    const printed = [...text.matchAll(/\(average ([\d,.]+)\)/g)].map((x) => Number(x[1]!.replace(/,/g, "")));
+    const whole = report.metrics.map((m) => averageBeside(m)).filter((a): a is number => a !== null);
+    assert.equal(printed.length, 14);
+    for (const average of printed) assert.ok(kept.includes(average) || whole.includes(average), String(average));
+    for (const mean of kept) assert.deepEqual(checkNumbers(`an average of ${mean} days`, set).unmatched, [], String(mean));
+  });
+  test("an average no page shows is refused: the review's team average, and a stage's within 10%", () => {
+    // 169.1 and 138.1 were open deals' age by team and record type under 844 (the reviewer's probe); the others are
+    // stages and quarters whose average is within 10% of the median, kept and registered under 844 and printed nowhere.
+    for (const mean of [169.1, 138.1, 101.9, 88.1, 102.3, 18.4, 19.7, 13.4, 13.1, 71.9]) {
+      if (mean === 88.1) continue; // 88.1 is also Jul 2025's printed quarter.
+      assert.deepEqual(checkNumbers(`an average of ${mean} days`, set).unmatched.map((u) => u.raw), [`${mean} days`], String(mean));
+    }
+    // The figures a page does show still pass.
+    for (const line of ["an average of 35.1 days", "an average of 20.6 days", "an average of 90.9 days"]) assert.deepEqual(checkNumbers(line, set).unmatched, [], line);
   });
 });
 
@@ -203,6 +269,33 @@ describe("the synthetic org: what is shown", () => {
     assert.match(svg, /Won: 17\.1 days</, "18.4 is within 10%");
     assert.match(svg, /Lost or no decision: too few to measure \(7\)/);
     assert.ok(html.includes("Won: 18 days (average 20.6)"), "the deck draws it");
+  });
+  test("the velocity chart's bar track has a floor: a 60-character label can't shrink it to nothing or below (DECISIONS.md 847)", () => {
+    const won = measured(byId.get("historic.stage_velocity_won"));
+    const lost = measured(byId.get("historic.stage_velocity_lost"));
+    // The reviewer's worst case: a long median and a much longer average on the longest bar.
+    const long = { ...lost, segments: lost.segments.map((s) => (s.key === "Prospecting" ? { ...s, value: 123456.7, mean: 1234567.8, n: 300 } : s)) };
+    const svg = String((stageVelocityChart(won, long, ["Prospecting", "Discovery"]) as { svg: string }).svg);
+    const label = svg.match(/<text x="([\d.-]+)"[^>]*>(Lost or no decision: 123456\.7 days \(average 1,234,567\.8\))<\/text>/);
+    assert.ok(label, svg);
+    assert.ok(label[2]!.length >= 55, String(label[2]!.length));
+    // The longest bar ends MIN_TRACK past the bars' left edge (24 + 130), and its label 6 after that.
+    assert.equal(Number(label[1]), 24 + 130 + MIN_TRACK + 6);
+    const xs = [...svg.matchAll(/<text x="([\d.-]+)"[^>]*>(?:Won|Lost or no decision): /g)].map((m) => Number(m[1]));
+    assert.ok(xs.length === 4 && xs.every((x) => x >= 24 + 130), JSON.stringify(xs));
+    const widths = [...svg.matchAll(/<path d="M[\d.]+ [\d.]+h([\d.-]+)a/g)].map((m) => Number(m[1]));
+    assert.ok(widths.every((w) => w >= 0), JSON.stringify(widths));
+    // Sixty characters by hand, through the chart itself.
+    const sixty = pairedBarChart("t", "T", [{ label: "A", a: { value: 10, text: "x".repeat(60) }, b: { value: 5, text: "y" } }], ["Won", "Lost"], { alt: "t", width: HALF_WIDTH, textWidth: Math.ceil(64 * 11 * 0.58) + 6 });
+    assert.match(String((sixty as { svg: string }).svg), new RegExp(`<text x="${24 + 130 + MIN_TRACK + 6}"[^>]*>Won: x{60}<`));
+  });
+  test("a velocity chart with no average shown is drawn exactly as a chart with the usual room for text", () => {
+    const strip = (m: Measured): Measured => ({ ...m, segments: m.segments.map(({ mean: _m, ...s }) => s) });
+    const [won, lost] = [strip(measured(byId.get("historic.stage_velocity_won"))), strip(measured(byId.get("historic.stage_velocity_lost")))];
+    const order = ["Prospecting", "Qualified", "Discovery", "Proposal", "Negotiation"];
+    const chart = stageVelocityChart(won, lost, order);
+    assert.doesNotMatch(String((chart as { svg: string }).svg), /average/);
+    assert.match(String((chart as { svg: string }).svg), /<text x="[\d.]+"[^>]*>Lost or no decision: 21 days</);
   });
   test("each new figure reads plainly and traces to the run's data", () => {
     for (const line of ["64.5 (average 74.4)", "101.5 (average 131.5)", "66 (average 73.6)", "73.5 (average 90.9)", "Won: 18 days (average 20.6)", "Lost or no decision: 10 days (average 12)"]) {
@@ -245,11 +338,30 @@ describe("planted on the open pipeline table, each side of both edges", () => {
 });
 
 describe("what a draft is sent", () => {
-  test("a segment's average only where the documents show it", () => {
+  test("a segment's average only where the documents show it, on every dimension of every measure", () => {
     const sent = metricSource(byId.get("current.open_median_age")!) as unknown as { segments: Array<{ dimension: string; key: string; mean?: number }> };
     const stage = (key: string) => sent.segments.find((s) => s.dimension === "stage" && s.key === key)!;
     assert.equal(stage("Discovery").mean, 74.4);
     assert.equal("mean" in stage("Negotiation"), false, "101.9 is within 10% of 101");
     assert.equal("mean" in stage("Qualified"), false);
+    assert.ok(sent.segments.filter((s) => s.dimension !== "stage").every((s) => !("mean" in s)), "record type and team");
+    const means: string[] = [];
+    for (const m of report.metrics) {
+      if (m.status !== "measured") continue;
+      const source = metricSource(m) as unknown as { segments: Array<{ dimension: string; key: string; value: number | null; n: number; mean?: number }> };
+      for (const s of source.segments) {
+        if (!("mean" in s)) continue;
+        assert.equal(s.dimension, PART_MEDIANS.get(m.id), `${m.id} ${s.dimension} ${s.key}`);
+        assert.equal(partAverage(s), s.mean);
+        means.push(`${m.id} ${s.key} ${s.mean}`);
+      }
+    }
+    assert.deepEqual(means, ["historic.stage_velocity_won Prospecting 20.6", "historic.stage_velocity_won Discovery 20.6", "historic.stage_velocity_lost Prospecting 35.1", "historic.stage_velocity_lost Negotiation 12", "current.open_median_age Discovery 74.4"]);
+  });
+  test("a lead's first response is sent without an average", () => {
+    const lead = byId.get("lead.median_response_hours");
+    assert.equal(lead?.status, "measured");
+    assert.equal("mean" in (metricSource(lead!) as unknown as { stats: Record<string, number> }).stats, false);
+    assert.equal("mean" in (lead as Measured).stats, false);
   });
 });

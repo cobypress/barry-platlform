@@ -5,7 +5,7 @@ import { priorWinsExtractor, type PriorWinRow } from "../../extract/prior-wins.t
 import type { Sourced } from "../../extract/types.ts";
 import type { DateRange, Metric, MetricSegment, SeriesPoint } from "../../schemas/index.ts";
 import { quarterBounds, stageRuns } from "../current-pipeline/stages.ts";
-import { meanStat } from "../average.ts";
+import { meanStat, partMean } from "../average.ts";
 import { localDay, todayIn, zoneOf } from "../time-zone.ts";
 import { loadPipeline, unsplitLostReason, type Deal, type PipelineData } from "./cohort.ts";
 import { base, closedInWindow, dimensions, fiscalQuarter, fiscalStartOf, groupBy, hasOpenStage, MAX_MISSING_AMOUNT_PCT, measured, median, notMeasurable, quantile, round1, segment, SEGMENT_NOTE, unmappedReason, type Base } from "./metrics.ts";
@@ -133,8 +133,10 @@ function quarterlyTrends(ctx: Ctx, data: Ready): Metric[] {
     }, unmapped ?? (data.multiCurrency ? MULTI_CURRENCY : null)),
     build(cycle, (q) => {
       const rows = won(q).filter(usableCycle);
-      // The quarter's average beside its median, from the same deals (DECISIONS.md 844).
-      return rows.length < minSample ? thin(rows.length, "won deals") : { value: round1(median(rows.map(cycleDays))), n: rows.length, reason: null, ...meanStat(rows.map(cycleDays)) };
+      if (rows.length < minSample) return thin(rows.length, "won deals");
+      // The quarter's average beside its median, from the same deals, where the table shows it (DECISIONS.md 844, 847).
+      const value = round1(median(rows.map(cycleDays)));
+      return { value, n: rows.length, reason: null, ...partMean(cycle.id, "series", value, rows.map(cycleDays)) };
     }, unmapped),
   ];
 }
@@ -318,8 +320,9 @@ function stageVelocity(ctx: Ctx, data: Ready): Metric[] {
     const segments: MetricSegment[] = data.stages.openStages.map((stage) => {
       const days = deals.flatMap((d) => (timings.get(d.Id)!.has(stage) ? [timings.get(d.Id)!.get(stage)!] : []));
       const thin = days.length < minSample;
-      // Each stage's average beside its median, from the same stays (DECISIONS.md 844).
-      return { dimension: "stage", key: stage, n: days.length, value: thin ? null : round1(median(days)), notMeasurableReason: thin ? `${SEGMENT_NOTE} (${days.length} of ${minSample})` : null, ...(thin ? {} : meanStat(days)) };
+      const value = thin ? null : round1(median(days));
+      // Each stage's average beside its median, from the same stays, where the chart shows it (DECISIONS.md 844, 847).
+      return { dimension: "stage", key: stage, n: days.length, value, notMeasurableReason: thin ? `${SEGMENT_NOTE} (${days.length} of ${minSample})` : null, ...(thin ? {} : partMean(id, "stage", value, days)) };
     });
     return measured(definition, { value: round1(median(deals.map(totalDays))), n: deals.length, dateRange: ctx.window, segments, stats: meanStat(deals.map(totalDays)) });
   };

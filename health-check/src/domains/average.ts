@@ -25,8 +25,6 @@ export const DURATION_MEDIANS: ReadonlySet<string> = new Set([
   "service.resolution_days",
   // The lead journey (DECISIONS.md 770): days from a won deal's first lead to its close.
   "lead.days_to_won",
-  // Hours, though typed as a count (DECISIONS.md 844): a lead's first response.
-  "lead.median_response_hours",
 ]);
 
 const round1 = (n: number): number => Math.round(n * 10) / 10;
@@ -69,11 +67,31 @@ export function shownAverage(median: number | null, n: number, mean: number | un
 
 /**
  * The durations whose segments or series points carry their own average beside
- * their own median (DECISIONS.md 844): open deals' age by stage, the time in
- * each stage, and the sales cycle by quarter. Each part's `mean` is taken from
- * exactly the values its median is, and shown by the same rule.
+ * their own median (DECISIONS.md 844), each with the one part a document prints:
+ * open deals' age by stage (the open pipeline table), the time in each stage (the
+ * stage velocity chart), and the sales cycle by quarter (the quarterly table),
+ * "series" being its quarters. A part of any other dimension keeps no average,
+ * because no page shows it (DECISIONS.md 847).
  */
-export const PART_MEDIANS: ReadonlySet<string> = new Set(["current.open_median_age", "historic.stage_velocity_won", "historic.stage_velocity_lost", "historic.quarterly_median_cycle"]);
+export const PART_MEDIANS: ReadonlyMap<string, string> = new Map([
+  ["current.open_median_age", "stage"],
+  ["historic.stage_velocity_won", "stage"],
+  ["historic.stage_velocity_lost", "stage"],
+  ["historic.quarterly_median_cycle", "series"],
+]);
+
+/**
+ * A part's average to keep beside its median, from exactly the values the median
+ * was taken from: only on the part a document prints for that measure, and only
+ * when 709's rule shows it (five values, more than 10% apart). What isn't printed
+ * isn't kept, so the number check can't register it and a draft isn't sent it
+ * (DECISIONS.md 847).
+ */
+export function partMean(id: string, dimension: string, median: number | null, values: number[]): { mean?: number } {
+  if (PART_MEDIANS.get(id) !== dimension) return {};
+  const { mean } = meanStat(values);
+  return mean !== undefined && shownAverage(median, values.length, mean) !== null ? { mean } : {};
+}
 
 type Part = { value: number | null; n: number; mean?: number | undefined };
 

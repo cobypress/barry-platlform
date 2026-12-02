@@ -4,7 +4,7 @@ import { eng, joinSaid, org, passedOn, said, type Said } from "../../engine/org-
 import { pct } from "../../engine/rule.ts";
 import { orgExtractor } from "../../extract/configuration.ts";
 import type { DateRange, Evidence, Metric, MetricSegment, SeriesPoint } from "../../schemas/index.ts";
-import { meanStat } from "../average.ts";
+import { meanStat, partMean } from "../average.ts";
 import { localDay, zoneNote, zoneOf } from "../time-zone.ts";
 import { loadPipeline, unorderedReason, unsplitLostReason, type Deal, type PipelineData } from "./cohort.ts";
 
@@ -78,8 +78,11 @@ export function dimensions(ctx: Ctx): Record<string, (d: Deal) => string> {
   };
 }
 
-/** `values`, where given, are the values a segment's median is taken from, and keep their average beside it (DECISIONS.md 844). */
-export function segment(rows: Deal[], dims: Record<string, (d: Deal) => string>, minSample: number, calculate: (group: Deal[]) => number | null, values?: (group: Deal[]) => number[]): MetricSegment[] {
+/**
+ * `averaged`, where given, names the measure and the values a segment's median is taken from, so the segment a
+ * document prints keeps their average beside it (DECISIONS.md 844, 847).
+ */
+export function segment(rows: Deal[], dims: Record<string, (d: Deal) => string>, minSample: number, calculate: (group: Deal[]) => number | null, averaged?: { id: string; values: (group: Deal[]) => number[] }): MetricSegment[] {
   const segments: MetricSegment[] = [];
   for (const [dimension, keyOf] of Object.entries(dims)) {
     for (const [key, group] of [...groupBy(rows, keyOf)].sort(([a], [b]) => a.localeCompare(b))) {
@@ -91,7 +94,7 @@ export function segment(rows: Deal[], dims: Record<string, (d: Deal) => string>,
         n: group.length,
         value,
         notMeasurableReason: thin ? `${SEGMENT_NOTE} (${group.length} of ${minSample})` : value === null ? "No usable values in this segment" : null,
-        ...(values && value !== null ? meanStat(values(group)) : {}),
+        ...(averaged && value !== null ? partMean(averaged.id, dimension, value, averaged.values(group)) : {}),
       });
     }
   }

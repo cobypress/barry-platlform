@@ -310,6 +310,12 @@ export function columnChart(id: string, title: string, columns: Column[], option
 }
 
 type Side = { value: number | null; text: string };
+// The least a paired chart's bar track can be: half the 192 points it has at half width with the usual room for
+// text. Below that the bars stop being comparable at a glance, and a long label (an average beside a median,
+// DECISIONS.md 844) would otherwise shrink the track to nothing or turn it negative (DECISIONS.md 847). A label
+// longer than the room left runs on to the right instead. Every chart's track is wider than this unless an average
+// lengthens its labels, so no other chart moves.
+export const MIN_TRACK = 96;
 type PairedRow = { label: string; a: Side; b: Side };
 
 /** Two bars per row, each written with its series name, so colour is never the only key. */
@@ -318,7 +324,7 @@ export function pairedBarChart(id: string, title: string, rows: PairedRow[], leg
   const width = options.width ?? WIDTH;
   const labelWidth = 130;
   const left = PAD + labelWidth;
-  const trackWidth = width - left - PAD - (options.textWidth ?? 190);
+  const trackWidth = Math.max(MIN_TRACK, width - left - PAD - (options.textWidth ?? 190));
   const largest = Math.max(...rows.flatMap((r) => [r.a.value ?? 0, r.b.value ?? 0]), 0);
   const top = 40;
   const thin = 12;

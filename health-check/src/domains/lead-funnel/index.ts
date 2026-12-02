@@ -9,7 +9,6 @@ import { usersExtractor } from "../../extract/users.ts";
 import { notSized, pct, plural, segmentRate, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { loadPipeline } from "../historic-pipeline/cohort.ts";
 import { groupBy, median } from "../historic-pipeline/metrics.ts";
-import { meanStat } from "../average.ts";
 import { zoneNote } from "../time-zone.ts";
 import { atOwnLeadReturn } from "../value.ts";
 import type { Metric, MetricSegment } from "../../schemas/index.ts";
@@ -400,8 +399,7 @@ const funnelMetrics = (ctx: Ctx): Metric[] => {
   else if (touched.length < minSample) metrics.push({ ...definitions.response, evidence, status: "not_measurable", reason: thinReason(data, touched.length, minSample, "response") });
   else {
     const hours = (group: Lead[]): number => round1(median(group.map(hoursToTouch)));
-    // The average beside the median, from the same leads (DECISIONS.md 844).
-    metrics.push({ ...definitions.response, evidence, status: "measured", value: hours(touched), n: touched.length, segments: cuts(touched, hours), ...rest, stats: meanStat(touched.map(hoursToTouch)) });
+    metrics.push({ ...definitions.response, evidence, status: "measured", value: hours(touched), n: touched.length, segments: cuts(touched, hours), ...rest });
   }
 
   const returns = sourceReturns(ctx, data);

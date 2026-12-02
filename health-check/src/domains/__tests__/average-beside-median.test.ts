@@ -207,8 +207,6 @@ describe("the synthetic org", () => {
         "current.open_median_age": [101.5, 131.5],
         // The lead journey's (DECISIONS.md 770), in every analysis since 781.
         "lead.days_to_won": [167, 178],
-        // A lead's first response, in hours (DECISIONS.md 844).
-        "lead.median_response_hours": [13, 36.4],
       },
     );
   });
@@ -266,8 +264,6 @@ describe("the synthetic org", () => {
       "historic.stage_velocity_lost": [49, 55.6],
       "current.median_days_in_stage": [89.5, 123.6],
       "current.open_median_age": [101.5, 131.5],
-      // DECISIONS.md 844: a lead's first response, in hours, by the existing path.
-      "lead.median_response_hours": [13, 36.4],
     });
   });
 });

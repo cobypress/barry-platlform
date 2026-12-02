@@ -79,7 +79,7 @@ export function openStageMetrics(ctx: Ctx, data: Ready, deals: Deal[], evidence:
   const ages = (group: Deal[]): number[] => group.map((d) => ageDays(d, ctx.now));
   const age = (group: Deal[]): number => round1(median(ages(group)));
   if (deals.length < minSample) metrics.push({ ...definitions.age, ...shared, status: "not_measurable", reason: named(said`${deals.length} open deals is below the calibrated minimum of ${minSample}.`, { deals: deals.length, minSample }) });
-  else metrics.push({ ...definitions.age, ...shared, status: "measured", value: age(deals), n: deals.length, ...rest, segments: segment(deals, dims, MIN_STAGE_DEALS, age, ages), stats: meanStat(ages(deals)) });
+  else metrics.push({ ...definitions.age, ...shared, status: "measured", value: age(deals), n: deals.length, ...rest, segments: segment(deals, dims, MIN_STAGE_DEALS, age, { id: definitions.age.id, values: ages }), stats: meanStat(ages(deals)) });
 
   const rates = stageWinRates(ctx, data);
   if (data.multiCurrency) metrics.push({ ...definitions.weighted, ...shared, status: "not_measurable", reason: MULTI_CURRENCY });

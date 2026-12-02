@@ -27654,8 +27654,7 @@
       "date": "2025-01-01",
       "value": 69.5,
       "n": 30,
-      "notMeasurableReason": null,
-      "mean": 71.9
+      "notMeasurableReason": null
      },
      {
       "date": "2025-04-01",
@@ -27682,8 +27681,7 @@
       "date": "2026-01-01",
       "value": 64.5,
       "n": 22,
-      "notMeasurableReason": null,
-      "mean": 69
+      "notMeasurableReason": null
      },
      {
       "date": "2026-04-01",
@@ -28777,16 +28775,14 @@
       "key": "Proposal",
       "n": 164,
       "value": 17.1,
-      "notMeasurableReason": null,
-      "mean": 18.4
+      "notMeasurableReason": null
      },
      {
       "dimension": "stage",
       "key": "Negotiation",
       "n": 164,
       "value": 18,
-      "notMeasurableReason": null,
-      "mean": 19.7
+      "notMeasurableReason": null
      },
      {
       "dimension": "stage",
@@ -28866,16 +28862,14 @@
       "key": "Discovery",
       "n": 182,
       "value": 13,
-      "notMeasurableReason": null,
-      "mean": 13.4
+      "notMeasurableReason": null
      },
      {
       "dimension": "stage",
       "key": "Proposal",
       "n": 131,
       "value": 12.8,
-      "notMeasurableReason": null,
-      "mean": 13.1
+      "notMeasurableReason": null
      },
      {
       "dimension": "stage",
@@ -30525,24 +30519,21 @@
       "key": "Negotiation",
       "n": 15,
       "value": 101,
-      "notMeasurableReason": null,
-      "mean": 101.9
+      "notMeasurableReason": null
      },
      {
       "dimension": "stage",
       "key": "Proposal",
       "n": 20,
       "value": 85,
-      "notMeasurableReason": null,
-      "mean": 88.1
+      "notMeasurableReason": null
      },
      {
       "dimension": "stage",
       "key": "Prospecting",
       "n": 13,
       "value": 109,
-      "notMeasurableReason": null,
-      "mean": 102.3
+      "notMeasurableReason": null
      },
      {
       "dimension": "stage",
@@ -30556,32 +30547,28 @@
       "key": "New_Business",
       "n": 65,
       "value": 101,
-      "notMeasurableReason": null,
-      "mean": 138.1
+      "notMeasurableReason": null
      },
      {
       "dimension": "record type",
       "key": "Renewal",
       "n": 11,
       "value": 102,
-      "notMeasurableReason": null,
-      "mean": 92.6
+      "notMeasurableReason": null
      },
      {
       "dimension": "team",
       "key": "Sales EU",
       "n": 42,
       "value": 106.5,
-      "notMeasurableReason": null,
-      "mean": 169.1
+      "notMeasurableReason": null
      },
      {
       "dimension": "team",
       "key": "Sales UK",
       "n": 34,
       "value": 68.5,
-      "notMeasurableReason": null,
-      "mean": 85
+      "notMeasurableReason": null
      }
     ],
     "segmentExemptReason": null,
@@ -31527,9 +31514,7 @@
     ],
     "segmentExemptReason": null,
     "series": [],
-    "stats": {
-     "mean": 36.4
-    }
+    "stats": {}
    },
    {
     "status": "measured",
