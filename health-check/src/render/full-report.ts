@@ -5,7 +5,7 @@ import { scoreCaveatLine, withAmountNotes, withEditionNote } from "./amount-note
 import { yearlyByFinding } from "../value/model.ts";
 import { orderFromOrg } from "../connect/auto-calibration.ts";
 import { currencyStanding } from "../engine/currency.ts";
-import { averageBeside, averageBracket, averageFigure } from "../domains/average.ts";
+import { averageBeside, averageBracket, averageFigure, partBracket } from "../domains/average.ts";
 import { ORDER_UNCONFIRMED } from "../domains/historic-pipeline/cohort.ts";
 import { currentBody, namedOf, TOP_ISSUE_COUNT, type BuiltOutput, type BuiltReport } from "../narrative/sections.ts";
 import { inSentence, VERDICT_WORDS, type Readiness, type ReadinessVerdict } from "../narrative/readiness.ts";
@@ -424,9 +424,9 @@ function pipelineTodaySlide(r: Render, metric: (id: string) => Metric | undefine
   const rows = stages.map((stage) => {
     const cell = (m: Measured | null): MetricSegmentLike | undefined => segmentValue(m, "stage", stage);
     const ageCell = cell(age);
-    return `<tr><td>${r.t(stage)}${retired.has(stage) ? " (retired)" : ""}</td><td class="num">${cell(count)!.value}</td><td class="num">${money(cell(amount)?.value)}</td><td class="num">${plain(cell(blank)?.value)}</td><td class="num">${ageCell ? plain(ageCell.value, "Too few") : "Not measured"}</td><td class="num">${plain(cell(late)?.value)}</td><td class="num">${rate(stage)}</td><td class="num">${cell(weighted) ? (cell(weighted)!.value === null ? "Not weighted" : money(cell(weighted)!.value)) : "Not measured"}</td></tr>`;
+    return `<tr><td>${r.t(stage)}${retired.has(stage) ? " (retired)" : ""}</td><td class="num">${cell(count)!.value}</td><td class="num">${money(cell(amount)?.value)}</td><td class="num">${plain(cell(blank)?.value)}</td><td class="num">${ageCell ? `${plain(ageCell.value, "Too few")}${partBracket(ageCell)}` : "Not measured"}</td><td class="num">${plain(cell(late)?.value)}</td><td class="num">${rate(stage)}</td><td class="num">${cell(weighted) ? (cell(weighted)!.value === null ? "Not weighted" : money(cell(weighted)!.value)) : "Not measured"}</td></tr>`;
   });
-  rows.push(`<tr class="total"><td>All open deals</td><td class="num">${count.value}</td><td class="num">${money(amount?.value)}</td><td class="num">${plain(blank?.value)}</td><td class="num">${plain(age?.value)}</td><td class="num">${plain(late?.value)}</td><td class="num">${rates ? percent(rates.value) : "Not measured"}</td><td class="num">${money(weighted?.value)}</td></tr>`);
+  rows.push(`<tr class="total"><td>All open deals</td><td class="num">${count.value}</td><td class="num">${money(amount?.value)}</td><td class="num">${plain(blank?.value)}</td><td class="num">${plain(age?.value)}${averageBracket(age)}</td><td class="num">${plain(late?.value)}</td><td class="num">${rates ? percent(rates.value) : "Not measured"}</td><td class="num">${money(weighted?.value)}</td></tr>`);
   const notes = [
     "Weighted value is each deal's amount at the share of closed deals from that stage that went on to win. Median age is days since the deal was created.",
     ...(weighted?.exclusions.filter((e) => /too few closed deals/.test(e)) ?? []).map((e) => `Not weighted: ${e}.`),
@@ -470,7 +470,8 @@ function quarterlySlide(r: Render, metric: (id: string) => Metric | undefined): 
     const cells = all.map((m, k) => {
       if (!m) return "Not measured";
       const p = m.series.find((x) => x.date === point.date);
-      return p?.value != null ? format[k]!(p.value) : p?.notMeasurableReason?.startsWith("Starts before") ? "Before the window" : "Too few";
+      // The cycle's average beside its median where 709's rule shows one (DECISIONS.md 844); the other columns hold none.
+      return p?.value != null ? `${format[k]!(p.value)}${partBracket(p)}` : p?.notMeasurableReason?.startsWith("Starts before") ? "Before the window" : "Too few";
     });
     const label = `${monthYear(point.date)}${i === spine.series.length - 1 ? ", to date" : ""}`;
     return `<tr><td>${label}</td>${cells.map((c) => `<td class="num">${c}</td>`).join("")}</tr>`;

@@ -89,14 +89,14 @@ function quarterlyTrends(ctx: Ctx, data: Ready): Metric[] {
   const usableCycle = (d: Deal): boolean => (d.history.length === 0 || hasOpenStage(d, data)) && (d.closedAt.getTime() - new Date(d.CreatedDate).getTime()) / DAY >= -1;
   const cycleDays = (d: Deal): number => Math.max(0, (d.closedAt.getTime() - new Date(d.CreatedDate).getTime()) / DAY);
 
-  type Point = { value: number | null; n: number; reason: string | null };
+  type Point = { value: number | null; n: number; reason: string | null; mean?: number };
   const build = (definition: Base, point: (q: DateRange) => Point, gate: string | null): Metric => {
     if (gate) return notMeasurable(definition, gate);
     const series: SeriesPoint[] = quarters.map((q) => {
       const early = before(q);
       if (early) return { date: q.from, value: null, n: 0, notMeasurableReason: early };
       const p = point(q);
-      return { date: q.from, value: p.value, n: p.n, notMeasurableReason: p.value === null ? p.reason : null };
+      return { date: q.from, value: p.value, n: p.n, notMeasurableReason: p.value === null ? p.reason : null, ...(p.value !== null && p.mean !== undefined ? { mean: p.mean } : {}) };
     });
     // The current quarter is still running, so the headline is the last whole one.
     const latest = series.slice(0, -1).filter((p) => p.value !== null).at(-1);
@@ -133,7 +133,8 @@ function quarterlyTrends(ctx: Ctx, data: Ready): Metric[] {
     }, unmapped ?? (data.multiCurrency ? MULTI_CURRENCY : null)),
     build(cycle, (q) => {
       const rows = won(q).filter(usableCycle);
-      return rows.length < minSample ? thin(rows.length, "won deals") : { value: round1(median(rows.map(cycleDays))), n: rows.length, reason: null };
+      // The quarter's average beside its median, from the same deals (DECISIONS.md 844).
+      return rows.length < minSample ? thin(rows.length, "won deals") : { value: round1(median(rows.map(cycleDays))), n: rows.length, reason: null, ...meanStat(rows.map(cycleDays)) };
     }, unmapped),
   ];
 }
@@ -317,7 +318,8 @@ function stageVelocity(ctx: Ctx, data: Ready): Metric[] {
     const segments: MetricSegment[] = data.stages.openStages.map((stage) => {
       const days = deals.flatMap((d) => (timings.get(d.Id)!.has(stage) ? [timings.get(d.Id)!.get(stage)!] : []));
       const thin = days.length < minSample;
-      return { dimension: "stage", key: stage, n: days.length, value: thin ? null : round1(median(days)), notMeasurableReason: thin ? `${SEGMENT_NOTE} (${days.length} of ${minSample})` : null };
+      // Each stage's average beside its median, from the same stays (DECISIONS.md 844).
+      return { dimension: "stage", key: stage, n: days.length, value: thin ? null : round1(median(days)), notMeasurableReason: thin ? `${SEGMENT_NOTE} (${days.length} of ${minSample})` : null, ...(thin ? {} : meanStat(days)) };
     });
     return measured(definition, { value: round1(median(deals.map(totalDays))), n: deals.length, dateRange: ctx.window, segments, stats: meanStat(deals.map(totalDays)) });
   };

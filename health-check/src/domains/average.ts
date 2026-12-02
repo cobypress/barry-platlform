@@ -25,6 +25,8 @@ export const DURATION_MEDIANS: ReadonlySet<string> = new Set([
   "service.resolution_days",
   // The lead journey (DECISIONS.md 770): days from a won deal's first lead to its close.
   "lead.days_to_won",
+  // Hours, though typed as a count (DECISIONS.md 844): a lead's first response.
+  "lead.median_response_hours",
 ]);
 
 const round1 = (n: number): number => Math.round(n * 10) / 10;
@@ -54,8 +56,32 @@ export const averageApart = (median: number, mean: number): boolean => Math.abs(
  * below (deals closed early), where "an average of" reads as a duration it isn't.
  */
 export function averageBeside(m: Metric | null | undefined): number | null {
-  if (!m || m.status !== "measured" || !DURATION_MEDIANS.has(m.id) || m.n < MIN_AVERAGE_VALUES || m.value <= 0) return null;
+  if (!m || m.status !== "measured" || !DURATION_MEDIANS.has(m.id)) return null;
   // A metric made by hand in a test may carry no stats at all.
-  const mean = (m.stats as Record<string, number> | undefined)?.mean;
-  return typeof mean === "number" && averageApart(m.value, mean) ? mean : null;
+  return shownAverage(m.value, m.n, (m.stats as Record<string, number> | undefined)?.mean);
 }
+
+/** The rule itself (averageBeside), for a median, the count it rests on and the average kept beside it. */
+export function shownAverage(median: number | null, n: number, mean: number | undefined): number | null {
+  if (median === null || n < MIN_AVERAGE_VALUES || median <= 0 || typeof mean !== "number") return null;
+  return averageApart(median, mean) ? mean : null;
+}
+
+/**
+ * The durations whose segments or series points carry their own average beside
+ * their own median (DECISIONS.md 844): open deals' age by stage, the time in
+ * each stage, and the sales cycle by quarter. Each part's `mean` is taken from
+ * exactly the values its median is, and shown by the same rule.
+ */
+export const PART_MEDIANS: ReadonlySet<string> = new Set(["current.open_median_age", "historic.stage_velocity_won", "historic.stage_velocity_lost", "historic.quarterly_median_cycle"]);
+
+type Part = { value: number | null; n: number; mean?: number | undefined };
+
+/** The average to show beside a segment's or a series point's median, or null, by averageBeside's rule. */
+export const partAverage = (p: Part | null | undefined): number | null => (p ? shownAverage(p.value, p.n, p.mean) : null);
+
+/** A part's average in brackets after its median, or nothing: "12 (average 20.5)" in a table whose heading says days. */
+export const partBracket = (p: Part | null | undefined): string => {
+  const average = partAverage(p);
+  return average === null ? "" : ` (average ${averageFigure(average)})`;
+};
