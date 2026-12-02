@@ -1,6 +1,6 @@
 {
   "about": "Shared golden cases for the number check. The same file must sit in the engine (health-check) and the console (blackcloud-next), and both test suites run every case through checkNumbers(text, dataset). A dataset is a FigureSet: any list left out is empty. expected is pass or fail. unmatched, when given, lists the raw figures that must be reported, in order. Synthetic figures only.",
-  "source": "health-check/src/numbercheck at engine commit 7d60762",
+  "source": "health-check/src/numbercheck at engine commit 52ad521",
   "cases": [
     {
       "name": "exact figures from one finding pass",
@@ -330,6 +330,19 @@
       "text": "Qualification needs work at the Propose stage.",
       "dataset": {},
       "expected": "pass"
+    },
+    {
+      "name": "a measure in hours, its median and its average, traces in hours (decision 853)",
+      "text": "The median first response is 13 hours, and the average is 36.4 hours.",
+      "dataset": { "figures": [{ "source": "m1", "kind": "duration", "value": 13, "unit": "hour" }, { "source": "m1", "kind": "number", "value": 13 }, { "source": "m1", "kind": "duration", "value": 36.4, "unit": "hour" }, { "source": "m1", "kind": "number", "value": 36.4 }] },
+      "expected": "pass"
+    },
+    {
+      "name": "a measure in hours said in days fails (decision 853)",
+      "text": "The median first response is 13 days, and the average is 36.4 days.",
+      "dataset": { "figures": [{ "source": "m1", "kind": "duration", "value": 13, "unit": "hour" }, { "source": "m1", "kind": "number", "value": 13 }, { "source": "m1", "kind": "duration", "value": 36.4, "unit": "hour" }, { "source": "m1", "kind": "number", "value": 36.4 }] },
+      "expected": "fail",
+      "unmatched": ["13 days", "36.4 days"]
     }
   ]
 }

@@ -25,6 +25,9 @@ export const DURATION_MEDIANS: ReadonlySet<string> = new Set([
   "service.resolution_days",
   // The lead journey (DECISIONS.md 770): days from a won deal's first lead to its close.
   "lead.days_to_won",
+  // In hours (DECISIONS.md 853): a lead's first response. The team survey's three
+  // hours a week are typed hours too but stay out, with no average (709, 855).
+  "lead.median_response_hours",
 ]);
 
 const round1 = (n: number): number => Math.round(n * 10) / 10;

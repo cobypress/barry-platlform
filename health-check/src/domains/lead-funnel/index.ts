@@ -7,6 +7,7 @@ import { opportunitiesExtractor, stagesExtractor } from "../../extract/opportuni
 import { daysBefore } from "../../extract/types.ts";
 import { usersExtractor } from "../../extract/users.ts";
 import { notSized, pct, plural, segmentRate, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
+import { meanStat } from "../average.ts";
 import { loadPipeline } from "../historic-pipeline/cohort.ts";
 import { groupBy, median } from "../historic-pipeline/metrics.ts";
 import { zoneNote } from "../time-zone.ts";
@@ -366,7 +367,7 @@ const funnelMetrics = (ctx: Ctx): Metric[] => {
   const shared = { domain: DOMAIN, exclusions: [] as string[], assumptions: [zoneNote(ctx)] };
   const definitions = {
     conversion: { ...shared, id: "lead.conversion_rate", label: "Lead conversion", unit: "percent" as const, definition: named(`Leads converted, as a share of leads at least ${CONVERSION_AGE_DAYS} days old.`, { conversionAgeDays: CONVERSION_AGE_DAYS }) },
-    response: { ...shared, id: "lead.median_response_hours", label: "First response time", unit: "count" as const, definition: "Median hours from a lead's creation to its first task, event or status change. The unit is hours." },
+    response: { ...shared, id: "lead.median_response_hours", label: "First response time", unit: "hours" as const, definition: "Median hours from a lead's creation to its first task, event or status change. The unit is hours." },
     wonPerLead: { ...shared, id: "lead.won_per_lead", label: "Won per lead", unit: "currency" as const, definition: "Amount of won deals converted from leads, divided by leads." },
   };
   const data = loadLeads(ctx);
@@ -399,7 +400,8 @@ const funnelMetrics = (ctx: Ctx): Metric[] => {
   else if (touched.length < minSample) metrics.push({ ...definitions.response, evidence, status: "not_measurable", reason: thinReason(data, touched.length, minSample, "response") });
   else {
     const hours = (group: Lead[]): number => round1(median(group.map(hoursToTouch)));
-    metrics.push({ ...definitions.response, evidence, status: "measured", value: hours(touched), n: touched.length, segments: cuts(touched, hours), ...rest });
+    // In hours, with the average of the same leads beside the median (DECISIONS.md 709, 853).
+    metrics.push({ ...definitions.response, evidence, status: "measured", value: hours(touched), n: touched.length, segments: cuts(touched, hours), ...rest, stats: meanStat(touched.map(hoursToTouch)) });
   }
 
   const returns = sourceReturns(ctx, data);
