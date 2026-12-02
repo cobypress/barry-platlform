@@ -1,4 +1,5 @@
 import { XMLParser } from "fast-xml-parser";
+import { EmailPattern } from "../privacy/email.ts";
 import { redactSecrets } from "../privacy/secrets.ts";
 import { flowDetail, METADATA_READING, validationRuleDetail } from "../handbook/detail.ts";
 import type { HandbookFlow, HandbookValidationRule, ValidationRuleCoverage } from "../handbook/schema.ts";
@@ -121,7 +122,8 @@ export const entityDecoder = { decode: decodeReferences, reset() {}, setXmlVersi
 const parser = new XMLParser({ ignoreAttributes: true, parseTagValue: false, isArray: (name) => ARRAY_TAGS.has(name), entityDecoder });
 
 const USER_ID = /\b005[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?\b/g;
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+// The scrub's address pattern, scanned in linear time: raw org metadata can hold long runs (DECISIONS.md 850, 852).
+const EMAIL: RegExp = new EmailPattern();
 const CUSTOM_FIELD = /\b[A-Za-z][A-Za-z0-9_]*__c\b/g;
 // A record id as a whole element value, which is how Flow stores a hardcoded one.
 const ELEMENT_USER_ID = />005[A-Za-z0-9]{12,15}</g;

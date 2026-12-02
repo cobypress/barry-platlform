@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { EMAIL_SOURCE, EmailPattern } from "../email.ts";
+import { EMAIL_SOURCE, EmailPattern, ScrubEmailPattern } from "../email.ts";
 import { Pseudonymiser } from "../pseudonymiser.ts";
 import { replaceMarked, scrubMarked, type Marked } from "../../fix/marked.ts";
 import { ALL_MODULES } from "../../domains/index.ts";
@@ -112,9 +112,10 @@ describe("the scrub's email step (DECISIONS.md 850)", () => {
         return null;
       }
     }
-    const exec = EmailPattern.prototype.exec;
+    // The scrub's step is the union scan since DECISIONS.md 854: it is what reads them.
+    const exec = ScrubEmailPattern.prototype.exec;
     const scrubSteps = Pseudonymiser.prototype.scrubSteps;
-    EmailPattern.prototype.exec = function (this: EmailPattern, input: string) {
+    ScrubEmailPattern.prototype.exec = function (this: ScrubEmailPattern, input: string) {
       if (this.lastIndex === 0) read.add(String(input));
       return exec.call(this, input);
     };
@@ -125,7 +126,7 @@ describe("the scrub's email step (DECISIONS.md 850)", () => {
       await runFromRecording({ answers: loadAnswers(), modules: ALL_MODULES });
       await runHealthCheck({ provider: syntheticProvider, connectedUser: CONNECTED_USER, calibration: loadCalibration(), answers: loadAnswers(), modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator({ records: buildScaleOrg(scaled(FIVE_HUNDRED_USERS, 0.005)), pageSize: 2000 }) });
     } finally {
-      EmailPattern.prototype.exec = exec;
+      ScrubEmailPattern.prototype.exec = exec;
       Pseudonymiser.prototype.scrubSteps = scrubSteps;
     }
     const withAddress = (texts: Set<string>): number => [...texts].filter((t) => hits(OLD, t).length > 0).length;
@@ -145,6 +146,9 @@ describe("the scrub's email step (DECISIONS.md 850)", () => {
     console.log(`synthetic org: the recording holds ${recorded.size} distinct strings (${withAddress(recorded)} with an address)`);
     assert.ok(withAddress(recorded) > 0, "the recording held no address");
     assert.deepEqual(differences(recorded).slice(0, 5), []);
+    // The union scan (854) matches as 850 on every one of them too, which is why no recorded hash moves.
+    const unionDiffers = [...read, ...given, ...recorded].filter((t) => JSON.stringify(hits(new ScrubEmailPattern(), t)) !== JSON.stringify(hits(OLD, t)));
+    assert.deepEqual(unionDiffers.slice(0, 5), []);
   });
 
   test("marks carried through the scrub come out as they did", () => {

@@ -1,3 +1,4 @@
+import { findUnicodeEmail } from "./email.ts";
 import { isSalesforceUserName, PERSON_KINDS, tokenCode, type PseudonymEntry, type Pseudonymiser } from "./pseudonymiser.ts";
 
 // Rule 7, for free text. scrub() replaces whole names, usernames, emails and
@@ -338,7 +339,6 @@ function maskWords(text: string, pseudonyms: Pseudonymiser): string {
 // findNames: every run of letters on its own, as the last check before a send.
 
 export type NameLeak = { token: string; what: "name" | "email" | "id" };
-const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 const RECORD_ID = /^[A-Za-z0-9]{15,18}$/;
 
 /**
@@ -350,8 +350,8 @@ export function findNames(text: string, pseudonyms: Pseudonymiser): NameLeak[] {
   const index = nameIndex(pseudonyms);
   const leaks = new Map<string, NameLeak>();
   const folded = fold(text).text.replace(TOKEN, (t) => " ".repeat(t.length));
-  if (EMAIL.test(folded)) leaks.set("email", { token: "[[email]]", what: "email" });
-  EMAIL.lastIndex = 0;
+  // An address in any letters, scanned in linear time: the pattern it was backtracked on every prompt (DECISIONS.md 852).
+  if (findUnicodeEmail(folded, 0)) leaks.set("email", { token: "[[email]]", what: "email" });
   for (const m of folded.matchAll(/\p{L}+/gu)) {
     const key = m[0].toLowerCase();
     const slot = index.atoms.get(key);

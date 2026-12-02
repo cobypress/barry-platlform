@@ -7,7 +7,7 @@
 // included) goes through guardPrompt() and sendPrompt() in src/narrative/guard.ts,
 // which also mask first names, surnames and other parts (src/privacy/names.ts).
 
-import { EmailPattern } from "./email.ts";
+import { ScrubEmailPattern } from "./email.ts";
 
 export type PseudonymEntry ={ token: string; id: string; name: string; aliases: string[] };
 
@@ -86,8 +86,10 @@ function startsSentence(text: string): boolean {
   if (/\b(?:e\.g|i\.e|etc|vs)\.\s*$/i.test(before)) return false;
   return /(?:^|\n)\s*$/.test(before) || /[.!?]["'’”)\]]*\s+$/.test(before) || /(?:^|\n)\s*(?:[-*•]|\d+[.)]|#{1,6})\s+$/.test(before) || /(?:^|\n)[^\n.!?:]{1,60}:\s+$/.test(before);
 }
-// The email pattern, scanned in linear time (DECISIONS.md 850): see ./email.ts.
-const EMAIL: RegExp = new EmailPattern();
+// The address step, scanned in linear time (DECISIONS.md 850), in any letters (854):
+// a union of three scans, 850's among them, so it hides everything 850 hid. Its
+// source is the widest scan's pattern, which alone under-describes it: see ./email.ts.
+const EMAIL: RegExp = new ScrubEmailPattern();
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
