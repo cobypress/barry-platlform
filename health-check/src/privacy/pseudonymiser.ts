@@ -217,7 +217,7 @@ export class Pseudonymiser {
    * mid-analysis changes nothing it matches, and the step is the costly one.
    */
   #joinedStep: readonly [RegExp, (match: string) => string] | null | undefined = undefined;
-  /** The names the joined step was built from: a person labelled later under one of them (a second "Unknown user") adds nothing to it. */
+  /** The names the joined step was built from: a person labelled later under one of them (a second UNKNOWN_USER) adds nothing to it. */
   #joinedNames = new Set<string>();
 
   constructor(entries: PseudonymEntry[] = []) {
