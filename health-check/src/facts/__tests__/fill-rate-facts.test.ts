@@ -9,7 +9,7 @@ import { syntheticProvider } from "../../testing/replay.ts";
 import { Simulator, type SimulatorOptions } from "../../testing/simulator.ts";
 import { AS_OF } from "../../testing/synthetic-org.ts";
 import { ASSUMPTIONS } from "../assumptions.ts";
-import { FIELD_LIST_MAX_CALLS, FILL_RATE_FACTS_MAX_CALLS, isStandardName } from "../fill-rate-facts.ts";
+import { CHARGE_ROUNDS, FIELD_LIST_MAX_CALLS, FILL_RATE_FACTS_MAX_CALLS, GAP_MAX_FIELDS, isStandardName, QUERY_SIZES, UNKNOWN_TYPES_KEPT } from "../fill-rate-facts.ts";
 import { factsLines, runFacts } from "../run-facts.ts";
 import { FactsFile } from "../summary.ts";
 
@@ -53,7 +53,7 @@ describe("hc facts on the synthetic org", () => {
       ["fill-cost.d", "open"],
     ]);
     for (const q of ["a", "b", "c", "d"]) assert.ok(clean.lines.some((l) => l.startsWith(`  fill-cost.`) && l.includes(`(fill-cost.${q})`) && l.includes(clean.reading(q).detail)), q);
-    assert.match(clean.lines[0]!, /^25 facts in 32 calls \(22 of them for the fill-rate readings\)/);
+    assert.match(clean.lines[0]!, /^25 facts in 59 calls \(49 of them for the fill-rate readings\)/);
   });
 
   test("sends only counts and the Tooling field list, and this exact list of requests", () => {
@@ -61,31 +61,48 @@ describe("hc facts on the synthetic org", () => {
     const fields = "GET /services/data/v66.0/tooling/query SELECT EntityDefinition.QualifiedApiName, QualifiedApiName, DataType, IsCalculated FROM EntityParticle WHERE EntityDefinition.QualifiedApiName IN ('Account', 'Contact', 'Lead', 'Opportunity')";
     assert.deepEqual(added(clean.sim), [
       ...["Account", "Contact", "Lead", "Opportunity"].map((o) => `GET /services/data/v66.0/sobjects/${o}/describe`),
-      "GET /services/data/v66.0/limits",
-      fiveCounts,
-      "GET /services/data/v66.0/limits",
-      fiveCounts,
-      "GET /services/data/v66.0/limits",
-      fiveCounts,
-      "POST /services/data/v66.0/composite/batch [SELECT COUNT(Id) n, 100 counts FROM Account]",
-      "POST /services/data/v66.0/composite/batch [SELECT COUNT(Id) n, 158 counts FROM Account]",
+      ...Array.from({ length: 8 }, () => ["GET /services/data/v66.0/limits", fiveCounts]).flat(),
+      ...[50, 75, 100, 158].map((n) => `POST /services/data/v66.0/composite/batch [SELECT COUNT(Id) n, ${n} counts FROM Account]`),
       fields,
     ]);
   });
 
   test("the calls are charged as the engine charges them, and stay within the bound", async () => {
-    // Four describes, three batches of five, two sizes, one field list.
-    assert.equal(clean.facts.fillRateCalls, 22);
-    // (c)'s three refusals at one call each and two pages: four describes, fifteen counts, three sizes, five, four.
+    // Four describes, eight batches of five, four sizes, one field list.
+    assert.equal(clean.facts.fillRateCalls, 49);
+    // Four describes, forty counts, five sizes and the gap, (c)'s three refusals at one call each and two pages, four.
+    assert.equal(CHARGE_ROUNDS, 8);
+    assert.deepEqual(QUERY_SIZES, [50, 75, 100, 200]);
     assert.equal(FIELD_LIST_MAX_CALLS, 5);
-    assert.equal(FILL_RATE_FACTS_MAX_CALLS, 31);
+    assert.equal(FILL_RATE_FACTS_MAX_CALLS, 59);
     // With a required field on every core object, (d) adds its four counts.
     const most = await facts({ requiredFields: { Account: ["Name"], Contact: ["Email"], Lead: ["LeadSource"], Opportunity: ["Type"] } });
-    assert.equal(most.facts.fillRateCalls, 26);
+    assert.equal(most.facts.fillRateCalls, 53);
     assert.ok(most.facts.fillRateCalls! <= FILL_RATE_FACTS_MAX_CALLS);
     // A refused type column costs the retry, within the bound.
     const retried = await facts({ dropFields: { EntityParticle: ["IsCalculated"] }, requiredFields: { Account: ["Name"], Contact: ["Email"], Lead: ["LeadSource"], Opportunity: ["Type"] } });
-    assert.equal(retried.facts.fillRateCalls, 27);
+    assert.equal(retried.facts.fillRateCalls, 54);
+  });
+
+  test("the bound is reached, never passed, with every call the readings can make", async () => {
+    // Fifty more countable fields on Account's describe take it past 200, so (b) sends all five sizes;
+    // 75 refused sends the gap; both type columns refused, with two pages of field list, are (c)'s five.
+    const extra = Array.from({ length: 50 }, (_, i) => ({ name: `Extra_${String(i).padStart(3, "0")}__c`, type: "string", calculated: false, aggregatable: true, nillable: true, custom: true }));
+    const out = await facts({ pageSize: 120, maxCountsPerQuery: { limit: 60, errorCode: "MALFORMED_QUERY" }, requiredFields: allRequired, dropFields: { EntityParticle: ["DataType", "IsCalculated"] } }, (sim) => ({
+      send: async (req) => {
+        const res = await sim.send(req);
+        if (!req.url.endsWith("/sobjects/Account/describe")) return res;
+        const body = JSON.parse(res.text) as { fields: Json[] };
+        return { ...res, text: JSON.stringify({ ...body, fields: [...body.fields, ...extra] }) };
+      },
+    }));
+    const b = out.reading("b");
+    assert.deepEqual([b.observed.countable, b.observed.fieldCounts200, b.observed.fieldCounts208, b.observed.gapFields], [208, "MALFORMED_QUERY", "MALFORMED_QUERY", 25]);
+    // Three refusals, then the names alone in two pages (the second page's address is the cursor's).
+    const after = out.sim.requests.slice(out.sim.requests.findIndex((r) => r.url.includes("FROM+EntityParticle") || r.url.includes("FROM%20EntityParticle")));
+    assert.equal(after.filter((r) => r.url.includes("/tooling/query") || /\/query\/[A-Za-z0-9]+-\d+$/.test(new URL(r.url).pathname)).length, FIELD_LIST_MAX_CALLS);
+    assert.equal(out.reading("d").observed.compared, 4);
+    assert.equal(out.facts.fillRateCalls, FILL_RATE_FACTS_MAX_CALLS);
   });
 
   const allRequired = { Account: ["Name"], Contact: ["Email"], Lead: ["LeadSource"], Opportunity: ["Type"] };
@@ -114,59 +131,127 @@ describe("hc facts on the synthetic org", () => {
 });
 
 describe("(a) how a composite batch is charged", () => {
-  test("one, when every batch moved the figure by one", () => {
-    assert.match(clean.reading("a").detail, /moved Salesforce's usage figure by 1, not 5: one call a batch/);
-    assert.deepEqual(clean.reading("a").observed, { round1: 1, round2: 1, round3: 1 });
+  /** Each round's charge, in order: (a)'s batches are the org's first composite calls. */
+  const rounds = (charges: number[]) => ({ compositeCharge: (n: number, call: number) => (call <= charges.length ? charges[call - 1]! : 1) });
+
+  test("one, when all eight batches moved the figure by one", () => {
+    const r = clean.reading("a");
+    assert.equal(r.outcome, "contradicted");
+    assert.equal(r.detail, "8 of the 8 batches of 5 counts read moved Salesforce's usage figure by 1, not 5: one call a batch.");
+    assert.deepEqual(r.observed, { round1: 1, round2: 1, round3: 1, round4: 1, round5: 1, round6: 1, round7: 1, round8: 1 });
   });
 
-  test("five, when every batch moved it by five", async () => {
+  test("still one when six of eight moved it by one, naming the others", async () => {
+    const r = (await facts(rounds([1, 2, 1, 1, 0, 1, 1, 1]))).reading("a");
+    assert.equal(r.outcome, "contradicted");
+    assert.equal(r.detail, "6 of the 8 batches of 5 counts read moved Salesforce's usage figure by 1, not 5: one call a batch. The other 2 read moved it by 2 and 0.");
+  });
+
+  test("not settled when only five of eight moved it by one, with every round", async () => {
+    const r = (await facts(rounds([1, 2, 1, 3, 1, 0, 1, 1]))).reading("a");
+    assert.equal(r.outcome, "open");
+    assert.equal(r.detail, "Not settled: the eight batches of 5 counts moved Salesforce's usage figure by 1, 2, 1, 3, 1, 0, 1 and 1, and no three in four of those read agreed on 1 or 5. Other traffic in the org moves it too.");
+  });
+
+  test("five, when all eight moved it by five", async () => {
     const r = (await facts({ compositeCharge: (n) => n })).reading("a");
     assert.equal(r.outcome, "confirmed");
-    assert.match(r.detail, /by 5: five calls a batch/);
+    assert.equal(r.detail, "8 of the 8 batches of 5 counts read moved Salesforce's usage figure by 5, five calls a batch.");
   });
 
   for (const each of [0, 2, 6]) {
-    test(`not settled when all three moved it by ${each}, neither one nor five, with the three numbers`, async () => {
+    test(`not settled when all eight moved it by ${each}, neither one nor five, with every number`, async () => {
       const r = (await facts({ compositeCharge: () => each })).reading("a");
       assert.equal(r.outcome, "open");
-      assert.equal(r.detail, `Not settled: each of three batches of 5 counts moved Salesforce's usage figure by ${each}, ${each} and ${each}, neither 1 nor 5.${each === 0 ? " Salesforce's usage figure did not move." : ""}`);
-      assert.deepEqual(r.observed, { round1: each, round2: each, round3: each });
+      assert.equal(r.detail, `Not settled: the eight batches of 5 counts moved Salesforce's usage figure by ${Array(7).fill(each).join(", ")} and ${each}, and no three in four of those read agreed on 1 or 5.${each === 0 ? " Salesforce's usage figure did not move." : " Other traffic in the org moves it too."}`);
+      assert.equal(Object.keys(r.observed).length, 8);
     });
   }
 
-  test("not settled when the three differ, with the three numbers", async () => {
-    const r = (await facts({ compositeCharge: (n, call) => (call === 2 ? n : 1) })).reading("a");
-    assert.equal(r.outcome, "open");
-    assert.match(r.detail, /^Not settled: .* by 1, 5 and 1\./);
+  /** The first `n` of (a)'s batches answered 503 once, so the client sends each again and its round gives no figure. */
+  const busy = (n: number) => (sim: Simulator): Transport => {
+    let failed = 0;
+    let last = false;
+    return {
+      send: async (req) => {
+        if (req.url.endsWith("/composite/batch") && /COUNT\(Id\) n FROM Lead/.test(decodeURIComponent(req.body ?? "")) && !last && failed < n) {
+          failed++;
+          last = true;
+          return { status: 503, header: () => "api-usage=1/100000", text: "[]" };
+        }
+        last = false;
+        return sim.send(req);
+      },
+    };
+  };
+
+  test("a batch's answer that wasn't the next figure gives no figure, and the rest still settle it", async () => {
+    const r = (await facts({}, busy(1))).reading("a");
+    assert.equal(r.outcome, "contradicted");
+    assert.match(r.detail, /^7 of the 7 batches of 5 counts read moved .* by 1, not 5: one call a batch\. 1 of the eight batches of 5 counts gave no figure\.$/);
+    assert.equal(r.observed.round1, null);
   });
 
-  test("not settled when a batch's answer wasn't the next figure, as when it was sent twice", async () => {
-    let calls = 0;
-    const r = (
-      await facts({}, (sim) => ({
-        send: async (req) => {
-          // The second batch's first send gets a 503, and the client sends it again.
-          if (req.url.endsWith("/composite/batch") && ++calls === 2) return { status: 503, header: () => "api-usage=1/100000", text: "[]" };
-          return sim.send(req);
-        },
-      }))
-    ).reading("a");
+  test("not settled when only three rounds were read, however they agree", async () => {
+    const r = (await facts({}, busy(5))).reading("a");
     assert.equal(r.outcome, "open");
-    assert.match(r.detail, /by 1, unread and 1/);
+    assert.equal(r.detail, "Not settled: only 3 of the eight batches of 5 counts gave Salesforce's usage figure before and after, fewer than four; they moved it by unread, unread, unread, unread, unread, 1, 1 and 1.");
   });
 });
 
 describe("(b) how many counts a query takes", () => {
   test("accepted, with the numbers tried where the object has fewer fields than asked", () => {
     const r = clean.reading("b");
-    assert.equal(r.detail, "Account, each query with the record count as well: 100 field counts accepted; 158 field counts accepted. Account has 158 countable fields, so 100 and 158 were tried.");
-    assert.deepEqual(r.observed, { object: "Account", countable: 158, withRecordCount: true, fieldCounts100: "accepted", fieldCounts158: "accepted" });
+    assert.equal(r.outcome, "confirmed");
+    assert.equal(r.detail, "Account, each query with the record count as well: 50 field counts accepted; 75 field counts accepted; 100 field counts accepted; 158 field counts accepted. Account has 158 countable fields, so 50, 75, 100 and 158 were tried.");
+    assert.deepEqual(r.observed, { object: "Account", countable: 158, withRecordCount: true, fieldCounts50: "accepted", fieldCounts75: "accepted", fieldCounts100: "accepted", fieldCounts158: "accepted" });
+  });
+
+  /** Account's countable fields in the order (b) sends them, from the clean run's 100-count query. */
+  const sent = (() => {
+    const body = clean.sim.requests.map((q) => decodeURIComponent(q.body ?? "")).find((q) => (q.match(/COUNT\(/g)?.length ?? 0) === 101)!;
+    return [...body.matchAll(/COUNT\(([A-Za-z0-9_]+)\) f\d+/g)].map((m) => m[1]!);
+  })();
+  const gapNames = sent.slice(75, 100);
+  const namesIn = (f: Fact): string[] => gapNames.filter((n) => new RegExp(`\\b${n}\\b`).test(`${f.detail} ${JSON.stringify(f.observed)}`));
+
+  test("100 refused and the fields 76 to 100 accepted alone: the size was refused, no field named", async () => {
+    const out = await facts({ maxCountsPerQuery: { limit: 90, errorCode: "MALFORMED_QUERY" } });
+    const r = out.reading("b");
+    assert.equal(r.outcome, "contradicted");
+    assert.equal(
+      r.detail,
+      "Account, each query with the record count as well: 50 field counts accepted; 75 field counts accepted; 100 field counts refused with MALFORMED_QUERY; 158 field counts refused with MALFORMED_QUERY. Account has 158 countable fields, so 50, 75, 100 and 158 were tried. Then the 25 fields between 75 and 100, sent by themselves with the record count, were accepted, so it was the number of counts that was refused, not a field.",
+    );
+    assert.deepEqual([r.observed.gapAfter, r.observed.gapFields, r.observed.gapAnswer], [75, 25, "accepted"]);
+    // The gap is sent once, with exactly those fields and the record count.
+    const gap = out.sim.requests.map((q) => decodeURIComponent(q.body ?? "")).filter((q) => (q.match(/COUNT\(/g)?.length ?? 0) === 26);
+    assert.equal(gap.length, 1);
+    for (const n of gapNames) assert.ok(gap[0]!.includes(`COUNT(${n})`), n);
+    assert.deepEqual(namesIn(r), []);
+  });
+
+  test("the fields 76 to 100 refused alone: a field among them is, and none is named", async () => {
+    const bad = gapNames[5]!;
+    const r = (await facts({ failQuery: (q) => (q.includes(`COUNT(${bad})`) ? { errorCode: "INVALID_FIELD", message: `No such column '${bad}'` } : null) })).reading("b");
+    assert.equal(r.outcome, "contradicted");
+    assert.match(r.detail, /100 field counts refused with INVALID_FIELD; 158 field counts refused with INVALID_FIELD\..* Then the 25 fields between 75 and 100, sent by themselves with the record count, were refused with INVALID_FIELD too, so a field among them is refused, whatever the number\.$/);
+    assert.equal(r.observed.gapAnswer, "INVALID_FIELD");
+    assert.deepEqual(namesIn(r), []);
+  });
+
+  test("the gap sent is at most fifty fields, and from none where 50 itself is refused", async () => {
+    const r = (await facts({ maxCountsPerQuery: { limit: 20, errorCode: "MALFORMED_QUERY" } })).reading("b");
+    assert.equal(GAP_MAX_FIELDS, 50);
+    assert.match(r.detail, / Then the 50 fields in the first 50, sent by themselves with the record count, were refused with MALFORMED_QUERY too/);
+    const wide = (await facts({ maxCountsPerQuery: { limit: 120, errorCode: "MALFORMED_QUERY" } })).reading("b");
+    assert.match(wide.detail, / Then the first 50 of the 58 fields between 100 and 158, sent by themselves with the record count, were accepted, so it was the number of counts that was refused, not a field\.$/);
   });
 
   test("refused with Salesforce's code, never its words", async () => {
     const r = (await facts({ maxCountsPerQuery: { limit: 120, errorCode: "QUERY_TOO_COMPLICATED" } })).reading("b");
     assert.equal(r.outcome, "contradicted");
-    assert.equal(r.detail, "Account, each query with the record count as well: 100 field counts accepted; 158 field counts refused with QUERY_TOO_COMPLICATED. Account has 158 countable fields, so 100 and 158 were tried.");
+    assert.match(r.detail, /^Account, each query with the record count as well: 50 field counts accepted; 75 field counts accepted; 100 field counts accepted; 158 field counts refused with QUERY_TOO_COMPLICATED\./);
     assert.doesNotMatch(r.detail, /Synthetic Co/);
   });
 });
@@ -243,6 +328,49 @@ describe("(c) whether Tooling's field list can stand in for the describe", () =>
     const r = (await facts({ fieldList: editRow("Account", "Name", { DataType: "Something New(12)" }) })).reading("c");
     assert.equal(r.outcome, "open");
     assert.match(r.detail, /0 of another type, 0 with another formula flag, 1 whose type we couldn't compare/);
+    assert.equal(r.observed["unknownType Something New"], 1);
+  });
+
+  const edits = (...changes: Array<[string, string, Json]>) => (rows: Json[]) => changes.reduce((acc, [o, f, c]) => editRow(o, f, c)(acc), rows);
+
+  test("a DataType that is the describe's own type name, in any case, is compared directly", async () => {
+    const same = (await facts({ fieldList: edits(["Account", "Name", { DataType: "string" }], ["Account", "Industry", { DataType: "Picklist" }], ["Account", "OwnerId", { DataType: "REFERENCE" }]) })).reading("c");
+    assert.equal(same.outcome, "confirmed");
+    assert.match(same.detail, /0 of another type, 0 with another formula flag, 0 whose type we couldn't compare/);
+    const other = (await facts({ fieldList: edits(["Account", "Name", { DataType: "REFERENCE" }], ["Account", "Industry", { DataType: "string" }]) })).reading("c");
+    assert.equal(other.outcome, "contradicted");
+    assert.match(other.detail, /2 of another type, 0 with another formula flag, 0 whose type we couldn't compare.*Standard fields differing: Account\.Industry, Account\.Name\./);
+  });
+
+  test("an unknown type is kept by its name before the bracket, and the bracket's object name appears nowhere", async () => {
+    const r = (await facts({ fieldList: edits(["Account", "Name", { DataType: "Weird Type(Custom_Object__c)" }], ["Account", "Industry", { DataType: "Weird Type(Other_Thing__c)" }]) })).reading("c");
+    assert.equal(r.observed["unknownType Weird Type"], 2);
+    assert.equal(r.observed.unknownTypeOther, 0);
+    assert.doesNotMatch(JSON.stringify(r), /Custom_Object|Other_Thing|__c/);
+  });
+
+  test("an unknown type whose name fails the pattern is counted as other, never kept", async () => {
+    const r = (await facts({ fieldList: edits(["Account", "Name", { DataType: "Weird_Type2" }], ["Account", "Industry", { DataType: "Ok Name" }]) })).reading("c");
+    assert.equal(r.observed.unknownTypeOther, 1);
+    assert.equal(r.observed["unknownType Ok Name"], 1);
+    assert.doesNotMatch(JSON.stringify(r.observed), /Weird_Type2/);
+  });
+
+  test("thirty unknown names are kept at most, the rest counted as other", async () => {
+    const letters = (i: number): string => `Kind ${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`;
+    let i = 0;
+    const r = (await facts({ fieldList: (rows) => rows.map((row) => ((row.EntityDefinition as Json).QualifiedApiName === "Account" && i < 31 ? { ...row, DataType: `${letters(i++)}(x)` } : row)) })).reading("c");
+    assert.equal(UNKNOWN_TYPES_KEPT, 30);
+    assert.equal(Object.keys(r.observed).filter((k) => k.startsWith("unknownType ")).length, 30);
+    assert.equal(r.observed.unknownTypeOther, 1);
+    assert.equal(r.observed.typeNotCompared, 31);
+  });
+
+  test("a reading whose only gap is types not compared is open and names no field as differing", async () => {
+    const r = (await facts({ fieldList: edits(["Account", "Name", { DataType: "Weird Type(Custom_Object__c)" }], ["Contact", "Email", { DataType: "Mystery" }]) })).reading("c");
+    assert.equal(r.outcome, "open");
+    assert.match(r.detail, /0 only in the describe, 0 only in EntityParticle, 0 of another type, 0 with another formula flag, 2 whose type we couldn't compare; 0 of those differing/);
+    assert.doesNotMatch(r.detail, /Standard fields differing|Account\.Name|Contact\.Email/);
   });
 });
 
@@ -301,7 +429,7 @@ describe("an error on one reading", () => {
   const body = (req: TransportRequest): string => decodeURIComponent(req.body ?? "");
   const cases: Array<{ q: string; how: string; hit: (req: TransportRequest) => boolean; answer: () => TransportResponse | never }> = [
     { q: "a", how: "times out", hit: (r) => /COUNT\(Id\) n FROM Contact/.test(body(r)), answer: timeout },
-    { q: "b", how: "is malformed", hit: (r) => (body(r).match(/COUNT\(/g)?.length ?? 0) > 60, answer: () => ({ status: 200, header: () => null, text: "<html>" }) },
+    { q: "b", how: "is malformed", hit: (r) => (body(r).match(/COUNT\(/g)?.length ?? 0) > 40, answer: () => ({ status: 200, header: () => null, text: "<html>" }) },
     { q: "c", how: "times out", hit: (r) => r.url.includes("EntityParticle"), answer: timeout },
     { q: "d", how: "is refused", hit: (r) => /COUNT\(Email\)/.test(body(r)), answer: () => ({ status: 403, header: () => null, text: JSON.stringify([{ errorCode: "INSUFFICIENT_ACCESS", message: "x" }]) }) },
   ];
