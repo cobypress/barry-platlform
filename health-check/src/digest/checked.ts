@@ -10,7 +10,7 @@ import { NAMED_PEOPLE_SENTENCE, RunDigest, type SentenceOrgWords } from "../sche
 import type { Inventory } from "../schemas/inventory.ts";
 import { buildDigest, READINESS_CODE_PATHS } from "./build.ts";
 import { PATHS_CODE_PATHS } from "./paths.ts";
-import { PROBABILITY_CODE_PATHS } from "./probability.ts";
+import { leftOut, PROBABILITY_CODE_PATHS, type ProbabilitySteps } from "./probability.ts";
 import { spansIfCurrent, type MarkedSentence } from "../engine/org-words.ts";
 import type { NamedValues, NotFigures } from "../engine/named.ts";
 import { strictShadow, type StrictShadow } from "./strict.ts";
@@ -92,6 +92,8 @@ export type CheckedDigestFor = {
   notFigures?: NotFigures;
   /** How the strict shadow is worked out. strictShadow unless a test says otherwise. */
   strict?: typeof strictShadow;
+  /** How the stage probability block is made and marked (DECISIONS.md 849): the engine's own unless a test says otherwise. */
+  probabilitySteps?: ProbabilitySteps;
   /** Make the portal's named wording too (DECISIONS.md 840): only with a key to seal it under. */
   wording?: boolean;
 };
@@ -494,6 +496,22 @@ export function settleProbability(digest: RunDigest, set: FigureSet): { digest: 
   return { digest: rest as RunDigest, withheld: withheld + 1 };
 }
 
+/**
+ * The stage probability block settled, caught whole (DECISIONS.md 849): on a
+ * throw the block goes, with one line of a fixed word, and the run goes on as it
+ * would with no such finding, its withheld count absent as it is then.
+ */
+function settledProbability(digest: RunDigest, report: BuiltReport, set: FigureSet): { digest: RunDigest; withheld: number } {
+  if (!digest.probability) return { digest, withheld: 0 };
+  try {
+    return settleProbability(digest, probabilityDataset(report, set));
+  } catch {
+    leftOut("settle");
+    const { probability: _q, ...rest } = digest;
+    return { digest: rest as RunDigest, withheld: 0 };
+  }
+}
+
 /** The strict shadow, caught whole: whatever goes wrong in it, the run goes on as it would without it (DECISIONS.md 768). */
 function shadowOf(strict: typeof strictShadow, digest: RunDigest, report: BuiltReport, set: FigureSet, named: NamedValues, notFigures: NotFigures): NonNullable<CheckedDigest["strictShadow"]> {
   try {
@@ -505,13 +523,13 @@ function shadowOf(strict: typeof strictShadow, digest: RunDigest, report: BuiltR
   }
 }
 
-export function checkedDigest({ input, pseudonyms, inventory, madeAt, build = buildReport, named = {}, notFigures = {}, strict = strictShadow, wording = false }: CheckedDigestFor): CheckedDigest {
+export function checkedDigest({ input, pseudonyms, inventory, madeAt, build = buildReport, named = {}, notFigures = {}, strict = strictShadow, wording = false, probabilitySteps }: CheckedDigestFor): CheckedDigest {
   const none: CheckedDigest = { digest: null, masks: 0, unmatched: 0, unmarked: 0, held: "no_digest", readinessWithheld: 0 };
   let report: BuiltReport;
   let digest: RunDigest;
   try {
     report = build(input);
-    digest = buildDigest({ report, pseudonyms, inventory, madeAt });
+    digest = buildDigest({ report, pseudonyms, inventory, madeAt, probabilitySteps });
   } catch {
     return none;
   }
@@ -527,7 +545,7 @@ export function checkedDigest({ input, pseudonyms, inventory, madeAt, build = bu
     try {
       const masked = build(maskInput(input, raws).input);
       final = masked;
-      digest = remarked(digest, buildDigest({ report: masked, pseudonyms, inventory, madeAt }), raws);
+      digest = remarked(digest, buildDigest({ report: masked, pseudonyms, inventory, madeAt, probabilitySteps }), raws);
     } catch {
       return none;
     }
@@ -541,8 +559,8 @@ export function checkedDigest({ input, pseudonyms, inventory, madeAt, build = bu
   const hadPaths = settled.digest.paths !== undefined;
   const paths = settlePaths(settled.digest, pathsDataset(report, set));
   // The stage probabilities' after, apart, the same way (845).
-  const hadProbability = paths.digest.probability !== undefined;
-  const probability = settleProbability(paths.digest, probabilityDataset(report, set));
+  const probability = settledProbability(paths.digest, report, set);
+  const hadProbability = probability.digest.probability !== undefined || probability.withheld > 0;
   digest = probability.digest;
   // Each metric left out whole counts as one mask, as each "(detail withheld)" does.
   const masks = masksIn(counted(digest)) + enforced.dropped;

@@ -535,11 +535,11 @@ export type DigestPaths = z.infer<typeof DigestPaths>;
  * it in its period and how many are still open, when any are; the won share; the
  * closed deals it is a share of; then from the groups sentence, in how many of
  * the ways of splitting the deals the gap held and how many ways there were,
- * each only when said; then `inNote` for a count in the note the engine adds
- * after every stage's sentence (how many record types the deals use, say), held
- * on the last stage. Dates are not counts, and numbers in the org's words are names.
+ * each only when said. Dates are not counts, and numbers in the org's words are
+ * names. The note after the stages names no figure: it is served as text with
+ * its marks, or withheld whole (DECISIONS.md 849).
  */
-export const PROBABILITY_FIGURES = ["probability", "reachedInPeriod", "open", "wonShare", "closed", "waysHeld", "ways", "inNote"] as const;
+export const PROBABILITY_FIGURES = ["probability", "reachedInPeriod", "open", "wonShare", "closed", "waysHeld", "ways"] as const;
 
 /** Why no stage is said, as a code (DECISIONS.md 845); `other` when the engine's reason is one this list doesn't know. */
 export const PROBABILITY_NOT_STATED = [
@@ -582,6 +582,8 @@ export const DigestProbability = z
     findingId: Id,
     confidence: z.enum(["high", "medium", "low"]).optional(),
     stages: z.array(DigestProbabilityStage),
+    /** How many stages the rule named (DECISIONS.md 849), so "more stages than we show" never rests on how many sentences could be cut. */
+    named: z.number().int().min(0).optional(),
     headline: z.object({ text: Text, orgWords: z.object({ text: SentenceOrgWords.optional() }).optional() }).optional(),
     note: Text.optional(),
     recommendation: Text.optional(),
@@ -671,5 +673,5 @@ export const DIGEST_KEYS: ReadonlySet<string> = new Set([
   "valueUnit", "valuePeriod", "editionNote", "caveat", "rulesRun", "rulesKnown", "ruleVersion", "issueUnder", "carriedFrom", "passedUnder",
   "readiness", "opening", "pillars", "question", "verdict", "metricIds", "figures", "metricId", "stat", "fixIds",
   "paths", "insights", "stages", "headline", "insightId", "text", "notStated", "unlock", "relatedFindingIds", "name",
-  "probability", "findingId", "stage", "direction", "sentence",
+  "probability", "findingId", "stage", "direction", "sentence", "named",
 ]);

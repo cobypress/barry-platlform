@@ -17,7 +17,7 @@ import { FIX_PROMPT_MAX, type Finding, type Metric } from "../schemas/index.ts";
 import type { Inventory } from "../schemas/inventory.ts";
 import { GROUPS, HEADLINE_KINDS, type ValueKind } from "../value/model.ts";
 import { digestPaths, PATHS_CODE_PATHS, pathsWords } from "./paths.ts";
-import { digestProbability, PROBABILITY_CODE_PATHS, probabilityWords } from "./probability.ts";
+import { PROBABILITY_CODE_PATHS, PROBABILITY_STEPS, probabilityAfter, probabilityBefore, type ProbabilitySteps } from "./probability.ts";
 
 // The run digest (DECISIONS.md 632): made by code, with no Claude, from the
 // built report the documents are made from, so a consultant's corrections are
@@ -366,13 +366,15 @@ export type DigestFor = {
   /** The inventory as the console's row holds it, for `withheldNames`. Null with none. */
   inventory: Inventory | null;
   madeAt: string;
+  /** How the stage probability block is made and marked (DECISIONS.md 845, 849): the engine's own unless a test says otherwise. */
+  probabilitySteps?: ProbabilitySteps;
 };
 
 /**
  * The digest of a pulse or a released check. Parsed before it's returned, so
  * one the console couldn't read is never written. A scan has none.
  */
-export function buildDigest({ report, pseudonyms, inventory, madeAt }: DigestFor): RunDigest {
+export function buildDigest({ report, pseudonyms, inventory, madeAt, probabilitySteps = PROBABILITY_STEPS }: DigestFor): RunDigest {
   const { run } = report.input;
   if (run.product === "scan") throw new Error("A scan has no digest");
   const plan = buildPlan(report.teamFindings, report.added);
@@ -381,7 +383,8 @@ export function buildDigest({ report, pseudonyms, inventory, madeAt }: DigestFor
   const hoursTotal = planHours(plan);
   const quickFixes = quickFixesOf(plan);
   const paths = digestPaths(report);
-  const probability = digestProbability(report);
+  // Caught and parsed apart: a block that fails is left out, and the digest is the one without it (849).
+  const probability = probabilityBefore(report, probabilitySteps);
   // Typed by the parse below, which holds every id and code to its shape.
   const raw = {
     version: DIGEST_VERSION,
@@ -431,7 +434,10 @@ export function buildDigest({ report, pseudonyms, inventory, madeAt }: DigestFor
   // Typed by the parse below, as the raw digest is.
   const withReadiness = raw.readiness && done.readiness ? { ...done, readiness: readinessWords(done, raw.readiness, report) } : done;
   const withPaths = done.paths ? { ...withReadiness, paths: pathsWords(done.paths, report) } : withReadiness;
-  return RunDigest.parse(done.probability ? { ...withPaths, probability: probabilityWords(done.probability, report) } : withPaths);
+  // The block after the guard, caught and parsed apart as before it (849): one that fails goes, and nothing else moves.
+  const { probability: guardedProbability, ...withoutProbability } = withPaths;
+  const marked = guardedProbability ? probabilityAfter(guardedProbability, report, probabilitySteps) : null;
+  return RunDigest.parse(marked ? { ...withPaths, probability: marked } : withoutProbability);
 }
 
 /** The readiness block before the guard: codes, ids and the texts as the report has them. */

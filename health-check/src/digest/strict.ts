@@ -344,7 +344,8 @@ export function notFigureSpans(text: string, marks: NotFigures[string] | undefin
 
 export function strictShadow(digest: RunDigest, report: BuiltReport, set: FigureSet, named: NamedValues = {}, budgetMs = SHADOW_BUDGET_MS, now: () => number = () => performance.now(), notFigures: NotFigures = {}): StrictShadow {
   const until = now() + budgetMs;
-  const strict = strictDataset(report, set, named);
+  // A stage probability finding is read only where its block is served: one left out moves no shadow (DECISIONS.md 849).
+  const strict = strictDataset(digest.probability ? report : { ...report, probabilityInsights: undefined }, set, named);
   const scopes = new Map<string, FigureSet>();
   const scoped = (sources: string[] | null): FigureSet => {
     if (!sources) return strict;

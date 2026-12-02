@@ -2,9 +2,11 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { checkedDigest, digestDataset, digestTextsAt, marksOf, probabilityDataset, settleProbability, untraced, type CheckedDigest } from "../checked.ts";
 import { saidNumbers } from "../paths.ts";
-import { cutSummary, notStatedKind, unlockOf } from "../probability.ts";
+import { cutSummary, digestProbability, notStatedKind, PROBABILITY_STEPS, probabilityWords, unlockOf, type ProbabilitySteps } from "../probability.ts";
 import { PROBABILITY_RULE } from "../../domains/historic-pipeline/probability/index.ts";
 import { rewordFinding } from "../../engine/automatic-words.ts";
+import { NAMED_VALUES_FILE, NOT_FIGURES_FILE } from "../../engine/named.ts";
+import { textSha256 } from "../../engine/org-words.ts";
 import { buildReport, type BuiltReport, type ReportInput } from "../../narrative/sections.ts";
 import { loadRun } from "../../render/render-run.ts";
 import { MASK } from "../../render/repair.ts";
@@ -13,6 +15,9 @@ import type { Finding } from "../../schemas/index.ts";
 import { runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers } from "../../testing/replay.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
+import { checkSections, decideRelease } from "../../worker/release.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { deals, EARLY, openDeals, probabilityFinding, real, small, USUAL, type Options, type Spec } from "./probability-orgs.ts";
 
 // The digest's probability block (DECISIONS.md 845): the rule's one finding
@@ -24,7 +29,8 @@ import { deals, EARLY, openDeals, probabilityFinding, real, small, USUAL, type O
 // run's stored findings; the rule's own file and tests are unchanged.
 
 const MADE_AT = "2026-12-02T09:00:00.000Z";
-const automatic = loadRun((await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
+const automaticDir = (await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() })).dir;
+const automatic = loadRun(automaticDir);
 const consultant = loadRun((await runFromRecording({ answers: loadAnswers() })).dir);
 type Loaded = typeof automatic;
 
@@ -56,12 +62,10 @@ function assertWellFormed(d: RunDigest): void {
   const p = d.probability;
   if (!p) return;
   for (const t of digestTextsAt(d).filter((x) => x.path.startsWith("probability."))) assert.ok(marksOf(d, t), `${t.path} unmarked`);
-  p.stages.forEach((s, i) => {
+  p.stages.forEach((s) => {
     if (s.sentence === MASK) return void assert.equal(s.figures, undefined);
-    const own = (s.figures ?? []).filter((x) => x.name !== "inNote").map((x) => x.value);
-    assert.deepEqual(saidNumbers(s.sentence, s.orgWords?.sentence?.orgWords ?? []), own, s.sentence);
-    const inNote = (s.figures ?? []).filter((x) => x.name === "inNote").map((x) => x.value);
-    assert.deepEqual(inNote, i === p.stages.length - 1 && p.note && p.note !== MASK ? saidNumbers(p.note, p.orgWords?.note?.orgWords ?? []) : []);
+    // A stage's figures are its own sentence's numbers and nothing else: the note names none (849).
+    assert.deepEqual(saidNumbers(s.sentence, s.orgWords?.sentence?.orgWords ?? []), (s.figures ?? []).map((x) => x.value), s.sentence);
     assert.deepEqual(s.orgWords?.stage, { orgWordsMarked: true, orgWords: [{ start: 0, end: s.stage.length }] });
     assert.equal(s.sentence.slice(0, s.stage.length), s.stage);
   });
@@ -97,6 +101,7 @@ describe("each stage's sentence, cut from the summary with its figures named (DE
     assert.equal(p.recommendation, f.recommendation);
     assert.equal(p.confidence, f.confidence);
     assert.equal(p.findingId, f.id);
+    assert.equal(p.named, 1);
     assert.equal(p.notStated, undefined);
     // The sentences and the note put back together are the summary, word for word.
     assert.equal([...p.stages.map((s) => s.sentence), p.note].join(" "), f.summary);
@@ -127,6 +132,7 @@ describe("each stage's sentence, cut from the summary with its figures named (DE
     const f = probabilityFinding(deals(100, USUAL, 50), { calibration: real, probabilities: { Prospecting: 20, Discovery: 50, Proposal: 50, Negotiation: 80 } });
     const p = served(f, "mixed");
     assert.deepEqual(p.stages.map((s) => [s.stage, s.direction]), [[A, "set_lower"], [D, "set_higher"]]);
+    assert.equal(p.named, 2);
     assert.equal(p.headline!.text, "The probabilities on 2 stages in Salesforce were higher or lower than how often their deals were won");
     assert.equal([...p.stages.map((s) => s.sentence), p.note].join(" "), f.summary);
   });
@@ -165,7 +171,7 @@ describe("each stage's sentence, cut from the summary with its figures named (DE
 
 const UNLOCKS = {
   stages_not_mapped: "Tell us what those stages mean, and your next health check can compare each stage's probability with how often its deals are won.",
-  too_many_open: "This fills in as those deals close.",
+  too_many_open: "This can fill in as those deals close.",
   too_few_won_and_lost: "A stage needs enough deals that reached it and have since closed, some won and some lost. It can fill in as more of them close.",
 };
 const usual = deals(20, USUAL, 12);
@@ -211,7 +217,7 @@ describe("nothing out of line, or not measurable: the engine's reason, its kind,
           assert.equal(made.orgWords?.notMeasurableReason, undefined);
           return;
         }
-        assert.deepEqual([p.stages.length, p.headline, p.note, p.recommendation, p.confidence], [0, undefined, undefined, undefined, undefined]);
+        assert.deepEqual([p.stages.length, p.headline, p.note, p.recommendation, p.confidence, p.named], [0, undefined, undefined, undefined, undefined, undefined]);
         assert.equal(p.notStated!.kind, r.kind);
         assert.match(p.notStated!.reason, r.reason);
         assert.equal(p.notStated!.reason, f.status === "not_measurable" ? f.notMeasurableReason : f.summary);
@@ -321,10 +327,181 @@ describe("only on a check made by code (DECISIONS.md 845)", () => {
       assertWellFormed(c.digest!);
       const p = c.digest!.probability!;
       assert.deepEqual(p.stages.map((s) => [s.stage, s.direction]), [[D, "set_higher"]], what);
-      assert.deepEqual(p.stages[0]!.figures!.map((x) => [x.name, x.value]), [["probability", 90], ["reachedInPeriod", 248], ["open", 11], ["wonShare", 68.8], ["closed", 237], ["ways", 4], ["inNote", 2]], what);
+      assert.deepEqual(p.stages[0]!.figures!.map((x) => [x.name, x.value]), [["probability", 90], ["reachedInPeriod", 248], ["open", 11], ["wonShare", 68.8], ["closed", 237], ["ways", 4]], what);
       // The note carries the run's own notes, a stage the org named among them, marked.
       assert.ok(p.note!.startsWith("This compares each setting"), what);
       assert.deepEqual((p.orgWords?.note?.orgWords ?? []).map((s) => p.note!.slice(s.start, s.end)), ["Qualified"], what);
     }
+  });
+});
+
+// ─── After review (DECISIONS.md 849) ─────────────────────────────────────────
+
+/** The run's release decision as the worker makes it, its fresh row ids apart. */
+function decisionBytes(checked: CheckedDigest, input: ReportInput): string {
+  const r = buildReport(input);
+  checkSections(r, automatic.pseudonyms);
+  const sections = Object.values(r.outputs).flatMap((o) => o.sections);
+  const decided = decideRelease({ runId: "hc-2026-12-02-00000001", sections, checked, findings: input.findings, overall: { score: 60, grade: "C" }, previousScore: null, readsLost: null, now: MADE_AT });
+  return JSON.stringify(decided, (k, v) => (k === "id" && typeof v === "string" && /^[0-9a-f-]{36}$/.test(v) ? "(random)" : v));
+}
+
+describe("a failure in the block never takes the digest down (DECISIONS.md 849)", () => {
+  const two = () => probabilityFinding(deals(100, USUAL, 50), { calibration: real, probabilities: { Prospecting: 20, Discovery: 50, Proposal: 50, Negotiation: 80 } });
+  const input = withOurs(two());
+  const without = check(input, automatic, noBlock);
+
+  /** Left out, one line with a fixed word, and everything byte for byte as with no such finding: the digest, its counts, the hold, the shadow and the release. */
+  function leftOut(t: { mock: { method: (o: Console, m: "warn", f: () => void) => { mock: { calls: Array<{ arguments: unknown[] }> } } } }, where: string, run: () => CheckedDigest): void {
+    const warn = t.mock.method(console, "warn", () => {});
+    const c = run();
+    assert.deepEqual(warn.mock.calls.map((x) => x.arguments), [[`The stage probability block was left out of the digest: ${where}.`]]);
+    assert.ok(c.digest, where);
+    assert.equal(c.digest!.probability, undefined, where);
+    assert.equal(c.held, null, where);
+    assert.equal(JSON.stringify(c), JSON.stringify(without), where);
+    assert.equal(decisionBytes(c, input), decisionBytes(without, input), where);
+  }
+  const steps = (made: ProbabilitySteps["made"], words: ProbabilitySteps["words"] = PROBABILITY_STEPS.words): ProbabilitySteps => ({ made, words });
+
+  test("the reviewer's probe: a finding with no subjects throws in the build, and the block goes, not the digest", (t) => {
+    const poisoned = (i: ReportInput): BuiltReport => ({ ...buildReport(i), probabilityInsights: [{ ...two(), subjects: null as unknown as Finding["subjects"] }] });
+    leftOut(t, "made", () => check(input, automatic, poisoned));
+  });
+
+  const broken: Array<[string, (p: NonNullable<RunDigest["probability"]>) => unknown]> = [
+    ["an empty text", (p) => ({ ...p, headline: { text: "" } })],
+    ["an empty stage sentence", (p) => ({ ...p, stages: p.stages.map((s) => ({ ...s, sentence: "" })) })],
+    ["a span that doesn't fit", (p) => ({ ...p, headline: { ...p.headline!, orgWords: { text: { orgWordsMarked: true, orgWords: [{ start: 0, end: p.headline!.text.length + 5 }] } } } })],
+    ["stages without a headline", (p) => ({ ...p, headline: undefined })],
+    ["a reason beside stages", (p) => ({ ...p, notStated: { kind: "other", reason: "Something." } })],
+    ["a figure the schema doesn't name", (p) => ({ ...p, stages: p.stages.map((s) => ({ ...s, figures: [{ name: "inNote", value: 2 }] })) })],
+  ];
+  for (const [what, breakIt] of broken) {
+    test(`a block made that breaks its schema, ${what}: left out before the guard`, (t) => {
+      leftOut(t, "parse", () => checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, probabilitySteps: steps((r) => breakIt(digestProbability(r)!) as ReturnType<typeof digestProbability>) }));
+    });
+    test(`a block marked that breaks its schema, ${what}: left out after the guard`, (t) => {
+      leftOut(t, "parse", () => checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, probabilitySteps: steps(PROBABILITY_STEPS.made, (after, r) => breakIt(probabilityWords(after, r)) as ReturnType<typeof probabilityWords>) }));
+    });
+  }
+
+  test("a throw in the words step: left out", (t) => {
+    leftOut(t, "words", () => checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, probabilitySteps: steps(PROBABILITY_STEPS.made, () => { throw new TypeError("words"); }) }));
+  });
+
+  test("the synthetic org's own automatic run, its block made in full: released with it, no line logged", (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    const c = check(automatic.input);
+    assert.equal(warn.mock.calls.length, 0);
+    assert.deepEqual([c.held, c.probabilityWithheld, c.digest!.probability!.stages.length], [null, 0, 1]);
+  });
+});
+
+describe("hostile stage names and edge figures, from the review (DECISIONS.md 849)", () => {
+  const TWO = { Prospecting: 20, Discovery: 50, Proposal: 50, Negotiation: 80 };
+  const renames: Array<[string, string]> = [
+    [D, "Prospecting Sent"],
+    [D, "Prospecting is set to 20% in Salesforce. Of the 100 deals"],
+    [A, "Stage 1 (20%) v2.5"],
+    [D, "a.b*(c)?[x] \"q\" 'q' $1 \\d"],
+    [A, "We couldn't check this within groups: x."],
+    [D, "N This compares each setting with what happened to the deals that reached the stage; it doesn't say why they differ."],
+    [A, " is set to 90% in Salesforce."],
+    [D, "Close 1,248 on 3 March 2025"],
+  ];
+  for (const [from, to] of renames) {
+    test(`${from} named ${JSON.stringify(to)}: each sentence under its own stage, with its own figures`, () => {
+      const f = probabilityFinding(deals(100, USUAL, 50), { calibration: real, rename: [from, to], probabilities: { ...TWO, [to]: TWO[from as keyof typeof TWO] } });
+      assert.ok(cutSummary(f), "the cut is exact");
+      const p = served(f, to);
+      assert.deepEqual(p.stages.map((s) => s.stage), from === A ? [to, D] : [A, to]);
+      assert.deepEqual(p.stages.map((s) => s.figures![0]!.value), [20, 80]);
+      assert.equal([...p.stages.map((s) => s.sentence), p.note].join(" "), f.summary);
+      assert.equal(p.named, 2);
+    });
+  }
+
+  for (const probabilities of [{ Prospecting: 0, Discovery: 50, Proposal: 50, Negotiation: 100 }, { Prospecting: 20, Discovery: 50, Proposal: 50, Negotiation: 50 }]) {
+    test(`probabilities ${JSON.stringify(probabilities)}: served, each figure its sentence's own`, () => {
+      const p = served(probabilityFinding(deals(100, USUAL, 50), { calibration: real, probabilities }), JSON.stringify(probabilities));
+      assert.ok(p.stages.length >= 1);
+    });
+  }
+
+  test("1,248 deals with some still open: served, each figure its sentence's own", () => {
+    const p = served(probabilityFinding([...deals(1248, USUAL, 624), ...openDeals(3, EARLY)], { calibration: real, probabilities: TWO }), "1248");
+    assert.deepEqual(p.stages.map((s) => s.figures!.map((x) => x.value)), [[20, 1251, 3, 50, 1248], [80, 1251, 3, 50, 1248]]);
+  });
+});
+
+describe("what vouches for the numbers, said plainly (DECISIONS.md 849)", () => {
+  test("the live check can't catch a wrong number in the block; the sentence's own figures do, before the guard", () => {
+    const input = withOurs(probabilityFinding(deals(100, USUAL, 66), { calibration: real, probabilities: SET }));
+    const report = buildReport(input);
+    const set = probabilityDataset(report, digestDataset(report, automatic.pseudonyms));
+    const c = check(input);
+    const said = c.digest!.probability!.stages[0]!.sentence;
+    assert.match(said, /^Negotiation is set to 90% in Salesforce\. Of the 100 /);
+    // After the build, a number changed to another the finding says passes the live check: the finding's own summary is in the set (758).
+    const d = structuredClone(c.digest!);
+    d.probability!.stages[0]!.sentence = said.replace("is set to 90%", "is set to 66%");
+    assert.equal(settleProbability(d, set).withheld, 0);
+    // The same change in the finding, its marks current, never names a figure: unmarked, so withheld, and the run not held.
+    const f = buildReport(input).probabilityInsights![0]!;
+    const summary = f.summary.replace("is set to 90%", "is set to 66%");
+    const wrong = { ...f, summary, orgWords: { ...f.orgWords!, summary: { ...f.orgWords!.summary!, textSha256: textSha256(summary) } } };
+    const w = check(withOurs(wrong));
+    assert.deepEqual([w.digest!.probability!.stages[0]!.sentence, w.digest!.probability!.stages[0]!.figures, w.probabilityWithheld, w.held], [MASK, undefined, 1, null]);
+  });
+
+  test("the strict shadow of the synthetic org's run, with its named values: this rule's only untraced figures are the period's two dates", () => {
+    const read = (file: string) => (existsSync(join(automaticDir, file)) ? JSON.parse(readFileSync(join(automaticDir, file), "utf8")) : {});
+    const c = checkedDigest({ input: automatic.input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, named: read(NAMED_VALUES_FILE), notFigures: read(NOT_FIGURES_FILE) });
+    assert.ok(c.strictShadow?.ok);
+    const ours = c.strictShadow.ok ? c.strictShadow.shadow.figures.filter((x) => x.ruleId === PROBABILITY_RULE) : [];
+    assert.deepEqual(ours, [
+      { ruleId: PROBABILITY_RULE, kind: "other", figure: "5 November 2024" },
+      { ruleId: PROBABILITY_RULE, kind: "other", figure: "17 September 2026" },
+    ]);
+  });
+});
+
+describe("the note names no figure, and \"named\" says how many stages (DECISIONS.md 849)", () => {
+  test("the reviewer's probe: a note that fails is withheld whole, and no stage carries a figure from it", () => {
+    const report = buildReport(automatic.input);
+    const c = check(automatic.input);
+    const before = c.digest!.probability!;
+    assert.match(before.note!, / 2 record types/);
+    assert.deepEqual(before.stages.at(-1)!.figures!.map((x) => x.value), saidNumbers(before.stages.at(-1)!.sentence, before.stages.at(-1)!.orgWords!.sentence!.orgWords));
+    const d = structuredClone(c.digest!);
+    d.probability!.note = d.probability!.note!.replace("2 record types", "98765 record types");
+    const r = settleProbability(d, probabilityDataset(report, digestDataset(report, automatic.pseudonyms)));
+    assert.equal(r.withheld, 1);
+    assert.equal(r.digest.probability!.note, MASK);
+    assert.deepEqual(r.digest.probability!.orgWords?.note, { orgWordsMarked: true, orgWords: [] });
+    // The stages, their sentences and figures, exactly as before: nothing hung on the note.
+    assert.deepEqual(r.digest.probability!.stages, before.stages);
+  });
+
+  test("a note the guard rewrote is served unmarked, so withheld whole; the stages and their figures stand", () => {
+    const report = buildReport(automatic.input);
+    const made = digestProbability(report)!;
+    const after = probabilityWords({ ...made, note: `${made.note!} Again.` }, report);
+    assert.equal(after.orgWords?.note, undefined);
+    assert.deepEqual(after.stages.map((s) => s.figures), probabilityWords(made, report).stages.map((s) => s.figures));
+  });
+
+  test("when the cut fails and one unmarked entry is served, named still says how many stages the rule named", () => {
+    const f = probabilityFinding(deals(100, USUAL, 50), { calibration: real, probabilities: { Prospecting: 20, Discovery: 50, Proposal: 50, Negotiation: 80 } });
+    const stale = { ...f, orgWords: { ...f.orgWords!, summary: { ...f.orgWords!.summary!, textSha256: "0".repeat(64) } } };
+    assert.equal(cutSummary(stale), null);
+    const c = check(withOurs(stale));
+    const p = c.digest!.probability!;
+    assert.deepEqual([p.stages.length, p.stages[0]!.sentence, p.named, c.held], [1, MASK, 2, null]);
+  });
+
+  test("the synthetic org's block names its one stage", () => {
+    assert.equal(check(automatic.input).digest!.probability!.named, 1);
   });
 });

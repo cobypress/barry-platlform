@@ -1,6 +1,6 @@
 import { said, spansIfCurrent, type MarkedSentence } from "../engine/org-words.ts";
 import type { BuiltReport } from "../narrative/sections.ts";
-import { NAMED_PEOPLE_SENTENCE, PROBABILITY_NOT_STATED, type DigestProbability, type DigestProbabilityStage, type PROBABILITY_FIGURES, type SentenceOrgWords } from "../schemas/digest.ts";
+import { DigestProbability, NAMED_PEOPLE_SENTENCE, PROBABILITY_NOT_STATED, type DigestProbabilityStage, type PROBABILITY_FIGURES, type SentenceOrgWords } from "../schemas/digest.ts";
 import { checkedByCode, type Finding } from "../schemas/index.ts";
 import { saidNumbers } from "./paths.ts";
 
@@ -149,7 +149,7 @@ export function notStatedKind(text: string): NotStatedKind {
  */
 const UNLOCK_LINES: Partial<Record<NotStatedKind, string>> = {
   stages_not_mapped: "Tell us what those stages mean, and your next health check can compare each stage's probability with how often its deals are won.",
-  too_many_open: "This fills in as those deals close.",
+  too_many_open: "This can fill in as those deals close.",
   too_few_won_and_lost: "A stage needs enough deals that reached it and have since closed, some won and some lost. It can fill in as more of them close.",
 };
 export function unlockOf(kind: NotStatedKind, reason: string): string | undefined {
@@ -169,6 +169,7 @@ type MadeBlock = {
   findingId: string;
   confidence?: "high" | "medium" | "low";
   stages: MadeStage[];
+  named?: number;
   headline?: Made;
   note?: Made;
   recommendation?: Made;
@@ -184,14 +185,13 @@ function madeStages(f: Finding): { stages: MadeStage[]; note?: Made } | null {
     if (!labels[0] || !direction) return null;
     return { stages: [{ stage: { stage: labels[0], direction, sentence: f.summary }, words: { stage: { text: labels[0], marks: stageWords(labels[0]) }, sentence: { text: f.summary, marks: undefined } } }] };
   }
-  const noteFigures = saidNumbers(cut.note.text, cut.note.spans).map((value): Figure => ({ name: "inNote", value }));
   const stages = cut.sentences.map((s, i): MadeStage | null => {
     const direction = directionOf(f, i);
     if (!direction) return null;
     const figures = stageFigures(f, i, s);
-    const withNote = figures && i === cut.sentences.length - 1 ? [...figures, ...noteFigures] : figures;
     return {
-      stage: { stage: labels[i]!, direction, sentence: s.text, ...(withNote ? { figures: withNote } : {}) },
+      // The note names no figure: it is served as text with its marks, or withheld whole (849).
+      stage: { stage: labels[i]!, direction, sentence: s.text, ...(figures ? { figures } : {}) },
       // A sentence whose numbers can't each be named is never served as if they were: unmarked, so withheld (845).
       words: { stage: { text: labels[i]!, marks: stageWords(labels[i]!) }, sentence: { text: s.text, marks: figures ? asMarks(s.spans) : undefined } },
     };
@@ -207,10 +207,13 @@ function made(report: BuiltReport): MadeBlock | null {
   if (f.status === "issue") {
     const m = madeStages(f);
     if (!m) return null;
+    const named = f.facts.named;
     return {
       findingId: f.id,
       confidence: f.confidence,
       stages: m.stages,
+      // How many stages the rule named, whether or not the cut held (849).
+      ...(named !== undefined && Number.isInteger(named) && named >= 0 ? { named } : {}),
       headline: { text: f.title, marks: marked(f.title, f.orgWords?.title) },
       ...(m.note ? { note: m.note } : {}),
       recommendation: { text: f.recommendation, marks: marked(f.recommendation, f.orgWords?.recommendation) },
@@ -233,6 +236,7 @@ export function digestProbability(report: BuiltReport): DigestProbability | null
     findingId: m.findingId,
     ...(m.confidence ? { confidence: m.confidence } : {}),
     stages: m.stages.map((s) => s.stage),
+    ...(m.named !== undefined ? { named: m.named } : {}),
     ...(m.headline ? { headline: { text: m.headline.text } } : {}),
     ...(m.note ? { note: m.note.text } : {}),
     ...(m.recommendation ? { recommendation: m.recommendation.text } : {}),
@@ -272,6 +276,43 @@ export function probabilityWords(after: DigestProbability, report: BuiltReport):
     return { ...after.notStated, ...(Object.keys(o).length ? { orgWords: o } : {}) };
   })();
   return { ...after, stages, ...(headline ? { headline } : {}), ...(Object.keys(own).length ? { orgWords: own } : {}), ...(notStated ? { notStated } : {}) };
+}
+
+/** How the block is made and marked: the engine's own, unless a test says otherwise. */
+export type ProbabilitySteps = { made: typeof digestProbability; words: typeof probabilityWords };
+export const PROBABILITY_STEPS: ProbabilitySteps = { made: digestProbability, words: probabilityWords };
+
+/**
+ * A block that can't be made, or breaks its own schema, is left out (DECISIONS.md
+ * 849): one line with a fixed word for where it failed and nothing from the
+ * run, and the digest is the one made with no such finding. A new block is never
+ * what costs a run its digest or holds it.
+ */
+export function leftOut(where: "made" | "words" | "parse" | "settle"): null {
+  console.warn(`The stage probability block was left out of the digest: ${where}.`);
+  return null;
+}
+
+/** The block before the guard, caught and parsed apart from the digest. */
+export function probabilityBefore(report: BuiltReport, steps: ProbabilitySteps = PROBABILITY_STEPS): DigestProbability | null {
+  let block: DigestProbability | null;
+  try {
+    block = steps.made(report);
+  } catch {
+    return leftOut("made");
+  }
+  return block === null || DigestProbability.safeParse(block).success ? block : leftOut("parse");
+}
+
+/** The block after the guard, its texts marked, caught and parsed apart from the digest. */
+export function probabilityAfter(after: DigestProbability, report: BuiltReport, steps: ProbabilitySteps = PROBABILITY_STEPS): DigestProbability | null {
+  let block: DigestProbability;
+  try {
+    block = steps.words(after, report);
+  } catch {
+    return leftOut("words");
+  }
+  return DigestProbability.safeParse(block).success ? block : leftOut("parse");
 }
 
 /** The block's ids and codes by full path, never by a key's name (as the paths block's, 758): the guard and the checker skip them. */
