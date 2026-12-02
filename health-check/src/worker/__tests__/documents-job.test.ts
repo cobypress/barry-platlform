@@ -762,7 +762,7 @@ describe("what a customer reads", () => {
     const { plainWords } = await import("../../render/format.ts");
     assert.equal(plainWords("0 closed deals is below the calibrated minimum of 20."), "There are no closed deals yet, and we need at least 20 for a reliable figure.");
     assert.equal(plainWords("12 closed deals is below the calibrated minimum of 20."), "12 closed deals is fewer than the 20 we need for a reliable figure.");
-    assert.equal(plainWords("ForecastingType isn't available in this org, or to the connected user."), "Forecasting isn't switched on in this org.");
+    assert.equal(plainWords("ForecastingType isn't available in this org, or to the connected user."), "Forecasting isn't switched on in this org, or the access we were given doesn't include it.");
     assert.equal(plainWords("None of the 0 dashboards run as an inactive user."), "There are no dashboards.");
     assert.equal(plainWords("All 0 active flows that write data have fault paths."), "There are no active flows that write data.");
     assert.equal(plainWords("None of the 3 personal accounts made 5 or more API logins."), "None of the 3 personal accounts made 5 or more API logins.");

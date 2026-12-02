@@ -120,9 +120,14 @@ const PLAIN: Array<[RegExp, string | ((...groups: string[]) => string)]> = [
   [/\bThe calibration\b/g, "What we agreed with you"],
   [/\bthe calibration\b/g, "what we agreed with you"],
   [/\bcalibrated /g, ""],
-  [/,? or (?:to )?the connected user(?: can't see it)?/g, ""],
+  // A refusal says no more than Salesforce did: it won't say whether a thing is
+  // missing or hidden, so neither do we (DECISIONS.md 829). The engine's own
+  // sentences stay as they are, because rules know a refusal by them.
+  [/ isn't available in this org, or to the connected user/g, " can't be read through Salesforce's API in this org"],
+  [/ForecastingType can't be read through Salesforce's API in this org\./g, "Forecasting isn't switched on in this org, or the access we were given doesn't include it."],
+  [/, or the connected user may not have access to (it|them)/g, ", or the access we were given may not include $1"],
+  [/isn't switched on in this org, or the connected user can't see it/g, "isn't switched on in this org, or the access we were given doesn't include it"],
   [/(Private reports) the connected user can't see/g, "$1 kept by individual users"],
-  [/ForecastingType isn't available in this org\./g, "Forecasting isn't switched on in this org."],
   [/OpportunityHistory has no rows\./g, "There's no stage history for your deals yet."],
   [/Every check in this domain was not measurable \(\d+ rules\)\./g, "We couldn't measure this area."],
   [/No check in this domain produced a result\./g, "We couldn't assess this area."],
