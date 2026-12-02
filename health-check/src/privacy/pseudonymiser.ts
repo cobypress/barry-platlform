@@ -89,8 +89,12 @@ function isScrubbable(alias: string): boolean {
 
 // A name of two or more words joined in an API name, a path or a URL
 // (DECISIONS.md 824): Jane_Doe, Jane-Doe, Jane.Doe, Jane+Doe, Jane%20Doe,
-// "Doe, Jane" or JaneDoe. Spaces are the whole-name step's.
+// "Doe, Jane" or JaneDoe. In the name's own order a space joins too
+// (DECISIONS.md 825): "Jane Doe_Report", which the whole-name step leaves
+// because an underscore follows. Never the other way round with a space, which
+// would read a user called "Will Field" in "the field will".
 const JOIN = String.raw`(?:[_\-.+]|%20|, |)`;
+const JOIN_IN_ORDER = String.raw`(?:[_\-.+]|%20|, |\s+|)`;
 // Where a joined name may start or end: next to anything but a letter, so
 // Jane_Doe_Sync and x_Jane_Doe, or where the case turns from lower to upper, so
 // xJaneDoe and JaneDoeSync, but never Jane_Doering or Janet_Doe. Never inside a
@@ -99,15 +103,15 @@ const CAMEL = String.raw`(?<=(?-i:\p{Ll}))(?=(?-i:\p{Lu}))`;
 const JOINED_START = String.raw`(?<!\[\[(?:[a-z]+:)?)(?:(?<!\p{L})|${CAMEL})`;
 const JOINED_END = String.raw`(?:(?!\p{L})|${CAMEL})`;
 
-/** A multi-word name's joined forms, each its words in order, lower-cased: as written, and a two-word name's the other way round too. */
-function joinedForms(alias: string): string[][] {
+/** A multi-word name's joined forms, lower-cased: its words in order, and a two-word name's the other way round too. */
+function joinedForms(alias: string): Array<{ words: string[]; inOrder: boolean }> {
   const words = alias.trim().toLowerCase().split(/\s+/);
   if (words.length < 2) return [];
-  return words.length === 2 ? [words, [words[1]!, words[0]!]] : [words];
+  return [{ words, inOrder: true }, ...(words.length === 2 ? [{ words: [words[1]!, words[0]!], inOrder: false }] : [])];
 }
 
 /** Each name's forms as a tree of characters, a join between words, and where a name ends (its token). */
-type Trie = { next: Map<string, Trie>; joined?: Trie; ends?: string };
+type Trie = { next: Map<string, Trie>; inOrder?: Trie; joined?: Trie; ends?: string };
 
 /**
  * The tree as a regex source. One tree, not a list of names: a list of
@@ -117,6 +121,7 @@ type Trie = { next: Map<string, Trie>; joined?: Trie; ends?: string };
  */
 function trieSource(node: Trie): string {
   const ways = [...node.next].map(([ch, child]) => escapeRegex(ch) + trieSource(child));
+  if (node.inOrder) ways.push(JOIN_IN_ORDER + trieSource(node.inOrder));
   if (node.joined) ways.push(JOIN + trieSource(node.joined));
   if (node.ends !== undefined) ways.push("");
   return ways.length === 1 ? ways[0]! : `(?:${ways.join("|")})`;
@@ -133,11 +138,13 @@ function tokenOf(node: Trie, text: string, at: number): string | undefined {
     const found = child && tokenOf(child, text, at + ch.length);
     if (found) return found;
   }
-  if (!node.joined) return undefined;
-  for (const sep of SEPARATORS) {
-    if (!text.startsWith(sep, at)) continue;
-    const found = tokenOf(node.joined, text, at + sep.length);
-    if (found) return found;
+  for (const [edge, seps] of [[node.inOrder, [/^\s+/.exec(text.slice(at))?.[0] ?? "", ...SEPARATORS]], [node.joined, SEPARATORS]] as const) {
+    if (!edge) continue;
+    for (const sep of seps) {
+      if (!text.startsWith(sep, at)) continue;
+      const found = tokenOf(edge, text, at + sep.length);
+      if (found) return found;
+    }
   }
   return undefined;
 }
@@ -229,14 +236,14 @@ export class Pseudonymiser {
    */
   #compileJoined(): readonly [RegExp, (match: string) => string] | null {
     const root: Trie = { next: new Map() };
-    const forms: Array<{ words: string[]; token: string }> = [];
+    const forms: Array<{ words: string[]; inOrder: boolean; token: string }> = [];
     for (const entry of this.#byId.values()) {
       for (const alias of entry.aliases) {
         if (!isScrubbable(alias) || alias.includes("@")) continue;
-        for (const words of joinedForms(alias)) {
+        for (const { words, inOrder } of joinedForms(alias)) {
           let node = root;
           words.forEach((word, i) => {
-            if (i > 0) node = node.joined ??= { next: new Map() };
+            if (i > 0) node = inOrder ? (node.inOrder ??= { next: new Map() }) : (node.joined ??= { next: new Map() });
             for (const ch of word) {
               let child = node.next.get(ch);
               if (!child) node.next.set(ch, (child = { next: new Map() }));
@@ -245,13 +252,13 @@ export class Pseudonymiser {
           });
           // The same words for two people: the first labelled keeps them.
           node.ends ??= entry.token;
-          forms.push({ words, token: entry.token });
+          forms.push({ words, inOrder, token: entry.token });
         }
       }
     }
     if (forms.length === 0) return null;
     const pattern = new RegExp(`${JOINED_START}${trieSource(root)}${JOINED_END}`, "giu");
-    const slow = (match: string): string | undefined => forms.find((f) => new RegExp(`^${f.words.map(escapeRegex).join(JOIN)}$`, "iu").test(match))?.token;
+    const slow = (match: string): string | undefined => forms.find((f) => new RegExp(`^${f.words.map(escapeRegex).join(f.inOrder ? JOIN_IN_ORDER : JOIN)}$`, "iu").test(match))?.token;
     // Neither can fail on a match the pattern made; the last resort is a token too, never the name.
     return [pattern, (match) => tokenOf(root, match, 0) ?? slow(match) ?? forms[0]!.token] as const;
   }
