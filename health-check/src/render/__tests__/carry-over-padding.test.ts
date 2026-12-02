@@ -1133,7 +1133,8 @@ describe("the decks: no slide holds only its heading, and every word prints once
     // At 0bb998e: 119 slides built, 200 added (the limit), 185 holding only "Roadmap / Days 1 to 30: Stabilise, continued".
     const result = await carried(fullReportHtml(lengthened(200, false), pseudonyms));
     assertHolds("the session 34 deck", result);
-    assert.deepEqual({ added: result.added, pages: result.pages }, { added: 15, pages: 119 + 15 });
+    // 16 since decision 841 lengthened the plan lines (each action's difficulty beside its owner).
+    assert.deepEqual({ added: result.added, pages: result.pages }, { added: 16, pages: 119 + 16 });
   });
 
   for (const extra of [170, 185, 200, 205, 215, 230]) {

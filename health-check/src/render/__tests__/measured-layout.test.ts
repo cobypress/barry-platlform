@@ -984,7 +984,9 @@ describe("the full report's money fits its slides, two at most", () => {
     // Cloud's 40 added lines, so its second money slide now fits under the ceiling and is kept.
     // Since decision 781: Sales Cloud's second money slide fits too, and Sales and Service Cloud, with the case status
     // paths' checks, builds a step less dense with its money added up on one slide.
-    for (const [[name, options], step, slides, moneySlides] of [[SAMPLES[0]!, 8, 120, 2], [SAMPLES[1]!, 8, 130, 1]] as const) {
+    // Decision 841 lengthened the plan lines (each action's difficulty beside its owner): Sales Cloud, at its
+    // ceiling, builds a step denser.
+    for (const [[name, options], step, slides, moneySlides] of [[SAMPLES[0]!, 9, 120, 2], [SAMPLES[1]!, 8, 130, 1]] as const) {
       const { input, names } = await sampleOf(options);
       const report = buildReport({ ...withMoneyLines(input, 40, 16, (i) => 900 + 470 * i), survey: syntheticSurvey(12) });
       const counts = slideCounts(report, names);
@@ -1338,8 +1340,9 @@ describe("a money line's tag is counted as wide as the tag it prints (DECISIONS.
     const BEFORE: Record<string, string[]> = {
       [SAMPLES[0]![0]]: ["9968589c5eb97f9f", "cb833095fd790ec5", "99cef2715041c66d", "ae88920b8dcae509", "2e5ec0cd4824bc24"],
       [SAMPLES[1]![0]]: ["1a37d73930ee55fb", "19e77c8505b81a48", "c0bd2d39e9d0235c", "0968deb16cbe8725", "176506c32b8dffa8"],
-      [SAMPLES[2]![0]]: ["f3711838ef94eefe", "868aed07bf9e384c", "14fcf3cebd9b0e58", "c247dd667e10a59b", "9ea42b4d0f57d45d"],
-      [SAMPLES[3]![0]]: ["995a7b645f2d2dc0", "df02a3f2042f49d6", "8672b7b3e75fcac2", "989595373d9f6c94", "664e218394e2728d"],
+      // Decision 841 lengthened the plan lines: these two samples' plans run onto a second page, with the quick wins it has room for.
+      [SAMPLES[2]![0]]: ["4ca0760616c5e151", "868aed07bf9e384c", "070ca9233502a22d", "c247dd667e10a59b", "9ea42b4d0f57d45d"],
+      [SAMPLES[3]![0]]: ["3ab2559e17709617", "caa364799d116f69", "233bb146e2cf16bf", "20c10ad828ce3726", "852b8f860d141b3d"],
       [SAMPLES[4]![0]]: ["545cc2b24362cf85", "f3d0cda1d25d7ae2", "7f359a5916623695", "83dd89c499ed56a7", "81647e8ca5017679"],
     };
     const lists: Record<string, string[]> = {};
