@@ -71,16 +71,22 @@ const firstSentence = (text: string): string => /^.*?[.!?](?=\s|$)/.exec(text)?.
 /**
  * What to do first, as much of it as fits beside what good looks like: the
  * full recommendations, else each one's first sentence, else fewer of them.
- * The issue pages that follow have every recommendation in full.
+ * The issue pages that follow have every recommendation in full. Which
+ * recommendations, and their order, come from the team-level words, the first
+ * finding of each; what is printed is that finding's recommendation as stored
+ * (DECISIONS.md 830), and what is measured is what is printed, a person's
+ * name in place of their token (DECISIONS.md 837).
  */
-function firstSteps(issues: Finding[], good: string[], note: string | null): string[] {
+function firstSteps(issues: Finding[], good: string[], note: string | null, said: (f: Finding) => string = (f) => f.recommendation, measure: (text: string) => string = (t) => t): string[] {
   const height = (texts: string[], chars: number, line: number): number => texts.reduce((sum, t) => sum + estimateLines(t, chars) * line + 3, 0);
   // The note about checks that couldn't be measured sits at the panel's foot, so it takes room too (night 3 scale test).
   const room = PANEL_BUDGET - (good.length ? 22 + height(good, GOOD_CHARS, 16.3) : 0) - (note ? 6 + height([note], NOTE_CHARS, 18.2) : 0);
   // Several issues can share a recommendation; it's said once.
-  const full = [...new Set(issues.map((f) => f.recommendation))].slice(0, FIRST_STEPS);
-  for (const steps of [full, full.map(firstSentence), full.slice(0, 2).map(firstSentence)]) if (height(steps, STEP_CHARS, 17.2) <= room) return steps;
-  return full.slice(0, 1).map(firstSentence);
+  // The first finding of each, as before 830's `new Set` kept the first: a Map built from pairs keeps the last.
+  const firsts = issues.filter((f, i) => issues.findIndex((x) => x.recommendation === f.recommendation) === i).slice(0, FIRST_STEPS);
+  const printed = firsts.map(said);
+  for (const steps of [printed, printed.map(firstSentence), printed.slice(0, 2).map(firstSentence)]) if (height(steps.map(measure), STEP_CHARS, 17.2) <= room) return steps;
+  return printed.slice(0, 1).map(firstSentence);
 }
 
 /** Every count an area's chapter slide shows, for the number check. */
@@ -115,9 +121,9 @@ export function chapterSlide(r: Render, report: BuiltReport, domain: string): st
   const cap = listCap([passed, broken, belowPar]);
   const left = [
     // A passed check is listed by its title, which names what was checked, so the heading says it was fine.
-    passed.length ? `<h3>Checked and fine</h3>${list(r, passed.slice(0, cap), passed.length - cap, (f) => r.t(f.title), "in the raw notes")}` : "",
-    broken.length ? `<h3>What's broken</h3>${list(r, broken.slice(0, cap), broken.length - cap, (f) => r.t(f.title), "on the pages that follow")}` : "",
-    belowPar.length ? `<h3>What's below par</h3>${list(r, belowPar.slice(0, cap), belowPar.length - cap, (f) => r.t(f.title), "on the pages that follow")}` : "",
+    passed.length ? `<h3>Checked and fine</h3>${list(r, passed.slice(0, cap), passed.length - cap, (f) => r.t(r.named(f).title), "in the raw notes")}` : "",
+    broken.length ? `<h3>What's broken</h3>${list(r, broken.slice(0, cap), broken.length - cap, (f) => r.t(r.named(f).title), "on the pages that follow")}` : "",
+    belowPar.length ? `<h3>What's below par</h3>${list(r, belowPar.slice(0, cap), belowPar.length - cap, (f) => r.t(r.named(f).title), "on the pages that follow")}` : "",
   ].join("");
 
   const good = practiceFor(domain).slice(0, PRACTICE_ON_SLIDE);
@@ -125,7 +131,7 @@ export function chapterSlide(r: Render, report: BuiltReport, domain: string): st
   // By kind where any of them isn't simply unreadable (DECISIONS.md 627).
   const kinds = noteCounts(open);
   const note = open.length && !isThinData(report.teamFindings) ? `${open.length} more ${open.length === 1 ? "check" : "checks"} couldn't be measured here${kinds ? `: ${kinds}` : ""}. The appendix says why.` : null;
-  const steps = firstSteps(issues, good.map((p) => `${p.text} ${sourceLabel(p)}`), note);
+  const steps = firstSteps(issues, good.map((p) => `${p.text} ${sourceLabel(p)}`), note, (f) => r.named(f).recommendation, r.measure);
   const right = [
     `<h3>What it costs</h3><p>${worth > 0 ? r.t(`About ${compactMoney(worth, report.value.currency)} of the money page's total: a share of the figures that follow.`) : r.t(noMoneyReason(report.value, own, new Set(own.map((f) => f.id))) ?? "We haven't put a money figure on these. They matter for the risk they carry.")}</p>`,
     steps.length ? `<h3>What to do first</h3><ul>${steps.map((text) => `<li>${r.t(text)}</li>`).join("")}</ul>` : "",

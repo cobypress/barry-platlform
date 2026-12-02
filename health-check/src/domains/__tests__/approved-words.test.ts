@@ -240,18 +240,18 @@ describe("the For review sheet's owner and line (decision 782)", () => {
   const cells = (sheet: string) => [...sheet.matchAll(/<t(?: [^>]*)?>([^<]*)<\/t>/g)].map((m) => m[1]!.replace(/&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
   const owned = lists.reviews![0]!.rows.filter((r) => r.ownerId && lists.users[r.ownerId]?.name && lists.users[r.ownerId]?.role);
 
-  test("an owner is given by role, never by name, without consent; by name with it", () => {
+  test("an owner is given by name, with consent recorded or without it (DECISIONS.md 830)", () => {
     assert.ok(owned.length > 0, "a reviewed deal with a named owner who has a role");
     const sheet = (consent: boolean) => sheetsOf(buildWorkbook(withConsent(consent), loaded.pseudonyms, lists).bytes)[FOR_REVIEW_SHEET]!;
     const without = sheet(false);
     const withIt = sheet(true);
     for (const r of owned) {
       const u = lists.users[r.ownerId!]!;
-      assert.ok(!cells(without).includes(u.name) && !without.includes(xml(u.name)), `no name without consent: ${u.name}`);
-      assert.ok(cells(without).includes(u.role!), u.role!);
+      assert.ok(cells(without).includes(u.name), `named without consent: ${u.name}`);
       assert.ok(cells(withIt).includes(u.name), `named with consent: ${u.name}`);
     }
-    assert.ok(cells(without).includes("Owner's role"));
+    assert.ok(cells(without).includes("Owner") && !cells(without).includes("Owner's role"));
+    assert.equal(without, withIt, "namedRepConsent decides nothing");
   });
 
   test("the line is scrubbed in the run folder and its words restored on the sheet", () => {

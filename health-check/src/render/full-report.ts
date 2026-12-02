@@ -7,8 +7,8 @@ import { orderFromOrg } from "../connect/auto-calibration.ts";
 import { currencyStanding } from "../engine/currency.ts";
 import { averageBeside, averageBracket, averageFigure } from "../domains/average.ts";
 import { ORDER_UNCONFIRMED } from "../domains/historic-pipeline/cohort.ts";
-import { currentBody, TOP_ISSUE_COUNT, type BuiltOutput, type BuiltReport } from "../narrative/sections.ts";
-import { VERDICT_WORDS, type ReadinessVerdict } from "../narrative/readiness.ts";
+import { currentBody, namedOf, TOP_ISSUE_COUNT, type BuiltOutput, type BuiltReport } from "../narrative/sections.ts";
+import { inSentence, VERDICT_WORDS, type Readiness, type ReadinessVerdict } from "../narrative/readiness.ts";
 import { byKind, hasKinds, KIND_HEADINGS, kindOf, noteCounts } from "../narrative/unmeasured.ts";
 import { areasOf, buildPlan, domainLabel, isSetupReview, issuesOf, isThinData, isUnpricedSaving, QUICK_WINS_HEADING, QUICK_WINS_NAME, recordAreasLine, scorecard, thinDataLine, topIssues, UNPRICED, verdictOf } from "../narrative/select.ts";
 import type { CustomerWords, Pseudonymiser } from "../privacy/pseudonymiser.ts";
@@ -208,7 +208,7 @@ const NOTE_CHARS = 54;
 function panelNote(r: Render, f: Finding, amount: string, note: string): string {
   const lines = f.value.kind === "not_sized" ? [f.value.reason] : f.value.assumptions;
   const fixed = 34 + 20 + 26 * wrappedLines(amount, 36) + 36 + 26 * wrappedLines(f.owner, 36) + (f.dependencies.length ? 36 + NOTE_LINE * wrappedLines(f.dependencies.join("; "), NOTE_CHARS) : 0);
-  const room = Math.floor((PANEL_SPACE - TITLE_LINE * (wrappedLines(f.title, TITLE_CHARS) - 1) - fixed) / NOTE_LINE);
+  const room = Math.floor((PANEL_SPACE - TITLE_LINE * (wrappedLines(r.measured(f).title, TITLE_CHARS) - 1) - fixed) / NOTE_LINE);
   // Measured as printed: "31 Oct 2024" is longer than its ISO date.
   const used = (kept: string[]): number => wrappedLines(ukDates(sentence(kept.join(". "))), NOTE_CHARS);
   if (used(lines) <= room) return note;
@@ -228,22 +228,25 @@ function issueSlide(r: Render, label: string, f: Finding, causeOf: CauseOf = noC
   const note = panelNote(r, f, value.amount, value.note);
   const meta = `<div class="meta">${severityChip(f)}<span>Confidence ${f.confidence}</span>${difficultySpan(f)}</div>`;
   return {
-    html: `<div class="eyebrow">${r.t(label)}</div><h2>${r.t(f.title)}</h2>${meta}<div class="columns" style="margin-top:14px"><div><p>${r.t(f.summary)}</p>${f.recommendation ? `<p style="margin-top:12px"><strong>What to do:</strong> ${r.t(f.recommendation)}</p>` : ""}${causeLine(r, causeOf(f))}</div><div class="panel"><h3>Value</h3><p><strong>${value.amount}</strong>${r.ref(f.id)}</p><p class="note">${note}</p><h3>Owner</h3><p>${r.t(f.owner)}</p>${f.dependencies.length ? `<h3>Depends on</h3><p class="note">${r.t(f.dependencies.join("; "))}</p>` : ""}</div></div>`,
+    html: `<div class="eyebrow">${r.t(label)}</div><h2>${r.t(r.named(f).title)}</h2>${meta}<div class="columns" style="margin-top:14px"><div><p>${r.t(r.named(f).summary)}</p>${f.recommendation ? `<p style="margin-top:12px"><strong>What to do:</strong> ${r.t(r.named(f).recommendation)}</p>` : ""}${causeLine(r, causeOf(f))}</div><div class="panel"><h3>Value</h3><p><strong>${value.amount}</strong>${r.ref(f.id)}</p><p class="note">${note}</p><h3>Owner</h3><p>${r.t(f.owner)}</p>${f.dependencies.length ? `<h3>Depends on</h3><p class="note">${r.t(f.dependencies.join("; "))}</p>` : ""}</div></div>`,
   };
 }
 
-function cardHeight(f: Finding, causeOf: CauseOf = noCause): number {
-  const cause = causeOf(f);
+// Every card is measured on its words as printed, a person's name in place of their token (DECISIONS.md 837).
+function cardHeight(r: Render, given: Finding, causeOf: CauseOf = noCause): number {
+  const f = r.measured(given);
+  const cause = causeOf(given);
   return 84 + 24 * estimateLines(f.title, CARD_CHARS) + 24 * estimateLines(f.summary, CARD_CHARS) + 24 * estimateLines(`What to do: ${f.recommendation}`, CARD_CHARS) + (cause ? 8 + 18 * estimateLines(cause, CAUSE_CHARS) : 0);
 }
 
-function smallCardHeight(f: Finding, causeOf: CauseOf = noCause): number {
-  const cause = causeOf(f);
+function smallCardHeight(r: Render, given: Finding, causeOf: CauseOf = noCause): number {
+  const f = r.measured(given);
+  const cause = causeOf(given);
   return 62 + 19 * estimateLines(f.title, SMALL_CARD_CHARS - 8) + 19 * estimateLines(f.summary, SMALL_CARD_CHARS) + 19 * estimateLines(`What to do: ${f.recommendation}`, SMALL_CARD_CHARS) + (cause ? 6 + 15 * estimateLines(cause, SMALL_CAUSE_CHARS) : 0);
 }
 
 function card(r: Render, f: Finding, causeOf: CauseOf = noCause): string {
-  return `<article class="card"><div class="meta">${severityChip(f)}${difficultySpan(f)}<span class="amount">${valueText(r, f).amount}</span>${r.ref(f.id)}</div><h3>${r.t(f.title)}</h3><p>${r.t(f.summary)}</p><p><strong>What to do:</strong> ${r.t(f.recommendation)}</p>${causeLine(r, causeOf(f))}</article>`;
+  return `<article class="card"><div class="meta">${severityChip(f)}${difficultySpan(f)}<span class="amount">${valueText(r, f).amount}</span>${r.ref(f.id)}</div><h3>${r.t(r.named(f).title)}</h3><p>${r.t(r.named(f).summary)}</p><p><strong>What to do:</strong> ${r.t(r.named(f).recommendation)}</p>${causeLine(r, causeOf(f))}</article>`;
 }
 
 // Nothing comes before an area's first issue page, so its title isn't "Other issues".
@@ -254,8 +257,8 @@ function issueCards(r: Render, label: string, findings: Finding[], causeOf: Caus
 }
 
 /** Keeps reading order, and splits where the taller column is as short as it can be. */
-function balance(findings: Finding[], causeOf: CauseOf): [Finding[], Finding[]] {
-  const height = (group: Finding[]): number => group.reduce((sum, f) => sum + smallCardHeight(f, causeOf), 0);
+function balance(r: Render, findings: Finding[], causeOf: CauseOf): [Finding[], Finding[]] {
+  const height = (group: Finding[]): number => group.reduce((sum, f) => sum + smallCardHeight(r, f, causeOf), 0);
   let best = 1;
   for (let i = 1; i < findings.length; i++) {
     if (Math.max(height(findings.slice(0, i)), height(findings.slice(i))) < Math.max(height(findings.slice(0, best)), height(findings.slice(best)))) best = i;
@@ -264,8 +267,8 @@ function balance(findings: Finding[], causeOf: CauseOf): [Finding[], Finding[]] 
 }
 
 /** Cards in two columns, a slide's worth to a group, by height. */
-function twoColumnGroups(findings: Finding[], causeOf: CauseOf): Finding[][] {
-  const columns = paginate(findings, (f) => smallCardHeight(f, causeOf), ISSUE_SLIDE_BUDGET);
+function twoColumnGroups(r: Render, findings: Finding[], causeOf: CauseOf): Finding[][] {
+  const columns = paginate(findings, (f) => smallCardHeight(r, f, causeOf), ISSUE_SLIDE_BUDGET);
   const groups: Finding[][] = [];
   for (let i = 0; i < columns.length; i += 2) groups.push(columns.slice(i, i + 2).flat());
   return groups;
@@ -274,9 +277,9 @@ function twoColumnGroups(findings: Finding[], causeOf: CauseOf): Finding[][] {
 function twoColumnSlide(r: Render, label: string, group: Finding[], causeOf: CauseOf): Slide {
   // A lone card takes the full width. Half an empty slide looks like a mistake.
   if (group.length === 1) return issueCards(r, label, group, causeOf);
-  const sides = balance(group, causeOf);
+  const sides = balance(r, group, causeOf);
   // Few cards get larger type, so a short slide doesn't look unfinished.
-  const roomy = Math.max(...sides.map((side) => side.reduce((sum, f) => sum + smallCardHeight(f, causeOf), 0))) * ROOMY_SCALE <= ISSUE_SLIDE_BUDGET;
+  const roomy = Math.max(...sides.map((side) => side.reduce((sum, f) => sum + smallCardHeight(r, f, causeOf), 0))) * ROOMY_SCALE <= ISSUE_SLIDE_BUDGET;
   return { html: `<div class="eyebrow">${r.t(label)}</div><h2>${groupTitle(group[0]!)}</h2><div class="two-up${roomy ? " roomy" : ""}">${sides.map((column) => `<div class="col">${column.map((f) => card(r, f, causeOf)).join("")}</div>`).join("")}</div>` };
 }
 
@@ -284,9 +287,9 @@ function twoColumnSlide(r: Render, label: string, group: Finding[], causeOf: Cau
  * Whether a slide's worth of cards fits one slide by height: in two balanced
  * columns, or one under another.
  */
-function cardsFit(group: Finding[], density: Density, causeOf: CauseOf): boolean {
-  if (density.columns) return Math.max(...balance(group, causeOf).map((side) => side.reduce((sum, f) => sum + smallCardHeight(f, causeOf), 0))) <= ISSUE_SLIDE_BUDGET;
-  return group.reduce((sum, f) => sum + cardHeight(f, causeOf), 0) <= ISSUE_SLIDE_BUDGET;
+function cardsFit(r: Render, group: Finding[], density: Density, causeOf: CauseOf): boolean {
+  if (density.columns) return Math.max(...balance(r, group, causeOf).map((side) => side.reduce((sum, f) => sum + smallCardHeight(r, f, causeOf), 0))) <= ISSUE_SLIDE_BUDGET;
+  return group.reduce((sum, f) => sum + cardHeight(r, f, causeOf), 0) <= ISSUE_SLIDE_BUDGET;
 }
 
 /** `columns` sets smaller cards in two columns, so an ordinary org keeps all its detail. */
@@ -323,7 +326,7 @@ const COMPACT_NOTE = "This list is cut short to keep the report readable. The ra
 
 function issueTable(r: Render, label: string, issues: Finding[]): Slide[] {
   if (issues.length === 0) return [];
-  const rows = issues.slice(0, TABLE_ROWS).map((f) => `<tr><td>${r.t(f.title)}${r.ref(f.id)}</td><td>${severityChip(f)}</td><td>${valueFigure(r, f)}</td><td>${r.t(f.owner)}</td></tr>`);
+  const rows = issues.slice(0, TABLE_ROWS).map((f) => `<tr><td>${r.t(r.named(f).title)}${r.ref(f.id)}</td><td>${severityChip(f)}</td><td>${valueFigure(r, f)}</td><td>${r.t(f.owner)}</td></tr>`);
   const note = issues.length > TABLE_ROWS ? `<p style="font-size:15px;margin-bottom:6px">${COMPACT_NOTE}</p>` : "";
   return [{ classes: "tight", html: `<div class="eyebrow">${r.t(label)}</div><h2>Issues</h2>${note}<table class="grid"><thead><tr><th>Issue</th><th style="width:10%">Severity</th><th style="width:24%">Value</th><th style="width:18%">Owner</th></tr></thead><tbody>${rows.join("")}</tbody></table>` }];
 }
@@ -349,7 +352,7 @@ function domainIssueSlides(r: Render, label: string, issues: Finding[], density:
   const pieces: Array<CardPiece<Finding>> = [];
   let queue: Finding[] = [];
   const flush = (): void => {
-    const groups = density.columns ? twoColumnGroups(queue, causeOf) : paginate(queue, (f) => cardHeight(f, causeOf), ISSUE_SLIDE_BUDGET);
+    const groups = density.columns ? twoColumnGroups(r, queue, causeOf) : paginate(queue, (f) => cardHeight(r, f, causeOf), ISSUE_SLIDE_BUDGET);
     pieces.push(...groups.map((cards) => ({ cards })));
     queue = [];
   };
@@ -364,7 +367,7 @@ function domainIssueSlides(r: Render, label: string, issues: Finding[], density:
     }
   }
   flush();
-  const folded = foldLoneCards(pieces, (cards) => cardsFit(cards, density, causeOf));
+  const folded = foldLoneCards(pieces, (cards) => cardsFit(r, cards, density, causeOf));
   return folded.map((piece) => ("one" in piece ? issueSlide(r, label, piece.one, causeOf) : density.columns ? twoColumnSlide(r, label, piece.cards, causeOf) : issueCards(r, label, piece.cards, causeOf)));
 }
 
@@ -588,7 +591,7 @@ function nextStepsSlide(r: Render, plan: ReturnType<typeof buildPlan>["phases"],
   const words = nextStepsWords(automatic, CONSULTANT_NEXT_STEPS.recheckFull);
   const first = plan.find((p) => p.findings.length > 0);
   const opening = first
-    ? `Name an owner for each of the ${first.findings.length} ${first.findings.length === 1 ? "action" : "actions"} in days ${first.from} to ${first.to}, starting with this: ${first.findings[0]!.title}.`
+    ? `Name an owner for each of the ${first.findings.length} ${first.findings.length === 1 ? "action" : "actions"} in days ${first.from} to ${first.to}, starting with this: ${r.named(first.findings[0]!).title}.`
     : "Agree who owns each action on the roadmap, and when it's due.";
   const steps = [
     words.first,
@@ -654,10 +657,11 @@ function lostAndSpeedSlideDense(r: Render, metric: (id: string) => Metric | unde
 }
 
 /** A line of a list slide. `ref` is its reference, or several, as for an action that covers more than one issue. */
+/** Its title and detail are what prints, and what is measured, a person's name in place of their token (DECISIONS.md 837). */
 export type ListItem = { title: string; detail: string; ref?: string | string[] };
 const refsOf = (r: Render, ref: ListItem["ref"]): string => (ref === undefined ? "" : [ref].flat().map((id) => r.ref(id)).join(""));
 /** A list item's title with its references, as characters: a reference is about six (DECISIONS.md 408). */
-const titleText = (x: ListItem): string => `${x.title}${"\u00a0".repeat(6 * (x.ref === undefined ? 0 : [x.ref].flat().length))}`;
+const titleText = (x: ListItem, measure: (text: string) => string = (t) => t): string => `${measure(x.title)}${"\u00a0".repeat(6 * (x.ref === undefined ? 0 : [x.ref].flat().length))}`;
 
 // A three-column list as Chromium sets it (DECISIONS.md 442). A column is 375px
 // wide at 13px. Measured by the height of each item, on long-worded prose, the
@@ -675,12 +679,13 @@ const THREE_COLUMN_ITEM_GAP = 10;
 const THREE_COLUMN_HEIGHT = 525;
 
 /** An item's height in a three-column list, margin and all. The title can wrap too, once its references are beside it. */
-export const threeColumnItemHeight = (x: ListItem): number => THREE_COLUMN_ITEM_GAP + THREE_COLUMN_LINE * (estimateLines(titleText(x), THREE_COLUMN_TITLE_CHARS) + estimateLines(x.detail, THREE_COLUMN_DETAIL_CHARS));
+export const threeColumnItemHeight = (x: ListItem, measure: (text: string) => string = (t) => t): number =>
+  THREE_COLUMN_ITEM_GAP + THREE_COLUMN_LINE * (estimateLines(titleText(x, measure), THREE_COLUMN_TITLE_CHARS) + estimateLines(measure(x.detail), THREE_COLUMN_DETAIL_CHARS));
 
 /** Definitions are reference, so a dense deck sets them small, in three columns. */
 function threeColumnList(r: Render, eyebrow: string, title: string, items: ListItem[]): Slide[] {
   // Items don't break, so the columns are filled one at a time, as the browser fills them.
-  const pages = paginateColumns(items, threeColumnItemHeight, 3, THREE_COLUMN_HEIGHT);
+  const pages = paginateColumns(items, (x) => threeColumnItemHeight(x, r.measure), 3, THREE_COLUMN_HEIGHT);
   return pages.map((group, i) => ({
     html: `<div class="eyebrow">${r.t(eyebrow)}</div><h2>${r.t(title)}${i ? ", continued" : ""}</h2><div class="three-text">${group.map((x) => `<p class="definition"><strong>${r.t(x.title)}</strong>${refsOf(r, x.ref)}<br>${r.t(x.detail)}</p>`).join("")}</div>`,
   }));
@@ -695,12 +700,30 @@ const VERDICT_CLASS: Record<ReadinessVerdict, string> = { ready: "ready", nearly
  * by code, why, and the findings behind it, then what to fix before an agent
  * goes live. The opening is the section's text, which Claude may word.
  */
+/**
+ * A pillar's reason as the slide prints it (DECISIONS.md 837): where it quotes its finding's title, the title as the
+ * fix list beneath prints it, named, so one slide doesn't call a person by name in one line and "a single person" in
+ * the next. The reason itself, as the digest holds it, stays team-level. Anything not shaped as quoted is left whole.
+ */
+export function readinessReason(r: Render, report: Pick<BuiltReport, "teamFindings">, p: Pick<Readiness["pillars"][number], "reason" | "quoted">): string {
+  if (!p.quoted) return p.reason;
+  const team = report.teamFindings.find((f) => f.id === p.quoted!.findingId);
+  if (!team) return p.reason;
+  const named = r.named(team);
+  if (named.title === team.title || !p.reason.endsWith(".")) return p.reason;
+  const said = p.reason.slice(p.quoted.at, -1);
+  const lower = (t: string): string => `${t.charAt(0).toLowerCase()}${t.slice(1)}`;
+  // The quote is cased as readiness.ts cased it: inSentence for most, a lower-case first letter for the knowledge pillar.
+  const as = said === inSentence(team.title) ? inSentence(named.title) : said === lower(team.title) ? lower(named.title) : null;
+  return as === null ? p.reason : `${p.reason.slice(0, p.quoted.at)}${as}.`;
+}
+
 function readinessSlide(r: Render, report: BuiltReport, built: BuiltOutput): string {
   const { pillars, fixes } = report.readiness;
   // The questions are in the raw notes: here, the label is enough to read the row.
-  const rows = pillars.map((p) => `<tr><td><strong>${r.t(p.label)}</strong></td><td><span class="verdict ${VERDICT_CLASS[p.verdict]}">${VERDICT_WORDS[p.verdict]}</span></td><td>${r.t(p.reason)}${p.findingIds.slice(0, 2).map((id) => r.ref(id)).join("")}</td></tr>`);
+  const rows = pillars.map((p) => `<tr><td><strong>${r.t(p.label)}</strong></td><td><span class="verdict ${VERDICT_CLASS[p.verdict]}">${VERDICT_WORDS[p.verdict]}</span></td><td>${r.t(readinessReason(r, report, p))}${p.findingIds.slice(0, 2).map((id) => r.ref(id)).join("")}</td></tr>`);
   const todo = fixes.length
-    ? `<h3 class="sub">What to fix before an agent goes live, in order</h3><ol class="readiness-fixes">${fixes.map((f) => `<li>${r.t(f.title)}${r.ref(f.id)}</li>`).join("")}</ol>`
+    ? `<h3 class="sub">What to fix before an agent goes live, in order</h3><ol class="readiness-fixes">${fixes.map((f) => `<li>${r.t(r.named(f).title)}${r.ref(f.id)}</li>`).join("")}</ol>`
     : `<p class="small-note">${r.t("We found nothing that needs fixing first.")}</p>`;
   return `<div class="eyebrow">AI readiness</div><h2>Could an AI agent work safely here?</h2><div class="lede readiness-lede">${sectionBody(r, built, "ai_readiness")}</div><table class="grid readiness"><tbody>${rows.join("")}</tbody></table>${todo}`;
 }
@@ -712,7 +735,7 @@ const inputChip = '<p style="margin-bottom:10px"><span class="chip input">Needs 
 function listSlides(r: Render, eyebrow: string, title: string, items: ListItem[], compact: boolean): Slide[] {
   // An empty list is left out rather than given a page that says so.
   if (items.length === 0) return [];
-  const pages = paginate(items, (x) => 16 + 24 * Math.max(estimateLines(x.detail, 85), estimateLines(x.title, 34)), LIST_BUDGET);
+  const pages = paginate(items, (x) => 16 + 24 * Math.max(estimateLines(r.measure(x.detail), 85), estimateLines(r.measure(x.title), 34)), LIST_BUDGET);
   const cut = compact && pages.length > 1;
   return (cut ? pages.slice(0, 1) : pages).map((group, i) => ({
     classes: "tight",
@@ -721,7 +744,7 @@ function listSlides(r: Render, eyebrow: string, title: string, items: ListItem[]
 }
 
 function twoColumnList(r: Render, eyebrow: string, title: string, items: ListItem[]): Slide[] {
-  const pages = paginate(items, (x) => 9 + 19 * (estimateLines(titleText(x), 64) + estimateLines(x.detail, 72)), 2 * LIST_BUDGET);
+  const pages = paginate(items, (x) => 9 + 19 * (estimateLines(titleText(x, r.measure), 64) + estimateLines(r.measure(x.detail), 72)), 2 * LIST_BUDGET);
   return pages.map((group, i) => ({
     html: `<div class="eyebrow">${r.t(eyebrow)}</div><h2>${r.t(title)}${i ? ", continued" : ""}</h2><div class="two-text">${group.map((x) => `<p class="definition"><strong>${r.t(x.title)}</strong>${refsOf(r, x.ref)}<br>${r.t(x.detail)}</p>`).join("")}</div>`,
   }));
@@ -924,7 +947,7 @@ function buildSlides(report: BuiltReport, r: Render, density: Density | null, mo
   if (comparable) mark("How you compare");
   if (comparable) slides.push(compareSlide(r, compared));
 
-  if (top.length) add(`<div class="eyebrow">Top issues</div><h2>${top.length === TOP_ISSUE_COUNT ? `The ${TOP_ISSUE_COUNT} that matter most` : "The issues that matter most"}</h2><table class="grid"><thead><tr><th style="width:6%"></th><th>Issue</th><th style="width:12%">Severity</th><th style="width:26%">Impact</th><th style="width:20%">Owner</th></tr></thead><tbody>${top.map((f, i) => `<tr><td>${i + 1}</td><td>${r.t(f.title)}${r.ref(f.id)}</td><td>${severityChip(f)}</td><td>${valueText(r, f).amount}</td><td>${r.t(f.owner)}</td></tr>`).join("")}</tbody></table>`);
+  if (top.length) add(`<div class="eyebrow">Top issues</div><h2>${top.length === TOP_ISSUE_COUNT ? `The ${TOP_ISSUE_COUNT} that matter most` : "The issues that matter most"}</h2><table class="grid"><thead><tr><th style="width:6%"></th><th>Issue</th><th style="width:12%">Severity</th><th style="width:26%">Impact</th><th style="width:20%">Owner</th></tr></thead><tbody>${top.map((f, i) => `<tr><td>${i + 1}</td><td>${r.t(r.named(f).title)}${r.ref(f.id)}</td><td>${severityChip(f)}</td><td>${valueText(r, f).amount}</td><td>${r.t(f.owner)}</td></tr>`).join("")}</tbody></table>`);
 
   if (density?.domainSummary) {
     // The pipeline's opener goes too, so its text joins the areas here.
@@ -1007,7 +1030,7 @@ function buildSlides(report: BuiltReport, r: Render, density: Density | null, mo
   // Quick wins are their own box beside "Stabilise" (DECISIONS.md 366). In a roomy deck it sits on this
   // overview, so it costs no slide; a dense deck has no overview, so they get a slide after "Stabilise".
   // A line each: what to do for each is on its card in its area, and the box says so.
-  const quickItem = (f: Finding): string => `<li><strong>${r.t(f.title)}.</strong>${r.ref(f.id)}${(alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("")}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="owner">${r.t(f.owner)}</span></li>`;
+  const quickItem = (f: Finding): string => `<li><strong>${r.t(r.named(f).title)}.</strong>${r.ref(f.id)}${(alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("")}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="owner">${r.t(f.owner)}</span></li>`;
   const quickOnOverview = !dense && planned && quickWins.length > 0;
   const quickPanel = `<div class="quick-panel"><h3>${r.t(QUICK_WINS_HEADING)}</h3><ul class="action-list">${quickWins.map(quickItem).join("")}</ul><p class="small-note">${r.t("What to do for each is on its card in its area.")}</p></div>`;
   const quickBox = quickOnOverview ? quickPanel : "";
@@ -1015,8 +1038,11 @@ function buildSlides(report: BuiltReport, r: Render, density: Density | null, mo
   // Quick wins are their own box beside "Stabilise", not part of it (DECISIONS.md 366).
   // Without the overview, the box follows "Stabilise" on its pages, so it takes a slide only when those are full.
   const quickInline = quickWins.length > 0 && !quickOnOverview;
-  const itemHeight = (f: Finding): number => (dense ? 10 + 23 * estimateLines(`${f.title}. ${f.recommendation} ${f.owner}`, 58) : 12 + 28 * estimateLines(`${f.title}. ${f.recommendation} ${f.owner}`, 95));
-  const quickHeight = 84 + quickWins.reduce((sum, f) => sum + 6 + 22 * estimateLines(`${f.title}. ${f.owner}`, dense ? 70 : 110), 0);
+  const itemHeight = (given: Finding): number => {
+    const f = r.measured(given);
+    return dense ? 10 + 23 * estimateLines(`${f.title}. ${f.recommendation} ${f.owner}`, 58) : 12 + 28 * estimateLines(`${f.title}. ${f.recommendation} ${f.owner}`, 95);
+  };
+  const quickHeight = 84 + quickWins.map(r.measured).reduce((sum, f) => sum + 6 + 22 * estimateLines(`${f.title}. ${f.owner}`, dense ? 70 : 110), 0);
   type Row = { f: Finding } | { quickBox: true };
   plan.forEach((phase, k) => {
     const rows: Row[] = [...phase.findings.map((f) => ({ f })), ...(k === 0 && quickInline ? [{ quickBox: true as const }] : [])];
@@ -1026,7 +1052,7 @@ function buildSlides(report: BuiltReport, r: Render, density: Density | null, mo
     const pages = cut ? [all[0]!.slice(0, -1)] : all;
     pages.forEach((group, i) => {
       const actions = group.flatMap((x) => ("f" in x ? [x.f] : []));
-      const list = `${actions.length ? `<ul class="action-list${dense ? " two-text" : ""}">${actions.map((f) => `<li><strong>${r.t(f.title)}.</strong>${r.ref(f.id)}${(alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("")} ${r.t(f.recommendation)}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="owner">${r.t(f.owner)}</span></li>`).join("")}</ul>` : ""}${group.some((x) => "quickBox" in x) ? quickPanel : ""}`;
+      const list = `${actions.length ? `<ul class="action-list${dense ? " two-text" : ""}">${actions.map((f) => `<li><strong>${r.t(r.named(f).title)}.</strong>${r.ref(f.id)}${(alsoFor[f.id] ?? []).map((x) => r.ref(x.id)).join("")} ${r.t(r.named(f).recommendation)}${isUnpricedSaving(f) ? ` ${r.t(UNPRICED)}` : ""} <span class="owner">${r.t(f.owner)}</span></li>`).join("")}</ul>` : ""}${group.some((x) => "quickBox" in x) ? quickPanel : ""}`;
       add(`<div class="eyebrow">Roadmap</div><h2>Days ${phase.from} to ${phase.to}: ${phase.title}${i ? ", continued" : ""}</h2>${cut ? `<p style="font-size:15px;margin-bottom:6px">${COMPACT_NOTE}</p>` : ""}${list}`);
     });
   });
@@ -1034,7 +1060,10 @@ function buildSlides(report: BuiltReport, r: Render, density: Density | null, mo
   // Titles only: each of these already has its card in its domain's section.
   // Each with its reference, so a reader can find the issue it comes from (night 3 reading pass).
   // An action that covers other issues from the same rule carries their references too (night 3 review).
-  const afterPlan = later.map((f) => ({ title: f.title, detail: `${severityWord(f.severity)}. ${difficultyText(f) ? `${difficultyText(f)}. ` : ""}${f.owner}`, ref: [f.id, ...(alsoFor[f.id] ?? []).map((x) => x.id)] }));
+  const afterPlan = later.map((f) => {
+    const detail = `${severityWord(f.severity)}. ${difficultyText(f) ? `${difficultyText(f)}. ` : ""}${f.owner}`;
+    return { title: r.named(f).title, detail, ref: [f.id, ...(alsoFor[f.id] ?? []).map((x) => x.id)] };
+  });
   // Titles only, so at the densest they take three columns, as the metric definitions do.
   if (later.length) slides.push(...(density?.domainSummary || density?.threeColumnLists ? threeColumnList(r, "Roadmap", "After 90 days", afterPlan) : dense ? twoColumnList(r, "Roadmap", "After 90 days", afterPlan) : listSlides(r, "Roadmap", "After 90 days", afterPlan, compact)));
 
@@ -1067,13 +1096,16 @@ function buildSlides(report: BuiltReport, r: Render, density: Density | null, mo
   const open = team.filter((f) => f.status === "not_measurable");
   // By kind when the run has kinds (DECISIONS.md 627): in that order, and each list headed by its kind.
   const kinded = hasKinds(open);
-  const unmeasuredItem = (f: Finding): ListItem => ({ title: f.title, detail: f.notMeasurableReason ?? f.summary });
+  // Printed, and measured, as stored (DECISIONS.md 830, 837).
+  const item = (f: Finding, title: (x: Finding) => string, detail: (x: Finding) => string): ListItem => ({ title: title(r.named(f)), detail: detail(r.named(f)) });
+  const unmeasuredItem = (f: Finding): ListItem => item(f, (x) => x.title, (x) => x.notMeasurableReason ?? x.summary);
   const unmeasured = (kinded ? byKind(open).flatMap((g) => g.findings) : open).map(unmeasuredItem);
-  const passing = team.filter(passedOnMerit).map((f) => ({ title: f.title, detail: f.summary }));
+  const passing = team.filter(passedOnMerit).map((f) => item(f, (x) => x.title, (x) => x.summary));
   // At the three-column step the two lists share three columns, each item saying which it is (DECISIONS.md 244).
   if (density?.threeColumnLists && unmeasured.length && passing.length) {
-    const labelled = kinded ? byKind(open).flatMap((g) => g.findings.map((f) => ({ ...unmeasuredItem(f), title: `${KIND_HEADINGS[kindOf(f)]}: ${f.title}` }))) : unmeasured.map((x) => ({ ...x, title: `Not measurable: ${x.title}` }));
-    slides.push(...threeColumnList(r, "Appendix", "What we couldn't measure, and what passed", [...labelled, ...passing.map((x) => ({ ...x, title: `Passed: ${x.title}` }))]));
+    const headed = (x: ListItem, head: string): ListItem => ({ ...x, title: `${head}: ${x.title}` });
+    const labelled = kinded ? byKind(open).flatMap((g) => g.findings.map((f) => headed(unmeasuredItem(f), KIND_HEADINGS[kindOf(f)]))) : unmeasured.map((x) => headed(x, "Not measurable"));
+    slides.push(...threeColumnList(r, "Appendix", "What we couldn't measure, and what passed", [...labelled, ...passing.map((x) => headed(x, "Passed"))]));
   } else if (kinded) {
     for (const g of byKind(open)) slides.push(...reference(g.heading, g.findings.map(unmeasuredItem)));
     slides.push(...reference("Checks that passed", passing));
@@ -1123,7 +1155,7 @@ export function fullReportHtmlAt(report: BuiltReport, pseudonyms: Pseudonymiser,
 
 function fullReportHtmlWith(report: BuiltReport, pseudonyms: Pseudonymiser, step: number | null, words: CustomerWords): string {
   const built = report.outputs.full_health_check;
-  const r = renderContext(pseudonyms, report.input.calibration.currency, !canRelease(built.sections, report.input.run.reviewMode).ok, referenceMap(noteSections(report)), yearlyByFinding(report.value), words);
+  const r = renderContext(pseudonyms, report.input.calibration.currency, !canRelease(built.sections, report.input.run.reviewMode).ok, referenceMap(noteSections(report)), yearlyByFinding(report.value), words, namedOf(report, pseudonyms));
   const ladder = [...DENSITIES, null];
   let slides: Slide[] = [];
   if (step !== null) slides = slidesAt(report, r, ladder[step] ?? null);

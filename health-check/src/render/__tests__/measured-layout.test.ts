@@ -1332,12 +1332,14 @@ describe("a money line's tag is counted as wide as the tag it prints (DECISIONS.
   test("the executive summary lists the references it prints, as it did before, and the estimate asks for none", async () => {
     // Each sample's list of references at 184b55b, before decision 496, by case (no
     // survey and no spend, spend, a survey, both), then with the most lines. Taken again
-    // for decision 781, whose findings the pages now print (the set-up review's didn't move).
+    // for decision 781, whose findings the pages now print (the set-up review's didn't move). Taken again for decision
+    // 837 from the page as printed, each finding named: the four with a finding about one person moved, by its title
+    // naming them, and list the same references in the same order as at team level (checked below).
     const BEFORE: Record<string, string[]> = {
-      [SAMPLES[0]![0]]: ["43d779d68b4e591b", "4153e3e4917c2fef", "6331e2f364e25e7b", "11953c86cad1b2ea", "a63008558bfc8ede"],
-      [SAMPLES[1]![0]]: ["e9118c53bcc16f07", "791286a7993eec96", "2a33cbd461074608", "f97bd7239f2b0c50", "1bd2b0310d7be0ea"],
-      [SAMPLES[2]![0]]: ["fb3ee9ebe0a0da0d", "e69549a92ab30664", "a4f3aa0e10e2d500", "c180144b755b1545", "b5d1097515cb114e"],
-      [SAMPLES[3]![0]]: ["e7aae57ff7a60554", "5228e1bddfba6fba", "fe9a1eb1ae31a406", "43a1256790f95d06", "29bd64d198728350"],
+      [SAMPLES[0]![0]]: ["9968589c5eb97f9f", "cb833095fd790ec5", "99cef2715041c66d", "ae88920b8dcae509", "2e5ec0cd4824bc24"],
+      [SAMPLES[1]![0]]: ["1a37d73930ee55fb", "19e77c8505b81a48", "c0bd2d39e9d0235c", "0968deb16cbe8725", "176506c32b8dffa8"],
+      [SAMPLES[2]![0]]: ["f3711838ef94eefe", "868aed07bf9e384c", "14fcf3cebd9b0e58", "c247dd667e10a59b", "9ea42b4d0f57d45d"],
+      [SAMPLES[3]![0]]: ["995a7b645f2d2dc0", "df02a3f2042f49d6", "8672b7b3e75fcac2", "989595373d9f6c94", "664e218394e2728d"],
       [SAMPLES[4]![0]]: ["545cc2b24362cf85", "f3d0cda1d25d7ae2", "7f359a5916623695", "83dd89c499ed56a7", "81647e8ca5017679"],
     };
     const lists: Record<string, string[]> = {};
@@ -1349,7 +1351,12 @@ describe("a money line's tag is counted as wide as the tag it prints (DECISIONS.
       for (const [kind, report] of reports) {
         const pages = pagesOf(executiveHtml(report, names));
         const detail = pages.find((p) => p.includes("<h2>How we worked it out</h2>"))!;
+        // The golden is the page as printed, each finding named (DECISIONS.md 837): what is measured is what prints.
         lists[name]!.push(sha(detail));
+        // Printed at team level it lists the same references in the same order: which findings, and where, stay team-level.
+        const atTeamLevel = pagesOf(executiveHtml({ ...report, namedFindings: report.teamFindings }, names)).find((p) => p.includes("<h2>How we worked it out</h2>"))!;
+        const refsOf = (page: string): string[] => [...page.matchAll(/data-ref>([^<]*)</g)].map((x) => x[1]!);
+        if (refsOf(detail).join() !== refsOf(atTeamLevel).join()) wrong.push(`${name}, ${kind}: the references listed moved with the names`);
         // Every reference listed is one a page prints: one the estimate asked for would be listed and not printed.
         const listed = [...detail.matchAll(/<b data-ref>([^<]*)<\/b>/g)].map((x) => x[1]!).sort();
         const shown = new Set(pages.filter((p) => p !== detail).flatMap((p) => [...p.matchAll(/data-ref>([^<]*)</g)].map((x) => x[1]!)));

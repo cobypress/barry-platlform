@@ -17,13 +17,15 @@ export function riskPage(r: Render, report: BuiltReport): string {
   if (risks.length === 0) return "";
   const shown: Finding[] = [];
   let used = 0;
+  // Measured as printed, a person's name in place of their token (DECISIONS.md 837); which risks, in what order, stays team-level.
   for (const f of risks.slice(0, RISK_ITEMS)) {
-    if (used + riskHeight(f) > RISK_BUDGET) break;
+    const height = riskHeight(r.measured(f));
+    if (used + height > RISK_BUDGET) break;
     shown.push(f);
-    used += riskHeight(f);
+    used += height;
   }
   const more = risks.length > shown.length ? `<p class="owner" style="margin-top:6px">${r.t("The full report has the rest.")}</p>` : "";
-  const items = shown.map((f) => `<article class="issue"><div class="meta">${severityChip(f)}<span>Owner: ${r.t(f.owner)}</span>${r.ref(f.id)}</div><h3>${r.t(f.title)}</h3><p>${r.t(f.summary)}</p></article>`).join("");
+  const items = shown.map((f) => `<article class="issue"><div class="meta">${severityChip(f)}<span>Owner: ${r.t(f.owner)}</span>${r.ref(f.id)}</div><h3>${r.t(r.named(f).title)}</h3><p>${r.t(r.named(f).summary)}</p></article>`).join("");
   return `<div class="eyebrow">Risk</div><h2>What could hurt you</h2><p style="margin-bottom:12px">${r.t("Not every risk has a price. These are the most serious issues we can't put a figure on, because the cost depends on what goes wrong and when.")}</p>${items}${more}`;
 }
 
@@ -57,7 +59,7 @@ export function nextStepsPage(r: Render, report: BuiltReport): string {
   const words = nextStepsWords(report.input.run.reviewMode === "automatic", CONSULTANT_NEXT_STEPS.recheck);
   const first = buildPlan(report.teamFindings, report.added).phases.find((p) => p.findings.length > 0);
   const start = first
-    ? `Name an owner for each of the ${first.findings.length} ${first.findings.length === 1 ? "action" : "actions"} in days ${first.from} to ${first.to}, starting with this: ${first.findings[0]!.title}.`
+    ? `Name an owner for each of the ${first.findings.length} ${first.findings.length === 1 ? "action" : "actions"} in days ${first.from} to ${first.to}, starting with this: ${r.named(first.findings[0]!).title}.`
     : "Agree who owns each action on the roadmap, and when it's due.";
   const steps = [
     words.first,

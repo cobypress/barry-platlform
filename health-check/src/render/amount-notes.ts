@@ -58,7 +58,8 @@ export function scoreCaveatLine(r: Render, report: BuiltReport): string {
 function markedFindings(report: BuiltReport): BuiltReport {
   // The summary is where a finding says its amounts; a title alone, as the roadmap lists them, says none.
   const mark = <T extends Finding>(f: T): T => (f.amountsUnnamed ? { ...f, summary: `${AMOUNT_MARK}${f.summary}` } : f);
-  return { ...report, teamFindings: report.teamFindings.map(mark), input: { ...report.input, findings: report.input.findings.map(mark) } };
+  // Both lists, kept level: a page picks from the team-level one and prints the named one (DECISIONS.md 830).
+  return { ...report, teamFindings: report.teamFindings.map(mark), namedFindings: report.namedFindings.map(mark), input: { ...report.input, findings: report.input.findings.map(mark) } };
 }
 
 const PAGE = /(?=<section class="page)/;

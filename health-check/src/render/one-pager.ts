@@ -2,7 +2,7 @@ import { CONSULTANT_NEXT_STEPS, nextStepsWords } from "./exec-pages.ts";
 import { noMoneyReason, scoreCaveatLine, withAmountNotes, withEditionNote } from "./amount-notes.ts";
 import { yearlyByFinding } from "../value/model.ts";
 import { averageSentence, differenceWords, formatFigure, comparisonId } from "../benchmark/compare.ts";
-import type { BuiltReport } from "../narrative/sections.ts";
+import { namedOf, type BuiltReport } from "../narrative/sections.ts";
 import { buildPlan, isSetupReview, verdictOf } from "../narrative/select.ts";
 import { readinessLine } from "../narrative/readiness.ts";
 import type { CustomerWords, Pseudonymiser } from "../privacy/pseudonymiser.ts";
@@ -115,7 +115,7 @@ export function onePagerHtml(report: BuiltReport, pseudonyms: Pseudonymiser): st
 function onePagerHtmlWith(report: BuiltReport, pseudonyms: Pseudonymiser, words: CustomerWords): string {
   const { run, intake, calibration, preparedBy } = report.input;
   const built = report.outputs.executive_summary;
-  const r = renderContext(pseudonyms, calibration.currency, !canRelease(built.sections, run.reviewMode).ok, referenceMap(noteSections(report)), yearlyByFinding(report.value), words);
+  const r = renderContext(pseudonyms, calibration.currency, !canRelease(built.sections, run.reviewMode).ok, referenceMap(noteSections(report)), yearlyByFinding(report.value), words, namedOf(report, pseudonyms));
   const m = (n: number): string => compactMoney(n, report.value.currency);
   const customer = intake?.customerName ?? run.customerRef ?? "Customer";
   const o = report.overall;
@@ -138,7 +138,7 @@ function onePagerHtmlWith(report: BuiltReport, pseudonyms: Pseudonymiser, words:
 
   const actions = buildPlan(report.teamFindings, report.added).phases.flatMap((phase) => phase.findings.map((f) => ({ f, phase }))).slice(0, ONE_PAGER_ACTIONS);
   const todo = actions.length
-    ? `<h2>The three things to do first</h2><ol class="do">${actions.map(({ f, phase }) => `<li><strong>${r.t(f.title)}.</strong> ${r.t(firstSentence(f.recommendation))}${r.ref(f.id)}<span class="owner">${r.t(`${f.owner}, days ${phase.from} to ${phase.to}`)}</span></li>`).join("")}</ol>`
+    ? `<h2>The three things to do first</h2><ol class="do">${actions.map(({ f, phase }) => `<li><strong>${r.t(r.named(f).title)}.</strong> ${r.t(firstSentence(r.named(f).recommendation))}${r.ref(f.id)}<span class="owner">${r.t(`${f.owner}, days ${phase.from} to ${phase.to}`)}</span></li>`).join("")}</ol>`
     : "";
   const progress = report.progress && report.progress.score.before !== null && report.progress.score.after !== null ? `<p style="margin:-6px 0 12px">${r.t(`Since your last health check, your Barometer score has gone from ${report.progress.score.before} to ${report.progress.score.after}.`)}</p>` : "";
   const line = scoreLine(report, true);

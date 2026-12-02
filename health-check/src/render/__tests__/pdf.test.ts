@@ -60,6 +60,12 @@ function assertBothColumnsUsed(html: string): void {
   }
 }
 
+/** The synthetic org's people, as the pseudonym map names them. */
+const people = (): PseudonymEntry[] => pseudonyms.entries().filter((e) => e.token.startsWith("[[user:") && e.name.includes(" ") && e.name !== "Unknown user");
+/** Whether a finding's own words, as stored, hold this person's token: the one place a document names them (DECISIONS.md 830). */
+const namedInFindings = (report: BuiltReport, token: string): boolean =>
+  report.namedFindings.some((f) => [f.title, f.summary, f.recommendation, f.owner, ...f.dependencies, ...f.subjects.map((s) => s.label), f.notMeasurableReason ?? ""].some((t) => t.includes(token)));
+
 const describeProblems = (problems: unknown[]): string => JSON.stringify(problems.slice(0, 8));
 
 describe("the executive summary", () => {
@@ -115,11 +121,15 @@ describe("the executive summary", () => {
     assert.match(fullReportHtml(report, pseudonyms), /<h2>After 90 days<\/h2>/, "actions after 90 days are listed in the deck");
   });
 
-  test("names no one", () => {
-    const html = executiveHtml(buildReport(full), pseudonyms).replace(/url\(data:[^)]+\)/g, "");
-    // The customer's own name belongs on the cover. People never appear.
-    for (const entry of pseudonyms.entries()) if (entry.token.startsWith("[[user:") && entry.name.includes(" ") && entry.name !== "Unknown user") assert.ok(!html.includes(entry.name), entry.name);
+  test("names a person only where a finding's own words do (DECISIONS.md 830)", () => {
+    const report = buildReport(full);
+    const html = executiveHtml(report, pseudonyms).replace(/url\(data:[^)]+\)/g, "");
+    // The customer's own name belongs on the cover. A person appears only in a finding's own words, as stored.
+    for (const entry of people()) if (html.includes(entry.name)) assert.ok(namedInFindings(report, entry.token), entry.name);
     assert.doesNotMatch(html, /\[\[/);
+    // Printed at team level, as before 830, nobody is named: the prose and everything else stays by role.
+    const team = executiveHtml({ ...report, namedFindings: report.teamFindings }, pseudonyms);
+    for (const entry of people()) assert.ok(!team.includes(entry.name), entry.name);
   });
 });
 
@@ -167,9 +177,11 @@ describe("the full health check", () => {
     assert.doesNotMatch(html, /raw notes have all of it/, "an ordinary org stays out of compact mode");
     // The roadmap repeats recommendations, so count the issues' own lines.
     assert.equal((html.match(/What to do:/g) ?? []).length, report.teamFindings.filter((x) => x.status === "issue" && x.recommendation).length);
-    for (const f of report.teamFindings.filter((x) => x.status === "issue")) {
-      assert.ok(html.includes(escape(f.summary)), `summary: ${f.title}`);
-      assert.ok(html.includes(escape(f.recommendation)), `recommendation: ${f.title}`);
+    // Each issue's own words as stored, its people named, as the deck prints them (DECISIONS.md 830).
+    const named = pseudonyms.customerWords();
+    for (const f of report.namedFindings.filter((x) => x.status === "issue")) {
+      assert.ok(html.includes(escape(named(f.summary))), `summary: ${f.title}`);
+      assert.ok(html.includes(escape(named(f.recommendation))), `recommendation: ${f.title}`);
     }
   });
 
@@ -180,10 +192,15 @@ describe("the full health check", () => {
   });
 
   test("names no one, and lists domains nobody assessed as making no claim", () => {
-    const html = fullReportHtml(buildReport({ ...full, findings: full.findings.filter((f) => f.domain !== "forecast") }), pseudonyms).replace(/url\(data:[^)]+\)/g, "");
-    // The customer's own name belongs on the cover. People never appear.
-    for (const entry of pseudonyms.entries()) if (entry.token.startsWith("[[user:") && entry.name.includes(" ") && entry.name !== "Unknown user") assert.ok(!html.includes(entry.name), entry.name);
+    const report = buildReport({ ...full, findings: full.findings.filter((f) => f.domain !== "forecast") });
+    const html = fullReportHtml(report, pseudonyms).replace(/url\(data:[^)]+\)/g, "");
+    // The customer's own name belongs on the cover. A person appears only in a finding's own words, as stored (DECISIONS.md 830).
+    for (const entry of people()) if (html.includes(entry.name)) assert.ok(namedInFindings(report, entry.token), entry.name);
+    assert.ok(people().some((e) => html.includes(e.name)), "the synthetic org's findings name someone, and the deck prints it");
     assert.doesNotMatch(html, /\[\[/);
+    // Printed at team level, as before 830, nobody is named: the prose and everything else stays by role.
+    const team = fullReportHtml({ ...report, namedFindings: report.teamFindings }, pseudonyms);
+    for (const entry of people()) assert.ok(!team.includes(entry.name), entry.name);
     assert.match(html, /Where we can&#39;t give a view yet/);
     assert.match(html, /Not part of this health check\./);
   });

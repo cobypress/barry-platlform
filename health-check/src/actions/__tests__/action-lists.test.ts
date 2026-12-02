@@ -67,12 +67,19 @@ describe("the workbook", () => {
     assert.match(links, /Target="https:\/\/synthetic\.example\.com\/006\d{12}AAA" TargetMode="External"/);
   });
 
-  test("without consent, nobody is named: owners by role, users by profile and role", () => {
-    const xml = sheetsOf(buildWorkbook(unnamed, pseudonyms, lists).bytes);
-    for (const person of PEOPLE) assert.ok(!xml.includes(person), person);
-    assert.match(xml, /Owner&apos;s role|Owner's role/);
-    assert.match(xml, /Standard User, (no role|role Sales)/);
+  test("without consent recorded, owners and users are named all the same, under headers that say names (DECISIONS.md 830)", () => {
+    const workbook = buildWorkbook(unnamed, pseudonyms, lists);
+    const xml = sheetsOf(workbook.bytes);
+    assert.ok(PEOPLE.some((p) => xml.includes(p)), "a person is named");
+    assert.doesNotMatch(xml, /Owner&apos;s role|Owner's role|User&apos;s profile and role|User's profile and role/);
+    assert.doesNotMatch(xml, /Standard User, (no role|role Sales)/, "no user is given by profile and role");
+    assert.match(xml, />Owner</);
+    assert.match(xml, />User</);
+    assert.match(xml, /Each record&apos;s owner, and each user a sheet lists, is named\.|Each record's owner, and each user a sheet lists, is named\./, "the front sheet says names, not roles");
+    assert.doesNotMatch(xml, /as agreed at intake/);
     assert.match(xml, /Synthetic deal \d+/, "records themselves are named");
+    // namedRepConsent decides nothing: the same workbook either way.
+    assert.equal(xml, sheetsOf(buildWorkbook(named, pseudonyms, lists).bytes));
   });
 
   test("with consent recorded at intake, owners and users are named", () => {
@@ -120,8 +127,9 @@ describe("the ticket file", () => {
     assert.equal(row[10], String(f.facts.hits));
   });
 
-  test("without consent, nobody is named", () => {
-    for (const person of PEOPLE) assert.ok(!csv.includes(person), person);
+  test("without consent recorded, people are named all the same (DECISIONS.md 830)", () => {
+    assert.ok(PEOPLE.some((p) => csv.includes(p)), "a person is named");
+    assert.equal(csv, buildTickets(named, pseudonyms, lists), "namedRepConsent decides nothing");
   });
 
   test("a part list's ticket counts every record to fix, not only the rows on the sheet (DECISIONS.md 325)", () => {
@@ -229,7 +237,7 @@ describe("a list that's only part of the whole (night 3 review)", () => {
   });
 });
 
-describe("without consent, a person's token anywhere in the files' text becomes a role (night 3 review)", () => {
+describe("a person's token anywhere in the files' text becomes the person's name, consent or not (night 3 review; DECISIONS.md 830)", () => {
   test("in a finding's owner, effort note and fix, and in a list's fix and problems", () => {
     const entry = pseudonyms.entries().find((e) => e.token.startsWith("[[user:") && PEOPLE.includes(e.name))!;
     const f = finding("dq.open-opps-past-close");
@@ -239,9 +247,11 @@ describe("without consent, a person's token anywhere in the files' text becomes 
     const csv = buildTickets(report, pseudonyms, tokenised);
     const xml = sheetsOf(buildWorkbook(report, pseudonyms, tokenised).bytes);
     for (const [name, text] of [["tickets", csv], ["workbook", xml]] as const) {
-      assert.ok(!text.includes(entry.name), `${name} names ${entry.name}`);
+      assert.ok(text.includes(entry.name), `${name} names ${entry.name}`);
       assert.ok(!text.includes(entry.token), `${name} keeps the token`);
+      assert.ok(!/Ask (one|another) person/i.test(text), `${name} says "one person" where the finding names someone`);
     }
-    assert.ok(/\b(one|another) person\b/i.test(xml) || /\b(one|another) person\b/i.test(csv), "the token became a role-free phrase");
+    assert.ok(csv.includes(`Ask ${entry.name} to close them`), "the recommendation names the person");
+    assert.ok(xml.includes(`Ask ${entry.name}`), "the list's fix names the person");
   });
 });

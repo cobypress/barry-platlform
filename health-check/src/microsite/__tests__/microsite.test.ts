@@ -91,7 +91,9 @@ describe("the microsite's pages", async () => {
     assert.deepEqual(pages.map((p) => p.slug), ["overview", "issues", "plan", "compare", "org"]);
     for (const p of pages) assert.match(p.slug, /^[a-z0-9][a-z0-9-]{0,79}$/);
     const issues = pages.find((p) => p.slug === "issues")!.html;
-    for (const f of report.teamFindings.filter((x) => x.status === "issue")) assert.ok(issues.includes(f.id) || issues.includes(f.title.replace(/'/g, "&#39;")), f.title);
+    // Each issue's title as stored, its people named, as the page prints it (DECISIONS.md 830).
+    const named = pseudonyms.customerWords();
+    for (const f of report.namedFindings.filter((x) => x.status === "issue")) assert.ok(issues.includes(f.id) || issues.includes(named(f.title).replace(/'/g, "&#39;")), f.title);
   });
 
   test("nothing runs or loads from elsewhere, and no name token survives", () => {
