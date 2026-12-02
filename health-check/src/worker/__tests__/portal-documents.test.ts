@@ -509,10 +509,12 @@ describe("a page holding a consultant-led run's wait for links is held for us (D
   const store = deps.store;
   const pages: Record<string, string> = {};
   portalDeps(deps, pages, {});
-  // As an automatic run's engine text read before 860: our own wording, so only the frame check reads it.
+  // Since 863 an automatic run's stored engine text is never printed (the engine's text as built now is), so the sentence
+  // reaches the page here as a draft that slipped its guard, in a section no override of 863 reaches: the frame still reads it.
   store.addDocumentsJob(inputOf(store, (i) => {
-    const section = i.sections.find((s) => s.output === "full_health_check" && s.key === "stated_vs_actual")!;
-    Object.assign(i.versions.find((v) => v.id === section.currentVersionId)!, { body: CONSULTANT_STATED_UNLINKED, source: "engine" });
+    const section = i.sections.find((s) => s.output === "full_health_check" && s.key === "overview")!;
+    const v = i.versions.find((v) => v.id === section.currentVersionId)!;
+    Object.assign(v, { body: `${CONSULTANT_STATED_UNLINKED}\n\n${v.body}`, source: "claude_draft" });
   }));
   const outcome = await createJobHandler(deps)(PORTAL, { final: true });
 

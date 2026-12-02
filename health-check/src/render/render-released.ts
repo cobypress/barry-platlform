@@ -275,6 +275,9 @@ export const AUTOMATIC_DOCUMENTS_NOT_BUILT = "An automatic run can't be made int
 /** For the worker's log when a re-check is drafted, or a pulse built, without its earlier health check's corrections (DECISIONS.md 531). No path, error or figure. */
 export const BASELINE_ROWS_UNREAD = "the earlier health check's corrections couldn't be read, so the comparison shows its figures as read.";
 
+/** The sections that print the customer's stated problems, and set them against what we found. */
+const STATED_KEYS: ReadonlySet<string> = new Set(["stated_problems", "stated_vs_actual"]);
+
 /**
  * The run's report with the console's approved sections in place of the
  * engine's drafts. A re-check compares with its earlier health check only if
@@ -316,9 +319,40 @@ export function approvedReport(dir: string, approved: ApprovedRun, raws: string[
     const versions = approved.versions.filter((v) => current.has(v.id));
     if (versions.length !== sections.length) throw new Error(`A section of the ${built.output.replace(/_/g, " ")} has no approved text, so no documents were made`);
     built.sections = sections;
-    built.versions = versions.map((v) => (v.source === "engine" && raws.length ? { ...v, body: maskText(v.body, patterns).text } : v));
+    built.versions = versions.map((v) => {
+      // On a check made by code nobody approved the stored copy (DECISIONS.md 863): the engine's own section prints as the
+      // engine writes it now. The stored versions are untouched. A consultant-led run prints its approved text as before.
+      if (mode === "automatic" && v.source === "engine") {
+        const key = sections.find((s) => s.currentVersionId === v.id)?.key;
+        const engine = key === undefined ? undefined : engineText.get(`${built.output}:${key}`);
+        if (engine !== undefined) return { ...v, body: engine };
+      }
+      return v.source === "engine" && raws.length ? { ...v, body: maskText(v.body, patterns).text } : v;
+    });
   }
   return { report, pseudonyms, baselineGone, baselineUnapproved, engineText, repairs };
+}
+
+/**
+ * DECISIONS.md 863: on a check made by code whose customer raised no problem,
+ * the stated-problem sections print the engine's text as built now, whatever is
+ * stored, a draft included: a draft there was written about the console's own
+ * line, never about anything the customer said. Run after fallBackSections, so
+ * a draft that fails its check is still reported as fallen back. Changes the
+ * report in place; the console's versions are untouched.
+ */
+export function statedUnsaid(report: BuiltReport, engineText: Map<string, string>): void {
+  const { run, intake } = report.input;
+  // The report's intake is already only what the customer raised (customersOwn, decision 860).
+  if (run.reviewMode !== "automatic" || (intake?.statedProblems.length ?? 0) > 0) return;
+  for (const built of Object.values(report.outputs)) {
+    for (const section of built.sections) {
+      const engine = engineText.get(`${built.output}:${section.key}`);
+      const at = built.versions.findIndex((v) => v.id === section.currentVersionId);
+      if (!STATED_KEYS.has(section.key) || engine === undefined || at < 0) continue;
+      built.versions[at] = { ...built.versions[at]!, body: engine, source: "engine" };
+    }
+  }
 }
 
 /**
@@ -477,6 +511,7 @@ export async function renderReleased(dir: string, approved: ApprovedRun, outDir:
     mkdirSync(out, { recursive: true, mode: 0o700 });
     const set = pageDataset(built.report.dataset, built.pseudonyms);
     const fellBack = fallBackSections(built.report, built.pseudonyms, built.engineText, set);
+    statedUnsaid(built.report, built.engineText);
     const masks: Record<Doc, number> = { executive: 0, full: 0, ceo: 0, microsite: 0 };
     const pageMasks: Record<Doc, number> = { executive: 0, full: 0, ceo: 0, microsite: 0 };
     const layout: PrintedLayout = await printDocuments(built.report, built.pseudonyms, paths, (html, doc) => {

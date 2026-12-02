@@ -632,9 +632,10 @@ export const CONSULTANT_STATED_UNLINKED = "A consultant hasn't yet linked the st
 
 /**
  * What an automatic run's report says where the customer has told us problems but nothing links them to findings
- * (DECISIONS.md 860): code never makes that link, and no person comes to make it, so nobody is promised.
+ * (DECISIONS.md 860, 863): it prints only when no draft that links them stands, and no person comes to make the
+ * link, so nobody is promised and it claims nothing about what the check as a whole does.
  */
-export const AUTOMATIC_STATED_UNLINKED = "We don't match the problems you told us about to particular findings, so read them beside the issues in this report.";
+export const AUTOMATIC_STATED_UNLINKED = "This report doesn't set the problems you told us about against particular findings, so read them beside the issues it lists.";
 
 const statementOf = (line: string): string => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim();
 
