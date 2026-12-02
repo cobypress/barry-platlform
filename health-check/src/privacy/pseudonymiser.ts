@@ -93,6 +93,8 @@ export class Pseudonymiser {
   #matcher: RegExp | null = null;
   /** Each alias, lower-cased, to its token. Built with the matcher, and dropped with it when a name is added. */
   #lookup: Map<string, string> | null = null;
+  /** scrub()'s steps, built with the lookup and dropped with it. */
+  #steps: ReadonlyArray<readonly [RegExp, (match: string) => string]> | null = null;
 
   constructor(entries: PseudonymEntry[] = []) {
     for (const entry of entries) {
@@ -112,6 +114,7 @@ export class Pseudonymiser {
     this.#byId.set(id, { token, id, name, aliases: [name, id, ...aliases].filter(Boolean) });
     this.#matcher = null;
     this.#lookup = null;
+    this.#steps = null;
     return token;
   }
 
@@ -130,6 +133,16 @@ export class Pseudonymiser {
 
   /** Replaces every known name, username, email and id in free text, and any other email. */
   scrub(text: string): string {
+    return this.scrubSteps().reduce((out, [pattern, by]) => out.replace(pattern, by), text);
+  }
+
+  /**
+   * scrub()'s replacements, in order, each a global pattern and what a match
+   * becomes: scrub() is exactly these, so a caller can carry a sentence's
+   * org-word marks through the same replacements (DECISIONS.md 822).
+   */
+  scrubSteps(): ReadonlyArray<readonly [RegExp, (match: string) => string]> {
+    if (this.#steps) return this.#steps;
     // Built once, not on every call: a big org scrubs hundreds of thousands of action list lines.
     if (!this.#lookup) {
       this.#lookup = new Map();
@@ -137,8 +150,8 @@ export class Pseudonymiser {
     }
     const lookup = this.#lookup;
     const matcher = this.#compile();
-    const named = matcher ? text.replace(matcher, (m) => lookup.get(m.toLowerCase()) ?? m) : text;
-    return named.replace(EMAIL, "[[email]]");
+    this.#steps = [...(matcher ? [[matcher, (m: string) => lookup.get(m.toLowerCase()) ?? m] as const] : []), [EMAIL, () => "[[email]]"] as const];
+    return this.#steps;
   }
 
   /** scrub() over every string in a JSON-shaped value. Keys are left alone. */

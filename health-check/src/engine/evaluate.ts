@@ -7,6 +7,7 @@ import type { Extractor } from "../extract/types.ts";
 import { Pseudonymiser, UNKNOWN_USER } from "../privacy/pseudonymiser.ts";
 import { DESTRUCTIVE_RECOMMENDATIONS, Finding, Metric, type Calibration, type DateRange, type Evidence, type ManualAnswer, type ManualStep, type RunScope } from "../schemas/index.ts";
 import { fixFields } from "../fix/index.ts";
+import { scrubMarked } from "../fix/marked.ts";
 import { MANUAL_STEPS } from "./manual-steps.ts";
 import { currencyNotNamedNote, currencyStanding, currencyUnknownReason, NO_CURRENCY, UNREAD_MARK } from "./currency.ts";
 import { opportunitiesExtractor, type OpportunityExtract } from "../extract/opportunities.ts";
@@ -186,7 +187,7 @@ function toFinding(rule: Rule, result: RuleResult, pseudonyms: Pseudonymiser, as
   }
   // A last pass over the text, in case a rule let a name through.
   const cleaned = pseudonyms.scrubDeep(draft) as Finding;
-  const scrubbed = { ...cleaned, ...orgWordsFor(rule, draft as Finding, cleaned) };
+  const scrubbed = { ...cleaned, ...orgWordsFor(rule, draft as Finding, cleaned, pseudonyms) };
   if (result.outcome !== "issue") return Finding.parse(scrubbed);
   // Hours to fix and a fix prompt (DECISIONS.md 628), from the scrubbed text, so a
   // prompt is built from what the finding says and nothing the scrub took out.
@@ -209,17 +210,23 @@ const MARKED = ["title", "summary", "recommendation", "notMeasurableReason"] as 
  * from the org marked (DECISIONS.md 655): those `said` made, with their spans
  * from where they were put together. A pass's or not measurable finding's title
  * is the rule's own constant, and an empty recommendation holds no words. A
- * sentence the scrub changed loses its marks, so a span can never sit on a token.
+ * sentence the scrub changed keeps its marks only where every name it replaced
+ * lay inside one org value, or outside them all (DECISIONS.md 822): a token
+ * inside a span is the org's value still; one across a span's edge leaves the
+ * sentence unknown, as before.
  */
-function orgWordsFor(rule: Rule, before: Finding, after: Finding): { orgWords?: Finding["orgWords"] } {
+function orgWordsFor(rule: Rule, before: Finding, after: Finding, pseudonyms: Pseudonymiser): { orgWords?: Finding["orgWords"] } {
   const orgWords: NonNullable<Finding["orgWords"]> = {};
   for (const key of MARKED) {
     const text = before[key];
-    if (typeof text !== "string" || text !== after[key]) continue;
+    const now = after[key];
+    if (typeof text !== "string" || typeof now !== "string") continue;
     const ownWords = text === "" || (key === "title" && before.status !== "issue" && text === rule.title) || (key === "recommendation" && text === GUARD_HELD);
     // A refused read's reason a rule passed on is known by its words, where said didn't make it (DECISIONS.md 702).
     const passed = !ownWords && !saidMade(text) && (key === "summary" || key === "notMeasurableReason") ? passedOnSpans(text) : null;
-    const marked = markSentence(text, ownWords ? [] : (passed ?? orgWordsOf(text)));
+    const spans = ownWords ? [] : (passed ?? orgWordsOf(text));
+    const carried = text === now || !spans ? { text, spans } : scrubMarked({ text, spans }, pseudonyms);
+    const marked = carried.text === now ? markSentence(now, carried.spans) : null;
     if (marked) orgWords[key] = marked;
   }
   Object.assign(orgWords, valueOrgWords(before.value, after.value));

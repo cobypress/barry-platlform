@@ -150,12 +150,14 @@ describe("the engine's marks on a finding", async () => {
     rules: [{ id: "aut.stub", version: 1, domain: "automation", title: "A stub rule", evaluate: result }],
   });
 
-  test("a sentence the name scrub changed loses its marks, so no span can sit on a person's token", () => {
+  test("a name the scrub replaces inside an org value stays inside it: the span covers the whole value as rewritten (DECISIONS.md 822)", () => {
     // Alex Morgan is a user of the synthetic org.
     const out = analyseExtracts(extracts, { modules: [stub((ctx) => ({ outcome: "pass", summary: said`Flow ${org("Alex Morgan Export")} runs.`, evidence: [ctx.ev(ev)], segmentExemptReason: "Stub." }))] });
     const f = Finding.parse(out.findings[0]);
     assert.notEqual(f.summary, "Flow Alex Morgan Export runs.");
-    assert.equal(f.orgWords?.summary, undefined);
+    assert.match(f.summary, /^Flow \[\[user:U\d{4}\]\] Export runs\.$/);
+    // Before 822 the sentence lost its marks here. The token is the org's value still, never ours.
+    assert.deepEqual(f.orgWords?.summary?.spans, [{ start: 5, end: f.summary.length - " runs.".length }]);
     // The rule's constant title is the engine's own.
     assert.deepEqual(f.orgWords?.title?.spans, []);
   });
