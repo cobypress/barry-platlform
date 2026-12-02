@@ -52,7 +52,7 @@ class SingleCurrencyOrg implements Transport {
 /** An automatic run held at connect before 700, with no calibration, as the console leaves it after "Run again": extracting, its hold and flag cleared. */
 async function pressed(options: { automatic?: boolean; switchOn?: boolean } = {}) {
   const org = new SingleCurrencyOrg();
-  const deps = baseDeps({ dataTransport: org, automatic: { on: options.switchOn ?? true, orgs: new Set([ORG15]) } });
+  const deps = baseDeps({ dataTransport: org, automatic: { on: options.switchOn ?? true } });
   deps.store.addRun(runInput({ run: consoleRun({ reviewMode: options.automatic === false ? "consultant" : "automatic" }), calibration: null, intake: null, answers: [] }));
   await deps.tokens.save(syntheticConnection());
   return { org, deps, handle: createJobHandler(deps) };

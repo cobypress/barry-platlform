@@ -22,7 +22,7 @@ import type { Transport, TransportRequest, TransportResponse } from "../../sales
 // hand as its person store does it (Run again clears every open flag, the
 // hold, and sets the run back to extracting).
 
-const ON = { on: true, orgs: new Set([ORG_ID.slice(0, 15)]) };
+const ON = { on: true };
 const SERVER_FAULT: TransportResponse = {
   status: 500,
   header: () => null,

@@ -24,7 +24,7 @@ import { baseDeps, consoleRun, oauthClient, RUN_ID, runInput, syntheticConnectio
 // connect; anything else leaves it exactly as it was (DECISIONS.md 745).
 
 const ORG15 = ORG_ID.slice(0, 15);
-const ON = { on: true, orgs: new Set([ORG15]) };
+const ON = { on: true };
 const AGAIN = { final: false, jobId: `run-${RUN_ID}-again-1764000000000` };
 const SETTINGS = /\/connect\/organization$/;
 const ACCEPTED: OrgSettingsVariant[] = ["top", "features", "both"];

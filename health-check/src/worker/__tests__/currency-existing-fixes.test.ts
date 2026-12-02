@@ -27,7 +27,7 @@ import { baseDeps, consoleRun, FlakyTransport, oauthClient, RUN_ID, runInput, sy
 // cause of a failed currency query is said.
 
 const ORG15 = ORG_ID.slice(0, 15);
-const ON = { on: true, orgs: new Set([ORG15]) };
+const ON = { on: true };
 const SETTINGS = /\/connect\/organization$/;
 const single = (extra: ConstructorParameters<typeof Simulator>[0] = {}) => new Simulator({ orgSettings: "top", dropFields: { Organization: ["DefaultCurrencyIsoCode"] }, ...extra });
 
@@ -216,7 +216,7 @@ describe("the real cause of a failed currency query, and the eligibility branche
 
   test("the switch off: the run is refused before anything about the currency is read", async () => {
     const sim = single();
-    const deps = baseDeps({ dataTransport: sim, automatic: { on: false, orgs: new Set([ORG15]) } });
+    const deps = baseDeps({ dataTransport: sim, automatic: { on: false } });
     deps.store.addRun(runInput({ run: consoleRun({ reviewMode: "automatic" }), calibration: await unnamed(), intake: null, answers: [] }));
     await deps.tokens.save(syntheticConnection());
     const out = await createJobHandler(deps)({ kind: "run", runId: RUN_ID }, { final: true } as never);

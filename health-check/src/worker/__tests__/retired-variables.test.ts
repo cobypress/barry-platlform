@@ -28,7 +28,7 @@ const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
   ...extra,
 });
 const OFF = Object.fromEntries(RETIRED_VARIABLES.map((name) => [name, "off"]));
-const ON = { on: true, orgs: new Set([ORG_ID.slice(0, 15)]) };
+const ON = { on: true };
 const FILES = ["findings.json", "metrics.json", "scores.json", "action-lists.json", "raw-notes.md", "rules.json", "calibration.json"];
 
 /** One worker run of the synthetic org, its result files and run.json's marker, with the process environment as given. */

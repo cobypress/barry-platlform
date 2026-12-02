@@ -90,7 +90,7 @@ function problemWith(input: RunJobInput, deps: WorkerDeps, pulseOfAutomatic = fa
   // would let that check read.
   if (input.calibration.source === "org_settings" && input.run.reviewMode !== "automatic") {
     if (!pulseOfAutomatic) return ORG_SETTINGS_ON_CONSULTANT_RUN;
-    const refused = automaticRefusal({ reviewMode: "automatic", orgId: input.run.orgId }, deps.automatic);
+    const refused = automaticRefusal({ reviewMode: "automatic" }, deps.automatic);
     if (refused) return refused;
   }
   if (input.run.connectionKind !== "oauth") return "This run is set to use a CLI login. The worker only reads through a connection a customer's admin authorised.";

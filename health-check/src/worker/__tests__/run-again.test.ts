@@ -26,7 +26,7 @@ const AGAIN_ID = `run-${RUN_ID}-again-${TOKEN}`;
 /** An automatic run held for its score, as a person finds it before pressing "Run again". */
 async function heldRun(reviewMode: "automatic" | "consultant" = "automatic") {
   const transport = new AutomaticReplay();
-  const deps = baseDeps({ dataTransport: transport, automatic: { on: true, orgs: new Set([ORG15]) } });
+  const deps = baseDeps({ dataTransport: transport, automatic: { on: true } });
   deps.store.addRun(runInput({ run: consoleRun({ id: PREVIOUS, status: "released", startedAt: "2026-09-30T09:00:00.000Z" }) }));
   Object.assign(deps.store.runs.get(PREVIOUS)!, { overallScore: 5, overallGrade: "C" });
   deps.store.releases.set(PREVIOUS, [Release.parse({ id: "rel-0001", runId: PREVIOUS, output: "executive_summary", sectionIds: ["s-0001"], releasedBy: "consultant@example.com", releasedAt: "2026-10-01T09:00:00.000Z" })]);
@@ -191,7 +191,7 @@ describe("a person's Run again of an automatic run (DECISIONS.md 698)", () => {
   test("the switch off still refuses it before anything is cleared or read", async () => {
     const { deps, transport, handle, dir } = await heldRun();
     reset(deps);
-    deps.automatic = { on: false, orgs: new Set() };
+    deps.automatic = { on: false };
     const readBefore = transport.requests.length;
     const outcome = await handle({ kind: "run", runId: RUN_ID }, { final: true, jobId: AGAIN_ID });
     assert.equal(outcome.outcome, "failed");

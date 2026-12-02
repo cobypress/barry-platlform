@@ -55,8 +55,6 @@ const transient = (err: unknown): boolean => !(err instanceof OAuthError) || /^H
 /** An automatic run's connect with the worker's switch off: refused before anything is exchanged (DECISIONS.md 692). */
 // Said to a customer who bought online and has no consultant (DECISIONS.md 693): we, Black Cloud, are who they ask.
 export const AUTOMATIC_OFF_AT_CONNECT = "Barometer can't run this health check by itself yet, so we didn't connect and read nothing. Get in touch with us and we'll sort it out.";
-/** An automatic run's connect to an org the switch doesn't list: the tokens are revoked before anything is read. */
-export const AUTOMATIC_ORG_AT_CONNECT = "Barometer can't run this health check by itself for this Salesforce org yet, so we disconnected it and read nothing. Get in touch with us and we'll sort it out.";
 
 class Refusal extends Error {
   constructor(reason: string) {
@@ -201,11 +199,6 @@ async function connectLocked(linkId: string, deps: WorkerDeps, attempt: Attempt)
       if (job.runOrgId !== ORG_AWAITING_CONNECT && job.runOrgId.slice(0, 15) !== tokens.orgId.slice(0, 15)) {
         await revokeQuietly(tokens, deps, log);
         throw new Refusal(`You signed in to a different Salesforce org (${tokens.orgId.slice(0, 15)}) from the one this health check is for (${job.runOrgId.slice(0, 15)}), so we disconnected it and read nothing. Sign in to the right org, or ${ask.charAt(0).toLowerCase()}${ask.slice(1)}.`);
-      }
-      // The org is known only now: one the switch doesn't list keeps nothing (DECISIONS.md 692).
-      if (job.automaticRunId && automaticRefusal({ reviewMode: "automatic", orgId: tokens.orgId }, deps.automatic)) {
-        await revokeQuietly(tokens, deps, log);
-        throw new Refusal(AUTOMATIC_ORG_AT_CONNECT);
       }
       if (previous && previous.orgId.slice(0, 15) !== tokens.orgId.slice(0, 15)) {
         await revokeQuietly(tokens, deps, log);
@@ -499,11 +492,11 @@ async function queueAutomatic(runId: string, deps: WorkerDeps, at: () => string,
  * Calibrated, never queued: queued. Idempotent, and never throws.
  */
 async function finishAutomatic(runId: string, name: string, runOrgId: string, deps: WorkerDeps, at: () => string, log: (line: string) => void): Promise<string> {
-  // The switch first, before anything is read (DECISIONS.md 693): off, or the org no longer listed, and nothing is read, saved or queued.
-  const refused = automaticRefusal({ reviewMode: "automatic", orgId: runOrgId }, deps.automatic);
+  // The switch first, before anything is read (DECISIONS.md 693): off, and nothing is read, saved or queued.
+  const refused = automaticRefusal({ reviewMode: "automatic" }, deps.automatic);
   if (refused || runOrgId === ORG_AWAITING_CONNECT) {
     log(`Automatic run ${runId}'s connect wasn't finished: ${refused ?? "the run has no org yet"}`);
-    return "Automatic runs aren't allowed for this org on this worker now, so nothing was read.";
+    return "Automatic runs aren't allowed on this worker now, so nothing was read.";
   }
   let state: Awaited<ReturnType<WorkerDeps["store"]["automaticRunState"]>>;
   try {

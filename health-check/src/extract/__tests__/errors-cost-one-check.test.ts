@@ -322,7 +322,7 @@ async function automaticWorker(answer: Answer) {
       return (await answer(request, nth, () => inner.send(request))) ?? inner.send(request);
     },
   };
-  const deps = baseDeps({ dataTransport: transport, automatic: { on: true, orgs: new Set([org.ORG_ID.slice(0, 15)]) } });
+  const deps = baseDeps({ dataTransport: transport, automatic: { on: true } });
   deps.store.addRun(runInput({ run: consoleRun({ reviewMode: "automatic" }), calibration: await automaticSyntheticCalibration(), intake: null, answers: [] }));
   await deps.tokens.save(syntheticConnection());
   const handle = createJobHandler(deps);

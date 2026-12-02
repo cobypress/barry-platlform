@@ -91,7 +91,7 @@ describe("a delivery's row (DECISIONS.md 722)", () => {
   });
 
   test("an automatic run stopped at its budget: stopped_budget, its last step too", async () => {
-    const deps = baseDeps({ dataTransport: new Simulator({ dailyLimit: 1_500 }), automatic: { on: true, orgs: new Set([ORG_ID.slice(0, 15)]) } });
+    const deps = baseDeps({ dataTransport: new Simulator({ dailyLimit: 1_500 }), automatic: { on: true } });
     deps.store.addRun(runInput({ run: consoleRun({ reviewMode: "automatic" }), calibration: await automaticSyntheticCalibration(), intake: null, answers: [] }));
     await deps.tokens.save(syntheticConnection());
     const outcome = await createJobHandler(deps)({ kind: "run", runId: RUN_ID }, { final: false });

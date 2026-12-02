@@ -31,7 +31,7 @@ import { baseDeps, consoleRun, RUN_ID, runInput, syntheticConnection } from "./h
 // key and no network.
 
 const ORG15 = ORG_ID.slice(0, 15);
-const ON = { on: true, orgs: new Set([ORG15]) };
+const ON = { on: true };
 const AT = "2026-10-31T09:00:00.000Z";
 const ROUTE = {} as const;
 const first = await runFromRecording();

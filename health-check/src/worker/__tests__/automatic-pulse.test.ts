@@ -17,14 +17,14 @@ import { baseDeps, consoleRun, runInput, syntheticConnection } from "./helpers.t
 // reviews still never starts from a calibration no person confirmed.
 
 const ORG15 = ORG_ID.slice(0, 15);
-const ON = { on: true, orgs: new Set([ORG15]) };
+const ON = { on: true };
 const BASELINE = "hc-2026-09-30-00000001";
 const SECOND = "hc-2026-10-15-00000003";
 const PULSE = "hc-2026-10-31-00000002";
 const last = { final: true };
 
 /** A customer's first check, released, and a pulse against it (and, `chain`, against a pulse before it). */
-async function customer(o: { mode: "automatic" | "consultant"; calibration: Calibration; pulseCalibration?: Calibration; chain?: boolean; baselineOrg?: string; automatic?: { on: boolean; orgs: Set<string> } }) {
+async function customer(o: { mode: "automatic" | "consultant"; calibration: Calibration; pulseCalibration?: Calibration; chain?: boolean; baselineOrg?: string; automatic?: { on: boolean } }) {
   const deps = baseDeps({ dataTransport: new Simulator(), automatic: o.automatic ?? ON });
   await deps.tokens.save(syntheticConnection());
   const handle = createJobHandler(deps);
@@ -84,7 +84,7 @@ describe("an automatic customer's monthly pulse (746)", () => {
   });
 
   test("an automatic customer's pulse reads only where the switch lets its check read", async () => {
-    const deps = baseDeps({ dataTransport: new Simulator(), automatic: { on: false, orgs: new Set() } });
+    const deps = baseDeps({ dataTransport: new Simulator(), automatic: { on: false } });
     await deps.tokens.save(syntheticConnection());
     deps.store.addRun(runInput({ run: consoleRun({ id: BASELINE, reviewMode: "automatic", status: "released" }), calibration: await automaticOne(), intake: null, answers: [] }));
     deps.store.addRun(runInput({ run: consoleRun({ id: PULSE, product: "pulse", baselineRunId: BASELINE }), calibration: await automaticOne() }));
