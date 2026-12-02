@@ -12,6 +12,8 @@ import { Simulator } from "../simulator.ts";
 import { AS_OF, CONNECTED_USER } from "../synthetic-org.ts";
 import { ENGINE_STAGES_SOQL, STAGES_SOQL } from "../../extract/opportunities.ts";
 import { DURATION_MEDIANS } from "../../domains/average.ts";
+import { renderRawNotes } from "../../notes/raw-notes.ts";
+import { loadRun } from "../../render/render-run.ts";
 
 /** The measures decision 853 typed hours. */
 const HOURS_MEASURES = ["lead.median_response_hours", "survey.admin_hours", "survey.rekeying_hours", "survey.hours_lost"];
@@ -127,6 +129,13 @@ function withoutHours(dir: string): void {
     return { ...m, unit: "count", ...(m.stats ? { stats } : {}) };
   });
   writeFileSync(path, `${JSON.stringify(metrics, null, 2)}\n`);
+}
+
+/** The run's raw-notes.md written again from the run folder's files, as the run writes it from its output. */
+function rewriteRawNotes(dir: string): void {
+  const { input, pseudonyms } = loadRun(dir, { baseline: false });
+  const { run, calibration, findings, metrics, manualSteps, scores, facts } = input;
+  writeFileSync(join(dir, "raw-notes.md"), renderRawNotes({ run, calibration, findings, metrics, manualSteps, scores, facts, pseudonyms }));
 }
 
 /** The run's metrics.json with decision 709's average taken out of each duration's stats, and 844's and 853's after it. */
@@ -269,19 +278,21 @@ test("decision 844 moved metrics.json by its averages alone: without them it is 
   }
 });
 
-test("decision 853 moved metrics.json by the hours measures' unit and average alone: without them it is as it was", async () => {
+test("decision 853 moved metrics.json and raw-notes.md by the hours measures' unit and average alone: without them both are as they were", async () => {
   for (const [name, dir] of [["recorded", await recordedDir()], ["generated", await generatedDir()]] as const) {
     const metrics = JSON.parse(readFileSync(join(dir, "metrics.json"), "utf8")) as Array<{ id: string; unit: string; stats?: Record<string, number> }>;
     const lead = metrics.find((m) => m.id === "lead.median_response_hours");
     assert.equal(lead?.unit, "hours", name);
     assert.equal(typeof lead?.stats?.mean, "number", name);
+    // The raw notes written again from the folder's files are the run's own, byte for byte, so the rewrite below shows only what the metrics change.
+    rewriteRawNotes(dir);
+    assert.equal(fingerprint(dir)["raw-notes.md"], GOLDEN[name]!["raw-notes.md"], `${name}: the rewrite is the run's own notes`);
+    // With 853 taken out of metrics.json and the notes written again from it, every file is as before 853.
     withoutHours(dir);
+    rewriteRawNotes(dir);
     const { "findings.json": _f, ...rest } = fingerprint(dir);
-    const { "findings.json": _g, "raw-notes.md": _r, ...expected }: Record<string, string> = { ...GOLDEN[name], ...BEFORE_853[name] };
-    const { "raw-notes.md": notes, ...others } = rest;
-    assert.deepEqual(others, expected, name);
-    // The raw notes are written by the run, so they keep 853's lines: the heading's unit and the detail's mean.
-    assert.equal(notes, GOLDEN[name]!["raw-notes.md"], name);
+    const { "findings.json": _g, ...expected }: Record<string, string> = { ...GOLDEN[name], ...BEFORE_853[name] };
+    assert.deepEqual(rest, expected, name);
   }
 });
 
