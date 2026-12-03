@@ -97,7 +97,17 @@ export function seed(sf: Sf, dir: string, today: string, log: Log): SeedResult {
     }
 
     for (const sobject of CREATE_ORDER) {
-      const pending = plan.records.filter((p) => p.sobject === sobject && !state.ids[p.key]);
+      let pending = plan.records.filter((p) => p.sobject === sobject && !state.ids[p.key]);
+      // Salesforce refuses a new campaign member on a converted lead. One left unmade by an
+      // earlier run can never be made on a later one, so it is left out and said, not counted
+      // as a refusal on every run from then on.
+      if (sobject === "CampaignMember") {
+        const late = pending.filter((p) => state.converted[(p.fields.LeadId as { ref?: string } | undefined)?.ref ?? ""]);
+        if (late.length) {
+          pending = pending.filter((p) => !late.includes(p));
+          log(`CampaignMember: ${late.length} left out, their leads are already converted.`);
+        }
+      }
       // Records whose parent is missing wait for a later run.
       const ready = pending.filter((p) => {
         try {

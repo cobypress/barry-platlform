@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../cli.ts";
@@ -167,4 +167,32 @@ test("tick is decided by the state and the date, and a date runs once", () => {
   assert.equal(next.code, 0);
   assert.ok(a.history.length > history);
   assert.equal(rb.code, 0);
+});
+
+test("a campaign member left unmade whose lead has since been converted is left out, not refused on every run", () => {
+  const fake = new FakeOrg();
+  const d = dir();
+  assert.equal(run(fake, ["seed", "--state", d, "--date", ANCHOR]).code, 0);
+  const plan = buildPlan(ANCHOR);
+  const state = readState(d);
+  const members = plan.records.filter((p) => p.sobject === "CampaignMember");
+  const onConverted = members.filter((p) => state.converted[(p.fields.LeadId as { ref?: string } | undefined)?.ref ?? ""]);
+  const onOpen = members.find((p) => p.fields.LeadId && !onConverted.includes(p));
+  assert.ok(onConverted.length > 0 && onOpen, "the plan has members on both kinds of lead");
+  // As after a run cut off before these were made: the state no longer holds them.
+  for (const p of [...onConverted, onOpen as (typeof members)[number]]) {
+    delete state.ids[p.key];
+    delete state.objects[p.key];
+    delete state.walked[p.key];
+  }
+  writeFileSync(join(d, "state.json"), JSON.stringify(state));
+  const before = posts(fake);
+  const again = run(fake, ["seed", "--state", d, "--date", ANCHOR]);
+  assert.equal(again.code, 0, again.out);
+  assert.match(again.out, new RegExp(`CampaignMember: ${onConverted.length} left out, their leads are already converted\\.`));
+  assert.match(again.out, /The org refused nothing\./);
+  const after = readState(d);
+  assert.ok(after.ids[(onOpen as (typeof members)[number]).key], "the member on an unconverted lead is made");
+  for (const p of onConverted) assert.equal(after.ids[p.key], undefined);
+  assert.equal(posts(fake) - before, 1, "one create call, for the one member that can be made");
 });
