@@ -1,6 +1,6 @@
 import { orgExtractor } from "../../extract/configuration.ts";
 import { named } from "../../engine/named.ts";
-import { joinSaid, org, said } from "../../engine/org-words.ts";
+import { joinSaid, org, said, word } from "../../engine/org-words.ts";
 import { opportunitiesGate } from "../gate.ts";
 import { daysBefore } from "../../extract/types.ts";
 import { licencesExtractor, usersExtractor, type UserLicenseRow } from "../../extract/users.ts";
@@ -166,7 +166,7 @@ function activeShare(ctx: Ctx, paid: UserLicenseRow[], usedSeats: number, licenc
   const recent = users.data.filter((u) => u.IsActive && names.has(licenceOf(u)) && u.LastLoginDate !== null && new Date(u.LastLoginDate) >= cutoff);
   // Seats in use come from Salesforce's licence counts, and users from the user
   // list. If they disagree this far, a share of one over the other means nothing.
-  if (recent.length > usedSeats) return notMeasurable(d, evidence, named(said`${recent.length} users logged in recently, more than the ${usedSeats} seats Salesforce counts as in use, so the two counts don't agree.`, { recent: recent.length, usedSeats }));
+  if (recent.length > usedSeats) return notMeasurable(d, evidence, named(said`${recent.length} users logged in recently, more than the ${usedSeats} seats Salesforce counts as in use, so the ${word("two")} counts don't agree.`, { recent: recent.length, usedSeats }));
   const segments = paid
     .filter((l) => l.UsedLicenses > 0)
     .map((l) => {

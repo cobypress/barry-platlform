@@ -267,7 +267,7 @@ const unusedAccess: Rule = {
     return {
       outcome: "issue",
       title: said`Some profiles and permission sets aren't used by anyone`,
-      summary: said`${parts}. Each one is more to review whenever access changes, and an unused one can be given out again without anyone checking what it grants.`,
+      summary: said`${parts}. Each one is more to review whenever access changes, and an unused ${word("one")} can be given out again without anyone checking what it grants.`,
       recommendation: said`Check each with whoever set it up, then delete the ones nobody needs, starting with any that grant wide access.`,
       recommendationType: "investigate",
       severity: "low",
@@ -313,7 +313,7 @@ const peerOutliers: Rule = {
       }
     }
     const evidence = [
-      ctx.ev(access.assignments.source, { count: access.assignments.status === "ok" ? access.assignments.data.length : null, exclusions: ["Inactive users", "System administrators", `Profiles with fewer than ${MIN_PEERS} active users`, "Standard and installed packages' permission sets", privileged.status === "ok" ? "Sets granting Modify or View All Data, which have their own checks" : "Which sets grant Modify or View All Data couldn't be read, so they're compared like any other"] }),
+      ctx.ev(access.assignments.source, { count: access.assignments.status === "ok" ? access.assignments.data.length : null, exclusions: ["Inactive users", "System administrators", named(`Profiles with fewer than ${MIN_PEERS} active users`, { minPeers: MIN_PEERS }), "Standard and installed packages' permission sets", privileged.status === "ok" ? "Sets granting Modify or View All Data, which have their own checks" : "Which sets grant Modify or View All Data couldn't be read, so they're compared like any other"] }),
       ctx.ev(users.source, { count: people.length }),
     ];
     const segments = [{ dimension: "profile", segments: compared.length }, { dimension: "permission set", segments: ours.size }];
@@ -324,7 +324,7 @@ const peerOutliers: Rule = {
     return {
       outcome: "issue",
       title: said`Some people hold access nobody else on their profile has`,
-      summary: named(said`${plural(facts.people, "person", "people")} ${facts.people === 1 ? "holds" : "hold"} a permission set that nobody else on their profile does: ${joinSaid(listed, ", ")}${outliers.length > MAX_LISTED ? said`, and ${outliers.length - MAX_LISTED} more` : ""}. Access given to one person for one job tends to stay after the job is done.`, { people: facts.people }),
+      summary: named(said`${plural(facts.people, "person", "people")} ${facts.people === 1 ? "holds" : "hold"} a permission set that nobody else on their profile does: ${joinSaid(listed, ", ")}${outliers.length > MAX_LISTED ? said`, and ${outliers.length - MAX_LISTED} more` : ""}. Access given to ${word("one")} person for ${word("one")} job tends to stay after the job is done.`, { people: facts.people }),
       recommendation: said`Check with each person's manager whether they still need it, and remove it if not. If they do, write down why.`,
       recommendationType: "investigate",
       severity: "low",

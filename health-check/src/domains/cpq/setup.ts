@@ -7,7 +7,7 @@ import type { DomainModule } from "../types.ts";
 import { labelsOf } from "../labels.ts";
 import { labelsExtractor } from "../../extract/labels.ts";
 import { presenceGap } from "./shared.ts";
-import { org, said, type Said } from "../../engine/org-words.ts";
+import { org, said, type Said, word } from "../../engine/org-words.ts";
 import { andList } from "../../engine/said-forms.ts";
 import { WHERE } from "../where.ts";
 
@@ -113,13 +113,13 @@ const priceRuleConflicts: Rule = {
     const evidence = [ctx.ev(priceRules.source, { count: active.length, exclusions: ["Inactive rules", "Rules with no evaluation order"] }), ctx.ev(priceActions.source, { count: priceActions.data.length, ...(pairs.length ? { note: `Fields set by both rules of a pair: ${[...new Set(pairs.map((p) => p.field))].join(", ")}` } : {}) })];
     const segments = [{ dimension: "evaluation order", segments: new Set(active.map((r) => r.SBQQ__EvaluationOrder__c)).size }];
     const facts = { pairs: pairs.length, activeRules: active.length };
-    if (active.length < 2) return { outcome: "pass", summary: said`There ${active.length === 1 ? "is one active price rule" : "are no active price rules"} to compare.`, evidence, segmentExemptReason: "There are too few rules to compare.", facts };
-    if (pairs.length === 0) return { outcome: "pass", summary: valued(said`No two of the ${active.length} active price rules set the same field at the same evaluation event and order.`, { active: active.length }), evidence, segmentsChecked: segments, facts };
+    if (active.length < 2) return { outcome: "pass", summary: valued(said`There ${active.length === 1 ? "is one active price rule" : "are no active price rules"} to compare.`, { active: active.length }), evidence, segmentExemptReason: "There are too few rules to compare.", facts };
+    if (pairs.length === 0) return { outcome: "pass", summary: valued(said`No ${word("two")} of the ${active.length} active price rules set the same field at the same evaluation event and order.`, { active: active.length }), evidence, segmentsChecked: segments, facts };
     return {
       outcome: "issue",
       title: said`Some price rules compete to set the same field`,
-      summary: valued(said`${plural(pairs.length, "pair")} of active price rules set the same field, at the same evaluation event and in the same evaluation order: ${andList(pairs.slice(0, MAX_LISTED).map((p) => said`${org(p.a)} and ${org(p.b)} (${p.named})`))}${pairs.length > MAX_LISTED ? said`, and ${pairs.length - MAX_LISTED} more` : ""}. When both apply, which one wins depends on the order CPQ happens to run them in, so a price can change without anyone changing a rule.`, { pairs: pairs.length }),
-      recommendation: said`Give each pair a different evaluation order, or merge them into one rule, and compare quote totals before and after.`,
+      summary: valued(said`${plural(pairs.length, "pair")} of active price rules set the same field, at the same evaluation event and in the same evaluation order: ${andList(pairs.slice(0, MAX_LISTED).map((p) => said`${org(p.a)} and ${org(p.b)} (${p.named})`))}${pairs.length > MAX_LISTED ? said`, and ${pairs.length - MAX_LISTED} more` : ""}. When both apply, which ${word("one")} wins depends on the order CPQ happens to run them in, so a price can change without anyone changing a rule.`, { pairs: pairs.length }),
+      recommendation: said`Give each pair a different evaluation order, or merge them into ${word("one")} rule, and compare quote totals before and after.`,
       recommendationType: "change",
       severity: "medium",
       confidence: "medium",
@@ -165,7 +165,7 @@ const twinFieldMismatch: Rule = {
       outcome: "issue",
       title: said`Some twin fields won't copy`,
       summary: valued(said`${plural(mismatches.length, "custom field")} on quote lines ${mismatches.length === 1 ? "shares" : "share"} an API name with a field of a different type: ${andList(mismatches.slice(0, MAX_LISTED).map((m) => said`${org(m.label)} (${org(m.line)} on the quote line, ${org(m.other)} on the ${m.where})`))}. CPQ copies twin fields only when the name and type match, so these values don't carry over.`, { mismatches: mismatches.length }),
-      recommendation: said`Give each pair the same type, or rename one of them if they aren't meant to be twins.`,
+      recommendation: said`Give each pair the same type, or rename ${word("one")} of them if they aren't meant to be twins.`,
       recommendationType: "change",
       severity: "medium",
       confidence: "medium",

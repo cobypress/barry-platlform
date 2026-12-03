@@ -316,8 +316,8 @@ const accountConcentration = concentrationRule({
   // The account's name isn't read, so the token restores to its id for the consultant to look up.
   labelOf: (ctx, key) => ctx.pseudonyms.label("account", key, key),
   minKeys: 2,
-  issueTitle: said`Too much of your pipeline rests on one account`,
-  sentence: (share) => named(said`One account holds ${share}% of open pipeline. If that relationship stalls, the number goes with it.`, { share: [share, "percent"] }),
+  issueTitle: said`Too much of your pipeline rests on ${word("one")} account`,
+  sentence: (share) => named(said`${word("One")} account holds ${share}% of open pipeline. If that relationship stalls, the number goes with it.`, { share: [share, "percent"] }),
   recommendation: said`Check how much of this is real, then build pipeline elsewhere so ${word("one")} account can't decide the quarter.`,
 });
 
@@ -329,8 +329,8 @@ const repConcentration = concentrationRule({
   subject: "rep",
   labelOf: (ctx, key) => ctx.userLabel(key),
   minKeys: MIN_REPS,
-  issueTitle: said`Too much of your pipeline rests on one rep`,
-  sentence: (share) => named(said`One rep holds ${share}% of open pipeline, so an absence or a departure would leave a large gap.`, { share: [share, "percent"] }),
+  issueTitle: said`Too much of your pipeline rests on ${word("one")} rep`,
+  sentence: (share) => named(said`${word("One")} rep holds ${share}% of open pipeline, so an absence or a departure would leave a large gap.`, { share: [share, "percent"] }),
   recommendation: said`Check the territory split, and make sure someone else knows these deals.`,
 });
 
@@ -352,7 +352,7 @@ export function coverageOf(ctx: RuleContext | Omit<RuleContext, "metrics">, deal
   if ("switchedOff" in type) return { reason: said`The calibration keeps targets in Forecasting quotas, but no revenue forecast type is active, so there is no quota to read. Tell us where targets are kept.`, evidence: noTarget };
   if ("reason" in type) return { reason: type.reason, evidence: noTarget };
   const fiscal = fiscalStartOf(ctx);
-  if (!fiscal) return { reason: said`The org's fiscal year couldn't be read, and the calibration doesn't set one.`, evidence: noTarget };
+  if (!fiscal) return { reason: said`The org's fiscal year couldn't be read, and the calibration doesn't set ${word("one")}.`, evidence: noTarget };
 
   const today = todayIn(ctx);
   const quarter = quarterBounds(new Date(`${today}T00:00:00Z`), fiscal);

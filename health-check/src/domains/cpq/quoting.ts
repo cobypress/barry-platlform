@@ -1,5 +1,5 @@
 import { notSized, onlyCount, pct, plural, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
-import { named as valued } from "../../engine/named.ts";
+import { aside, named as valued } from "../../engine/named.ts";
 import { cpqQuotesExtractor, cpqSetupExtractor, RENEWAL_DAYS, type QuoteRow } from "../../extract/cpq.ts";
 import { missingFieldReason } from "../../extract/fields.ts";
 import { schemaExtractor } from "../../extract/configuration.ts";
@@ -10,7 +10,7 @@ import { loadPipeline, unsplitLostReason, type Deal } from "../historic-pipeline
 import { groupBy, median } from "../historic-pipeline/metrics.ts";
 import type { DomainModule } from "../types.ts";
 import { discountOf, presenceGap } from "./shared.ts";
-import { eng, org, said, type Said } from "../../engine/org-words.ts";
+import { eng, org, said, type Said, word } from "../../engine/org-words.ts";
 import { andList, grouped } from "../../engine/said-forms.ts";
 
 // How quotes are priced and handed on: discounts against list price and who
@@ -53,7 +53,7 @@ function quotedDeals(ctx: RuleContext): { rows: Quoted[]; multiCurrency: boolean
     const discount = quote ? discountOf(quote) : null;
     return quote && discount !== null ? [{ deal, quote, discount }] : [];
   });
-  const evidence = [ctx.ev(quotes.source, { count: quotes.data.length, dateRange: ctx.window, note: "Primary quotes only, matched to their opportunity" }), { ...data.evidence[0]!, count: rows.length, exclusions: [...data.exclusions, "Deals with no primary quote, or one with no list amount", "Open deals"] }];
+  const evidence = [ctx.ev(quotes.source, { count: quotes.data.length, dateRange: ctx.window, note: "Primary quotes only, matched to their opportunity" }), { ...data.evidence[0]!, count: rows.length, exclusions: [...data.exclusions, aside("Deals with no primary quote, or one with no list amount", "one"), "Open deals"] }];
   return { rows, multiCurrency: data.multiCurrency, evidence };
 }
 
@@ -148,7 +148,7 @@ const discountLeakage: Rule = {
     return {
       outcome: "issue",
       // Singular when one is named, so the title matches the summary (night 3 reading pass).
-      title: flagged.length === 1 ? said`${flagged[0]!.dimension === "rep" ? "One rep discounts" : "One team discounts"} deeper than peers without winning more` : said`Some teams and reps discount deeper without winning more`,
+      title: flagged.length === 1 ? valued(said`${flagged[0]!.dimension === "rep" ? "One rep discounts" : "One team discounts"} deeper than peers without winning more`, { flagged: flagged.length }) : said`Some teams and reps discount deeper without winning more`,
       summary: valued(said`${opening} ${andList(flagged.slice(0, MAX_LISTED).map((f) => said`${org(f.key)} discounts ${f.median}% against ${f.peerMedian}% for ${f.against}, and wins ${f.rate}% of closed deals against ${f.peerRate}%`))}${flagged.length > MAX_LISTED ? said`, and ${flagged.length - MAX_LISTED} more` : ""}. That's at least ${DISCOUNT_GAP} points deeper, without winning more often.`, { discountGap: [DISCOUNT_GAP, "points"] }),
       recommendation: said`Agree a discount policy with limits by deal size, send anything deeper through approval, and review these deals against it in pipeline meetings.`,
       recommendationType: "change",
@@ -197,7 +197,7 @@ const discountApprovals: Rule = {
     });
     const without = deep.filter(({ q }) => !approved.has(q.Id.slice(0, 15)));
     // A cut-off read can't show a quote had no approval: it may be among the rows not read (DECISIONS.md 325).
-    if (without.length > 0 && approvals.truncated) return { outcome: "not_measurable", reason: valued(said`The approvals read stopped at ${grouped(approvals.data.length)} rows, so a quote with no approval among them may have one we didn't read.`, { data: approvals.data.length }), evidence: [ctx.ev(approvals.source, { count: approvals.data.length, dateRange: ctx.window, note: "Approval processes started in the window, cut off" })] };
+    if (without.length > 0 && approvals.truncated) return { outcome: "not_measurable", reason: valued(said`The approvals read stopped at ${grouped(approvals.data.length)} rows, so a quote with no approval among them may have ${word("one")} we didn't read.`, { data: approvals.data.length }), evidence: [ctx.ev(approvals.source, { count: approvals.data.length, dateRange: ctx.window, note: "Approval processes started in the window, cut off" })] };
     const anyApproval = quotes.data.some((q) => approved.has(q.Id.slice(0, 15)));
     const evidence = [ctx.ev(quotes.source, { count: deep.length, dateRange: ctx.window, note: `Primary quotes on won deals discounted ${DEEP_DISCOUNT}% or more off list price`, exclusions: ["Quotes on deals still open or lost, whose approval may not have been needed or reached yet"] }), ctx.ev(approvals.source, { count: approvals.data.length, dateRange: ctx.window, note: "Approval processes started in the window, matched to quotes by id" })];
     const share = pct(without.length, deep.length);
@@ -208,7 +208,7 @@ const discountApprovals: Rule = {
     return {
       outcome: "issue",
       title: said`Deep discounts aren't going through approval`,
-      summary: valued(said`Of ${plural(deep.length, "primary quote")} on won deals in the window discounted ${DEEP_DISCOUNT}% or more off list price, ${without.length} (${share}%) never went through an approval process in Salesforce.${anyApproval ? "" : " No quote went through one at all."} We use ${DEEP_DISCOUNT}% as the line, which is our judgement rather than your policy.`, { deep: deep.length, deepDiscount: [DEEP_DISCOUNT, "percent"], without: without.length, share: [share, "percent"], deepDiscount2: [DEEP_DISCOUNT, "percent"] }),
+      summary: valued(said`Of ${plural(deep.length, "primary quote")} on won deals in the window discounted ${DEEP_DISCOUNT}% or more off list price, ${without.length} (${share}%) never went through an approval process in Salesforce.${anyApproval ? "" : aside(" No quote went through one at all.", "one")} We use ${DEEP_DISCOUNT}% as the line, which is our judgement rather than your policy.`, { deep: deep.length, deepDiscount: [DEEP_DISCOUNT, "percent"], without: without.length, share: [share, "percent"], deepDiscount2: [DEEP_DISCOUNT, "percent"] }),
       recommendation: said`Set the discount levels that need sign-off, build them into an approval process on the quote, and check who agreed the ones listed.`,
       recommendationType: "change",
       severity: share >= 50 ? "medium" : "low",

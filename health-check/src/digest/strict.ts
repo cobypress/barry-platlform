@@ -63,6 +63,10 @@ const KIND_BY_PATH: Readonly<Record<string, StrictKind>> = {
   "metrics[].exclusions[]": "metricExclusions",
   "metrics[].reason": "metricReason",
   "metrics[].unit": "metricLabel",
+  // Why a block says nothing (DECISIONS.md 892): the stage probabilities' as a not-measurable reason, as a finding's is;
+  // the path insights' stays with its block, which settles apart (758), named here so neither falls to "other".
+  "probability.notStated.reason": "notMeasurableReason",
+  "paths.notStated.reason": "paths",
 };
 
 export function strictKindOf(path: string): StrictKind {

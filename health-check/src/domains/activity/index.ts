@@ -12,7 +12,7 @@ import { localDay, todayIn, zoneNote, zoneOf } from "../time-zone.ts";
 import type { Evidence, Metric, SeriesPoint } from "../../schemas/index.ts";
 import type { DomainModule } from "../types.ts";
 import { loadActivity, type ActivityData, type Touch } from "./load.ts";
-import { org, said, type Said } from "../../engine/org-words.ts";
+import { org, said, type Said, word } from "../../engine/org-words.ts";
 
 /** Our name for a segment's dimension: one of the rules' own keys, or, to be safe, the org's words (DECISIONS.md 657). */
 const DIMENSION_WORDS = ["team", "rep", "task type"] as const;
@@ -27,6 +27,8 @@ const DOMAIN = "activity";
 const RECENT_MONTHS = 3;
 const PRIOR_MONTHS = 6;
 const COLLAPSE_RATIO = 0.5;
+/** The fall COLLAPSE_RATIO means, as a percentage: "falling by half" is this threshold, named where it is said (DECISIONS.md 892). */
+const COLLAPSE_FALL_PCT = (1 - COLLAPSE_RATIO) * 100;
 const STEADY_VOLUME = 0.25;
 const MIN_GROUP_EVENTS = 10;
 const RECENT_DAYS = 90;
@@ -117,7 +119,7 @@ const eventLinkCollapse: Rule = {
     const byMonth = Object.fromEntries(months.map((month) => [`linkedShare ${month}`, compare(data.events, new Set([month]), new Set([month])).prior.share]));
     const facts = { priorShare: overall.prior.share, recentShare: overall.recent.share, priorEvents: overall.prior.total, recentEvents: overall.recent.total, ...byMonth };
     if (!overall.collapsed && hotspots.length === 0) {
-      return { outcome: "pass", summary: named(said`Events linked to a record were ${overall.prior.share}% before and ${overall.recent.share}% in the last ${RECENT_MONTHS} whole months, with no team or rep falling by half.`, { share: [overall.prior.share, "percent"], share2: [overall.recent.share, "percent"], recentMonths: RECENT_MONTHS }), evidence, segmentsChecked, facts };
+      return { outcome: "pass", summary: named(said`Events linked to a record were ${overall.prior.share}% before and ${overall.recent.share}% in the last ${RECENT_MONTHS} whole months, with no team or rep falling by half.`, { share: [overall.prior.share, "percent"], share2: [overall.recent.share, "percent"], recentMonths: RECENT_MONTHS, collapseFallPct: COLLAPSE_FALL_PCT }), evidence, segmentsChecked, facts };
     }
     const volume = overall.volumeFell ? said`Total events fell as well, so check whether events are syncing at all.` : said`Total events held steady, so a monthly total won't show this: events are still arriving, but they aren't reaching the records they belong to.`;
     const capture = ctx.data(activityCaptureExtractor);
@@ -128,7 +130,7 @@ const eventLinkCollapse: Rule = {
       // The dimension is one of our own two names; the team's role name or the rep's token is the org's.
       summary: overall.collapsed
         ? named(said`Events linked to a record fell from ${overall.prior.share}% to ${overall.recent.share}% in the last ${RECENT_MONTHS} whole months. ${volume}`, { share: [overall.prior.share, "percent"], share2: [overall.recent.share, "percent"], recentMonths: RECENT_MONTHS })
-        : named(said`The overall linked share looks fine at ${overall.recent.share}%, but it has fallen by at least half for ${dimensionWords(hotspots[0]!.dimension)} ${org(hotspots[0]!.key)}, from ${hotspots[0]!.comparison.prior.share}% to ${hotspots[0]!.comparison.recent.share}%.`, { share: [overall.recent.share, "percent"] }),
+        : named(said`The overall linked share looks fine at ${overall.recent.share}%, but it has fallen by at least half for ${dimensionWords(hotspots[0]!.dimension)} ${org(hotspots[0]!.key)}, from ${hotspots[0]!.comparison.prior.share}% to ${hotspots[0]!.comparison.recent.share}%.`, { share: [overall.recent.share, "percent"], collapseFallPct: COLLAPSE_FALL_PCT }),
       recommendation: said`Find what changed when the drop began. Check Einstein Activity Capture's Relate Synced Events setting, and any change to how calendars sync.`,
       recommendationType: "investigate",
       severity: "high",
@@ -272,11 +274,11 @@ const repActivity: Rule = {
     const low = rates.filter((r) => r.rate < typical * REP_FLOOR_SHARE).sort((a, b) => a.rate - b.rate || a.rep.localeCompare(b.rep));
     const segments = [{ dimension: "rep", segments: rates.length }];
     const facts = { typicalPerDeal: typical, reps: rates.length, low: low.length };
-    if (low.length === 0) return { outcome: "pass", summary: named(said`No rep logs under ${REP_FLOOR_SHARE * 100}% of the typical ${typical} activities per open deal.`, { typical }), evidence, segmentsChecked: segments, facts };
+    if (low.length === 0) return { outcome: "pass", summary: named(said`No rep logs under ${REP_FLOOR_PCT}% of the typical ${typical} activities per open deal.`, { typical, floorPct: REP_FLOOR_PCT }), evidence, segmentsChecked: segments, facts };
     return {
       outcome: "issue",
       title: said`Some reps are logging far less than their peers`,
-      summary: named(said`${plural(low.length, "rep")} logged under ${REP_FLOOR_PCT}% of the typical ${typical} activities per open deal in the last ${RECENT_DAYS} days. This may be a logging gap rather than a performance one.`, { floorPct: REP_FLOOR_PCT, recentDays: RECENT_DAYS }),
+      summary: named(said`${plural(low.length, "rep")} logged under ${REP_FLOOR_PCT}% of the typical ${typical} activities per open deal in the last ${RECENT_DAYS} days. This may be a logging gap rather than a performance ${word("one")}.`, { floorPct: REP_FLOOR_PCT, recentDays: RECENT_DAYS }),
       recommendation: said`Check their email and calendar connections first, then look at how they're working these deals.`,
       recommendationType: "investigate",
       severity: "medium",
@@ -301,7 +303,7 @@ const unlinkedTasks: Rule = {
     const data = activityOr(ctx);
     if ("outcome" in data) return data;
     const evidence = [{ ...data.evidence[0]!, count: data.tasks.length, exclusions: data.exclusions }];
-    if (data.tasks.length === 0) return { outcome: "not_measurable", reason: said`No tasks were logged in the last year, so we can't tell a clean record from an unused one.`, evidence };
+    if (data.tasks.length === 0) return { outcome: "not_measurable", reason: said`No tasks were logged in the last year, so we can't tell a clean record from an unused ${word("one")}.`, evidence };
     const result = segmentRate(data.tasks, (t) => t.WhatId === null && t.WhoId === null, { rep: (t) => ctx.userLabel(t.OwnerId), "task type": (t) => t.TaskSubtype ?? "No type" }, { segmentLimit: UNLINKED_SEGMENT_LIMIT, minSegment: MIN_GROUP_EVENTS });
     const facts = { hits: result.hits, n: result.n, rate: result.rate };
     if (result.rate <= UNLINKED_LIMIT && result.hotspots.length === 0) return { outcome: "pass", summary: named(said`Tasks linked to no record: ${result.hits} of ${result.n} (${result.rate}%), with no rep above ${UNLINKED_SEGMENT_LIMIT}%.`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"], unlinkedSegmentLimit: [UNLINKED_SEGMENT_LIMIT, "percent"] }), evidence, segmentsChecked: result.segmentsChecked, facts };

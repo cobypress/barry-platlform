@@ -8,7 +8,7 @@ import type { DomainModule } from "../types.ts";
 import { meanStat } from "../average.ts";
 import { localDay, zoneOf } from "../time-zone.ts";
 import { missingFieldReason } from "../../extract/fields.ts";
-import { org, passedOn, said, type Said } from "../../engine/org-words.ts";
+import { org, passedOn, said, type Said, word } from "../../engine/org-words.ts";
 import { grouped } from "../../engine/said-forms.ts";
 import { closedStraight, reopenedTime, sentBackCases, statusPathMetrics, stuckInStatus } from "./paths.ts";
 import { ageDays, byOrigin, caseQueues, HOUR, limitsOf, median, MIN_SEGMENT, originOf, ownerType, priorityOf, quantile, queueOwned, round1, yearRange, yearsCases } from "./shared.ts";
@@ -316,7 +316,7 @@ const firstReply: Rule = {
     return {
       outcome: "issue",
       title: said`Customers who email wait too long for a first reply`,
-      summary: named(said`Email cases waited a median ${med} hours for a first reply, and a quarter waited more than ${p75} hours. ${result.hits} of ${answered.length} replied cases (${result.rate}%) took longer than ${FIRST_REPLY_HOURS} hours.${worst ? said` Worst by ${dimensionWords(worst.dimension)}: ${org(worst.key)}, at ${worst.rate}%.` : ""}`, { worstPct: worst?.rate }),
+      summary: named(said`Email cases waited a median ${med} hours for a first reply, and ${word("a quarter")} waited more than ${p75} hours. ${result.hits} of ${answered.length} replied cases (${result.rate}%) took longer than ${FIRST_REPLY_HOURS} hours.${worst ? said` Worst by ${dimensionWords(worst.dimension)}: ${org(worst.key)}, at ${worst.rate}%.` : ""}`, { worstPct: worst?.rate, firstReplyHours: FIRST_REPLY_HOURS }),
       recommendation: said`Send an automatic acknowledgement with a realistic reply time, route email cases into a watched queue, and set a first-response milestone so the wait is visible.`,
       recommendationType: "change",
       severity: "medium",
@@ -536,7 +536,7 @@ function metrics(ctx: Omit<RuleContext, "metrics">): Metric[] {
     out.push({ ...resolutionDef, status: "measured", value: round1(median(rows.map(days))), n: rows.length, dateRange: yearRange(ctx, SERVICE_MONTHS), segments: segmentsBy(rows, priorityOf, (g) => round1(median(g.map(days))), "priority"), segmentExemptReason: null, series: [], stats: { p75: round1(quantile(rows.map(days), 0.75)), ...meanStat(rows.map(days)) }, evidence: [ctx.ev(data.closedCases.source, { count: rows.length })] });
   } else out.push({ ...resolutionDef, status: "not_measurable", reason: data.closedCases.status === "ok" ? "No case was closed in the last year." : `Closed cases couldn't be read: ${data.closedCases.reason}`, evidence: [ctx.ev(data.closedCases.source, { count: null })] });
 
-  const createdDef = base("service.cases_created", "Cases created a month", "count", "Cases created in each of the last twelve months, by month in the org's time zone. The value is the year's total.");
+  const createdDef = base("service.cases_created", "Cases created a month", "count", named("Cases created in each of the last twelve months, by month in the org's time zone. The value is the year's total.", { serviceMonths: SERVICE_MONTHS }));
   if (data.created.status === "ok") {
     const months = new Map<string, number>();
     for (const r of data.created.data) months.set(monthKey(r), (months.get(monthKey(r)) ?? 0) + r.n);

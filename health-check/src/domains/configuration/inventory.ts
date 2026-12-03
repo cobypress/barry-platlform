@@ -1,5 +1,5 @@
 import { editionIsWhy } from "../../salesforce/refusal-words.ts";
-import { named } from "../../engine/named.ts";
+import { aside, named } from "../../engine/named.ts";
 import { said } from "../../engine/org-words.ts";
 import { apexExtractor, metadataExtractor } from "../../extract/automation.ts";
 import { unreadReason } from "../../extract/metadata-parse.ts";
@@ -75,7 +75,7 @@ export function objectInventoryMetric(ctx: Ctx): Metric[] {
     ctx.ev(ids.source, { count: ids.status === "ok" ? ids.data.length : null }),
     ctx.ev(counts.source, { count: counts.status === "ok" ? counts.data.length : null }),
   ];
-  const exclusions = ["Objects from installed packages", "Custom objects with no records", "Inactive validation rules, flows, Workflow Rules, triggers and record types", "Flows that aren't record-triggered, and Apex classes, because they don't belong to one object"];
+  const exclusions = ["Objects from installed packages", "Custom objects with no records", "Inactive validation rules, flows, Workflow Rules, triggers and record types", aside("Flows that aren't record-triggered, and Apex classes, because they don't belong to one object", "one")];
   const assumptions = ["Record counts are the approximate figures Salesforce keeps for each object", "Ranked by how much automation runs on each object, then by custom fields"];
   if (metadata.status !== "ok") return [{ ...base, status: "not_measurable", reason: `Object metadata couldn't be retrieved: ${metadata.reason}`, evidence, exclusions, assumptions }];
   // Every object's row counts Workflow Rules and validation rules, so one read

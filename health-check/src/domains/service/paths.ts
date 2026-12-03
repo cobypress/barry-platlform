@@ -1,5 +1,5 @@
 import { belowMinimum, notSized, pct, plural, segmentRate, type Hotspot, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
-import { org, passedOn, said, type Said } from "../../engine/org-words.ts";
+import { org, passedOn, said, type Said, word } from "../../engine/org-words.ts";
 import { named } from "../../engine/named.ts";
 import { holdsNameOrSecret } from "../../narrative/guard.ts";
 import { serviceActivityExtractor, serviceCasesExtractor, serviceSetupExtractor, SERVICE_MONTHS, type CaseStatusRow, type ClosedCaseRow, type OpenCaseRow, type StatusChangeRow } from "../../extract/service.ts";
@@ -400,7 +400,7 @@ export function caseCohortOf(ctx: Ctx): CaseCohort {
     ...(both.size ? [named(said`${plural(both.size, "case")} read as both open and closed, as ${both.size === 1 ? said`it` : said`they`} changed while we read`, { both: both.size })] : []),
     ...(counts.noChange ? [named(said`${plural(counts.noChange, "closed case")} with no recorded status change, so we can't tell which statuses ${counts.noChange === 1 ? said`it` : said`they`} went through`, { noChange: counts.noChange })] : []),
     ...(counts.stray ? [named(said`${plural(counts.stray, "case")} whose first status change has no old value and doesn't come when the case was made, so we can't tell where ${counts.stray === 1 ? said`it` : said`they`} started`, { stray: counts.stray })] : []),
-    ...(counts.unordered ? [named(said`${plural(counts.unordered, "case")} with status changes in the same second that we couldn't put in one order`, { unordered: counts.unordered })] : []),
+    ...(counts.unordered ? [named(said`${plural(counts.unordered, "case")} with status changes in the same second that we couldn't put in ${word("one")} order`, { unordered: counts.unordered })] : []),
     ...(counts.unknown ? [named(said`${plural(counts.unknown, "case")} with a status we couldn't find in your case status settings, or with none`, { unknown: counts.unknown })] : []),
     ...(counts.mismatch ? [named(said`${plural(counts.mismatch, "case")} whose recorded status changes don't end where the case stands now`, { mismatch: counts.mismatch })] : []),
   ];
@@ -464,10 +464,10 @@ const inHours = (days: number): boolean => Math.round(days * 24) < 24;
 export function lengthSaid(days: number): Said {
   if (inHours(days)) {
     const hours = Math.round(days * 24);
-    return hours === 0 ? said`under an hour` : hours === 1 ? said`1 hour` : named(said`${hours} hours`, { hours: [hours, "hour"] });
+    return hours === 0 ? said`under an hour` : hours === 1 ? named(said`${hours} hour`, { hours: [hours, "hour"] }) : named(said`${hours} hours`, { hours: [hours, "hour"] });
   }
   const d = round1(days);
-  return d === 1 ? said`1 calendar day` : named(said`${d} calendar days`, { d: [d, "day"] });
+  return d === 1 ? named(said`${d} calendar day`, { d: [d, "day"] }) : named(said`${d} calendar days`, { d: [d, "day"] });
 }
 
 /** Rule 4: the segments checked, in dimensions with two or more values. */
@@ -514,7 +514,7 @@ export function lineSaid(days: number): Said {
     return hours === 1 ? said`an hour` : named(said`${hours} hours`, { hours: [hours, "hour"] });
   }
   const up = Math.ceil(days * 10) / 10;
-  return up === 1 ? said`1 day` : named(said`${up} days`, { up: [up, "day"] });
+  return up === 1 ? named(said`${up} day`, { up: [up, "day"] }) : named(said`${up} days`, { up: [up, "day"] });
 }
 
 /** One open case on a day: its status, since when it was there, and whether it was past that status's line then. */
@@ -722,7 +722,7 @@ export const stuckInStatus: Rule = {
     const farSaid = overFar ? said` ${farCore}` : said``;
     const farLine = named(said`${FAR_MIN} or more open cases have been in their status more than ${FAR_TIMES} times as long as any stay there that ended`, { farMin: FAR_MIN, times: [FAR_TIMES, "ratio"] });
     if (n < minSample) {
-      const few = n === 0 ? said`No open case is` : n === 1 ? said`1 open case is` : named(said`${n} open cases are`, { n });
+      const few = n === 0 ? said`No open case is` : n === 1 ? named(said`${n} open case is`, { n }) : named(said`${n} open cases are`, { n });
       const thin = named(said`${few} in a status with a line today, below the calibrated minimum of ${minSample}.`, { minSample });
       if (!overFar) return { outcome: "not_measurable", reason: thin, evidence };
       return { ...farIssue(said`${farCore} ${thin} We raise this when ${farLine}: that line is ours.`, evidence, farLabel, new Set(far.map((x) => x.status.key)).size), facts: { far: farCount, n } };
@@ -750,7 +750,7 @@ export const stuckInStatus: Rule = {
     const shares = weeks.map(shareOf);
     const enoughWeeks = useWeeks && counted >= MIN_SNAPSHOTS;
     if (STUCK_BAR.mode === "weeks" && !enoughWeeks) {
-      const fewWeeks = counted === 0 ? said`no earlier week` : counted === 1 ? said`only 1 earlier week` : named(said`only ${counted} earlier weeks`, { counted });
+      const fewWeeks = counted === 0 ? said`no earlier week` : counted === 1 ? named(said`only ${counted} earlier week`, { counted }) : named(said`only ${counted} earlier weeks`, { counted });
       return { outcome: "not_measurable", reason: named(said`We could set today's open cases beside ${fewWeeks} with ${minSample} or more open cases in a status with a line, and we need ${MIN_SNAPSHOTS} to say what is usual for your cases.`, { minSample, minSnapshots: MIN_SNAPSHOTS }), evidence };
     }
     const usual = enoughWeeks ? nearestRank(shares, STUCK_BAR.quantile) : 0;
@@ -770,7 +770,7 @@ export const stuckInStatus: Rule = {
         : counted === 0
           ? named(said` No earlier week had ${minSample} or more open cases with a line to compare with.`, { minSample })
           : counted === 1
-            ? named(said` Only 1 earlier week had ${minSample} or more open cases with a line, too few to say what is usual.`, { minSample })
+            ? named(said` Only ${counted} earlier week had ${minSample} or more open cases with a line, too few to say what is usual.`, { counted, minSample })
             : named(said` Only ${counted} earlier weeks had ${minSample} or more open cases with a line, too few to say what is usual.`, { counted, minSample });
     const lead = said`${todaySaid}${steadySaid}${weeksSaid} Days are calendar days.`;
     const overWeeks = enoughWeeks && rate > usual && rate - middle >= margin;
@@ -851,14 +851,14 @@ export const reopenedTime: Rule = {
     const n = reopened.length;
     if (n === 0) return { outcome: "not_measurable", reason: named(said`None of the ${c.cases.length} cases made ${periodSaid(c)} was closed and then reopened, so there is no time after a first close to measure.`, { made: c.cases.length }), evidence: c.evidence };
     if (n < minSample) {
-      const few = n === 1 ? said`1 case made ${periodSaid(c)} was closed and then reopened` : named(said`${n} cases made ${periodSaid(c)} were closed and then reopened`, { n });
+      const few = n === 1 ? named(said`${n} case made ${periodSaid(c)} was closed and then reopened`, { n }) : named(said`${n} cases made ${periodSaid(c)} were closed and then reopened`, { n });
       return { outcome: "not_measurable", reason: named(said`${few}, below the calibrated minimum of ${minSample}.`, { minSample }), evidence: c.evidence };
     }
     // A reopened case whose close date is its first close, though a later close is recorded: the close date we read would
     // then not be the final close, and every time after a first close would read short. Direct evidence, so nothing is said.
     const keptFirst = reopened.filter((x) => !x.open && Math.abs(x.closedAt! - x.firstCloseAt!) < 1000 && x.visits.slice(x.firstCloseIndex + 1).some((v) => v.status.closed)).length;
     if (keptFirst > 0) {
-      const which = keptFirst === 1 ? said`On 1 reopened case, the close date we read is its first close, though a later close is recorded` : named(said`On ${keptFirst} reopened cases, the close date we read is their first close, though a later close is recorded`, { keptFirst });
+      const which = keptFirst === 1 ? named(said`On ${keptFirst} reopened case, the close date we read is its first close, though a later close is recorded`, { keptFirst }) : named(said`On ${keptFirst} reopened cases, the close date we read is their first close, though a later close is recorded`, { keptFirst });
       return { outcome: "not_measurable", reason: said`${which}, so we can't tell from the close date how long these cases took after their first close.`, evidence: c.evidence };
     }
     // Same cases on both sides: the time to the first close against the time from it to the final close.
@@ -873,10 +873,10 @@ export const reopenedTime: Rule = {
     const dims = dimensionsOf(c);
     const segments = segmentRate(reopened, (x) => after(x) > before(x), dims, { segmentLimit: 100, minSegment: MIN_SEGMENT }).segmentsChecked;
     const who = named(said`Of the ${n} cases made ${periodSaid(c)} that were closed and then reopened`, { n });
-    const openSaid = open === 0 ? said`` : open === 1 ? said` 1 of them is still open.` : named(said` ${open} of them are still open.`, { open });
+    const openSaid = open === 0 ? said`` : open === 1 ? named(said` ${open} of them is still open.`, { open }) : named(said` ${open} of them are still open.`, { open });
     const timesSaid = closedAgain.length
       ? closedAgain.length === 1
-        ? said` Before their first close they took ${daysSaid(reopened.map(before))}. The 1 closed again took ${daysSaid(closedAgain.map(after))} from its first close to its final close.`
+        ? named(said` Before their first close they took ${daysSaid(reopened.map(before))}. The ${closedAgain.length} closed again took ${daysSaid(closedAgain.map(after))} from its first close to its final close.`, { closedAgain: closedAgain.length })
         : named(said` Before their first close they took ${daysSaid(reopened.map(before))}. The ${closedAgain.length} closed again took ${daysSaid(closedAgain.map(after))} from their first close to their final close.`, { closedAgain: closedAgain.length })
       : said` Before their first close they took ${daysSaid(reopened.map(before))}. None has been closed again yet.`;
     const facts = { reopened: n, longer, open, unknown, closedAgain: closedAgain.length };
@@ -898,11 +898,11 @@ export const reopenedTime: Rule = {
       };
     }
     if ((longer + unknown) * 2 > n) {
-      return { outcome: "not_measurable", reason: named(said`${who}, so far ${longer} of them spent longer after their first close than before it, and ${unknown} still open could take that past half, so we can't say yet whether most of them did.`, { longer, unknown }), evidence: c.evidence };
+      return { outcome: "not_measurable", reason: named(said`${who}, so far ${longer} of them spent longer after their first close than before it, and ${unknown} still open could take that past ${word("half")}, so we can't say yet whether most of them did.`, { longer, unknown }), evidence: c.evidence };
     }
     return {
       outcome: "pass",
-      summary: named(said`${who}, ${longer} spent longer from their first close to their final close, or to today, than they had taken to be closed the first time, which isn't more than half of them.${openSaid}${timesSaid} Days are calendar days.`, { longer }),
+      summary: named(said`${who}, ${longer} spent longer from their first close to their final close, or to today, than they had taken to be closed the first time, which isn't more than ${word("half")} of them.${openSaid}${timesSaid} Days are calendar days.`, { longer }),
       evidence: c.evidence,
       segmentsChecked: segments,
       facts,
@@ -931,10 +931,10 @@ export const closedStraight: Rule = {
     const { hits, n, rate } = result;
     const open = c.cases.filter((x) => x.firstCloseAt === null).length;
     const lead = named(said`Of the ${n} cases made ${periodSaid(c)}, ${hits} (${rate}%) ${hits === 1 ? said`was` : said`were`} closed straight from the status they started in, with no other status between.`, { n, hits, rate: [rate, "percent"] });
-    const openSaid = open === 0 ? said`` : open === 1 ? said` 1 case has never been closed, and isn't counted as closed straight.` : named(said` ${open} cases have never been closed, and aren't counted as closed straight.`, { open });
+    const openSaid = open === 0 ? said`` : open === 1 ? named(said` ${open} case has never been closed, and isn't counted as closed straight.`, { open }) : named(said` ${open} cases have never been closed, and aren't counted as closed straight.`, { open });
     // Cases closed with no recorded change may be the very cases made already closed: we can't tell, so they are said.
     const noChange = c.noChange;
-    const noChangeSaid = noChange === 0 ? said`` : noChange === 1 ? said` 1 case closed with no recorded status change isn't counted.` : named(said` ${noChange} cases closed with no recorded status change aren't counted.`, { noChange });
+    const noChangeSaid = noChange === 0 ? said`` : noChange === 1 ? named(said` ${noChange} case closed with no recorded status change isn't counted.`, { noChange }) : named(said` ${noChange} cases closed with no recorded status change aren't counted.`, { noChange });
     const facts = { hits, n, rate, open, noChange, limit: STRAIGHT_LIMIT, segmentLimit: STRAIGHT_SEGMENT_LIMIT };
     const over = rate > STRAIGHT_LIMIT;
     // The outcome is decided on every segment in a dimension with two or more values here; only the wording leaves out a
@@ -954,10 +954,10 @@ export const closedStraight: Rule = {
       : !over
         ? topNamed
           ? named(said` The total is within our line of ${STRAIGHT_LIMIT}%, but by ${dimensionWords(top.dimension)}, ${org(top.key)} is at ${top.rate}% (${top.hits} of ${top.n}), over our line of ${STRAIGHT_SEGMENT_LIMIT}% for any one.`, { straightLimit: [STRAIGHT_LIMIT, "percent"], worstPct: [top.rate, "percent"], worstHits: top.hits, worstN: top.n, segmentLimit: [STRAIGHT_SEGMENT_LIMIT, "percent"] })
-          : named(said` The total is within our line of ${STRAIGHT_LIMIT}%, but one ${dimensionWords(top.dimension)} we can't name here is at ${top.rate}% (${top.hits} of ${top.n}), over our line of ${STRAIGHT_SEGMENT_LIMIT}% for any one.`, { straightLimit: [STRAIGHT_LIMIT, "percent"], worstPct: [top.rate, "percent"], worstHits: top.hits, worstN: top.n, segmentLimit: [STRAIGHT_SEGMENT_LIMIT, "percent"] })
+          : named(said` The total is within our line of ${STRAIGHT_LIMIT}%, but ${word("one")} ${dimensionWords(top.dimension)} we can't name here is at ${top.rate}% (${top.hits} of ${top.n}), over our line of ${STRAIGHT_SEGMENT_LIMIT}% for any one.`, { straightLimit: [STRAIGHT_LIMIT, "percent"], worstPct: [top.rate, "percent"], worstHits: top.hits, worstN: top.n, segmentLimit: [STRAIGHT_SEGMENT_LIMIT, "percent"] })
         : topNamed
           ? named(said` That is over our line of ${STRAIGHT_LIMIT}%. Highest by ${dimensionWords(top.dimension)}: ${org(top.key)}, at ${top.rate}%.`, { straightLimit: [STRAIGHT_LIMIT, "percent"], worstPct: [top.rate, "percent"] })
-          : named(said` That is over our line of ${STRAIGHT_LIMIT}%. The highest, at ${top.rate}%, is one ${dimensionWords(top.dimension)} we can't name here.`, { straightLimit: [STRAIGHT_LIMIT, "percent"], worstPct: [top.rate, "percent"] })
+          : named(said` That is over our line of ${STRAIGHT_LIMIT}%. The highest, at ${top.rate}%, is ${word("one")} ${dimensionWords(top.dimension)} we can't name here.`, { straightLimit: [STRAIGHT_LIMIT, "percent"], worstPct: [top.rate, "percent"] })
       ;
     const overSaid = over && !top ? named(said` That is over our line of ${STRAIGHT_LIMIT}%.`, { straightLimit: [STRAIGHT_LIMIT, "percent"] }) : said``;
     // Titled by what is true: over the line overall, or in one segment, named where we can.
@@ -965,7 +965,7 @@ export const closedStraight: Rule = {
       ? named(said`More than ${STRAIGHT_LIMIT}% of cases are closed straight from the status they started in`, { straightLimit: [STRAIGHT_LIMIT, "percent"] })
       : topNamed
         ? named(said`More than ${STRAIGHT_SEGMENT_LIMIT}% of cases with ${dimensionWords(top!.dimension)} ${org(top!.key)} are closed straight from the status they started in`, { segmentLimit: [STRAIGHT_SEGMENT_LIMIT, "percent"] })
-        : named(said`More than ${STRAIGHT_SEGMENT_LIMIT}% of cases in one ${dimensionWords(top!.dimension)} are closed straight from the status they started in`, { segmentLimit: [STRAIGHT_SEGMENT_LIMIT, "percent"] });
+        : named(said`More than ${STRAIGHT_SEGMENT_LIMIT}% of cases in ${word("one")} ${dimensionWords(top!.dimension)} are closed straight from the status they started in`, { segmentLimit: [STRAIGHT_SEGMENT_LIMIT, "percent"] });
     return {
       outcome: "issue",
       title,
@@ -1081,7 +1081,7 @@ export const sentBackCases: Rule = {
     });
     const { minSample } = ctx.calibration;
     const lagDays = c.lagDays;
-    if (tried.length === 0) return { outcome: "not_measurable", reason: named(said`No status had ${minSample} or more cases sent back to an earlier one, and as many that reached the same point without it, each side with ${MIN_EACH_OUTCOME} closed within ${lagDays} days and ${MIN_EACH_OUTCOME} not.`, { minSample, eachOutcome: MIN_EACH_OUTCOME, lagDays: [lagDays, "day"] }), evidence: c.evidence };
+    if (tried.length === 0) return { outcome: "not_measurable", reason: named(said`No status had ${minSample} or more cases sent back to an earlier ${word("one")}, and as many that reached the same point without it, each side with ${MIN_EACH_OUTCOME} closed within ${lagDays} days and ${MIN_EACH_OUTCOME} not.`, { minSample, eachOutcome: MIN_EACH_OUTCOME, lagDays: [lagDays, "day"] }), evidence: c.evidence };
     // Bonferroni over every comparison made.
     const bar = zBar(tried.length);
     const raised = tried.filter((t) => clears(t.cmp, bar));

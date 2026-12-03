@@ -264,7 +264,7 @@ const undocumentedAutomation: Rule = {
     return {
       outcome: "issue",
       title: said`Most automation has no description of what it does`,
-      summary: named(said`Active automation with no description or comment: ${missing} of ${total} (${rate}%). ${breakdown}. Without one, anyone new has to read each component to learn what it does and why, and changing it safely depends on whoever built it.`, { missing, total, rate: [rate, "percent"] }),
+      summary: named(said`Active automation with no description or comment: ${missing} of ${total} (${rate}%). ${breakdown}. Without ${word("one")}, anyone new has to read each component to learn what it does and why, and changing it safely depends on whoever built it.`, { missing, total, rate: [rate, "percent"] }),
       recommendation: said`Describe what each flow, rule and class does and why, starting with your busiest objects, and require it for anything new.`,
       recommendationType: "change",
       severity: "medium",

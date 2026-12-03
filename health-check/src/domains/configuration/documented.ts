@@ -1,6 +1,6 @@
 import { editionIsWhy } from "../../salesforce/refusal-words.ts";
 import { LOGIN_DAYS, loginDaysOf } from "../../extract/users.ts";
-import { named as valued } from "../../engine/named.ts";
+import { aside, named as valued } from "../../engine/named.ts";
 import { passedOn, said, type Said } from "../../engine/org-words.ts";
 import { apexExtractor, metadataExtractor, type ApexTriggerRow } from "../../extract/automation.ts";
 import { userKinds } from "../user-kinds.ts";
@@ -87,11 +87,11 @@ const NAMESPACED = /__.+__c$/;
 const base = (id: string, label: string, definition: string) => ({ id, domain: "configuration" as const, label, unit: "count" as const, definition });
 const DEFINITIONS = {
   model: base(DOCUMENTED.model, "Objects documented", "The core objects, and custom objects of your own with records: their records, custom fields and record types, with the most-filled custom fields where field use was measured. The value is the number of objects."),
-  relationships: base(DOCUMENTED.relationships, "Relationships between documented objects", "Lookup and master-detail fields from one documented object to another. Lookups to users, queues and other set-up objects are left out. The value is the number of relationships."),
+  relationships: base(DOCUMENTED.relationships, "Relationships between documented objects", aside("Lookup and master-detail fields from one documented object to another. Lookups to users, queues and other set-up objects are left out. The value is the number of relationships.", "one")),
   automation: base(DOCUMENTED.automation, "Automation on save, by object", "Every record-triggered flow, Apex trigger, validation rule, duplicate rule, Workflow Rule and Process Builder, active or not, by object, in the order Salesforce runs them when a record is saved. The value is the number listed."),
   integrations: base(DOCUMENTED.integrations, "Integration points", "Connected apps, named credentials and remote site settings, with integration users and the API logins we can see. The value is the number of connected apps, named credentials and remote sites."),
   access: base(DOCUMENTED.access, "Active users", "Active users by profile and by role, the depth of the role hierarchy, and each permission set with how many active users hold it. The value is the number of active users."),
-  sharing: base(DOCUMENTED.sharing, "Objects with a sharing model", "The organisation-wide default for each documented object, for internal and external users. The value is the number of objects with one."),
+  sharing: base(DOCUMENTED.sharing, "Objects with a sharing model", aside("The organisation-wide default for each documented object, for internal and external users. The value is the number of objects with one.", "one")),
 };
 
 // ─── Building ────────────────────────────────────────────────────────────────
@@ -195,7 +195,7 @@ function automation(ctx: Ctx): Metric {
   }
   for (const v of bundle.validationRules) items.push({ object: v.object, step: "validation", name: v.name, active: v.active, described: v.described });
   for (const w of bundle.workflows) for (const r of w.rules) items.push({ object: w.object, step: "workflow", name: r.name, active: r.active, described: r.described });
-  const exclusions = ["Flows that aren't record-triggered, and Apex classes, because they don't belong to one object", "Objects from installed packages"];
+  const exclusions = [aside("Flows that aren't record-triggered, and Apex classes, because they don't belong to one object", "one"), "Objects from installed packages"];
   const objectOf = objectResolver(ids);
   if (triggers.status === "ok") {
     let unnamed = 0;

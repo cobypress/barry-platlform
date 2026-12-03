@@ -1,5 +1,5 @@
 import { notSized, onlyCount, pct, plural, segmentRate, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
-import { named as valued } from "../../engine/named.ts";
+import { aside, named as valued } from "../../engine/named.ts";
 import { aiSignalsExtractor, SETTINGS_SOURCE } from "../../extract/ai.ts";
 import { orgExtractor } from "../../extract/configuration.ts";
 import { escalationRulesExtractor, serviceActivityExtractor, serviceCasesExtractor, serviceSetupExtractor, type ArticleRow, type EscalationRule, type ServiceSetup } from "../../extract/service.ts";
@@ -11,7 +11,7 @@ import { judged, lapse } from "../logins.ts";
 import type { DomainModule } from "../types.ts";
 import { byOrigin, caseQueues, limitsOf, MIN_SEGMENT, priorityOf } from "./shared.ts";
 import { WHERE } from "../where.ts";
-import { passedOn, said, type Said } from "../../engine/org-words.ts";
+import { passedOn, said, type Said, word } from "../../engine/org-words.ts";
 import { andList } from "../../engine/said-forms.ts";
 import { editionIsWhy } from "../../salesforce/refusal-words.ts";
 
@@ -448,7 +448,7 @@ const caseRoutingOverlap: Rule = {
   id: "aut.case-routing-overlap",
   version: 1,
   domain: "automation",
-  title: "Cases routed one way, not two",
+  title: aside(aside("Cases routed one way, not two", "one"), "two"),
   evaluate(ctx) {
     const setup = setupOf(ctx);
     const { assignmentRules, channels } = setup;
@@ -464,9 +464,9 @@ const caseRoutingOverlap: Rule = {
     if (!active.length || !omni) return { outcome: "pass", summary: !omni ? said`Omni-Channel doesn't route cases, so assignment rules alone decide where they go.` : said`No case assignment rule is active, so Omni-Channel alone routes cases.`, evidence, segmentExemptReason: "There's one routing set-up to look at", facts };
     return {
       outcome: "issue",
-      title: said`Cases are routed by two systems at once`,
-      summary: valued(said`An active case assignment rule and Omni-Channel routing on ${plural(routedQueues, "case queue")} both decide where cases go. When the two disagree, a case can be moved after an agent has picked it up, or land in a queue Omni-Channel doesn't watch.`, { routedQueues }),
-      recommendation: said`Choose one: let assignment rules only put cases into queues, and Omni-Channel push them from those queues to agents. Check no rule assigns cases straight to people.`,
+      title: said`Cases are routed by ${word("two")} systems at once`,
+      summary: valued(said`An active case assignment rule and Omni-Channel routing on ${plural(routedQueues, "case queue")} both decide where cases go. When the ${word("two")} disagree, a case can be moved after an agent has picked it up, or land in a queue Omni-Channel doesn't watch.`, { routedQueues }),
+      recommendation: said`Choose ${word("one")}: let assignment rules only put cases into queues, and Omni-Channel push them from those queues to agents. Check no rule assigns cases straight to people.`,
       recommendationType: "change",
       severity: "medium",
       confidence: "medium",

@@ -30,6 +30,10 @@ const STALE_ACTIVITY_DAYS = 90;
 const MIN_SEGMENT = 10;
 const DUPLICATE_OBJECTS = ["Account", "Contact", "Lead"] as const;
 const LEAD_STALE_LIMIT = 30;
+/** The most of any one source's open leads that may be stale before a pass is no pass, as its summary says and names it (DECISIONS.md 892). */
+const LEAD_SOURCE_LIMIT_PCT = 50;
+/** The most of any one segment's lost deals that may have no reason before a pass is no pass, as above. */
+const LOST_REASON_SEGMENT_LIMIT_PCT = 40;
 const CONTACT_GAP_LIMIT = 10;
 const OWNER_GAP_LIMIT = 1;
 
@@ -257,15 +261,15 @@ const duplicateAccounts: Rule = {
     const total = counts.status === "ok" ? (counts.data.find((o) => o.name === "Account")?.count ?? null) : null;
     const sizes = new Map(groups.data.map((g) => [g.Name, g.c]));
     const inGroups = groups.data.reduce((sum, g) => sum + g.c, 0);
-    const evidence = [ctx.ev(groups.source, { count: groups.data.length, exclusions: groups.data.length >= DUPLICATE_GROUPS ? [`Groups past the ${DUPLICATE_GROUPS} largest`] : [], note: "An exact match on the account name. Differences in spacing, punctuation or spelling aren't caught" })];
+    const evidence = [ctx.ev(groups.source, { count: groups.data.length, exclusions: groups.data.length >= DUPLICATE_GROUPS ? [named(`Groups past the ${DUPLICATE_GROUPS} largest`, { duplicateGroups: DUPLICATE_GROUPS })] : [], note: "An exact match on the account name. Differences in spacing, punctuation or spelling aren't caught" })];
     if (counts.status === "ok") evidence.push(ctx.ev(counts.source, { count: total }));
     const share = total ? pct(inGroups, total) : null;
     const facts = { accounts: inGroups, groups: groups.data.length, ...(share !== null && total ? { share, total } : {}) };
-    if (groups.data.length === 0) return { outcome: "pass", summary: said`No two accounts share an exact name.`, evidence, segmentExemptReason: "Every account is compared with every other at once.", facts };
+    if (groups.data.length === 0) return { outcome: "pass", summary: said`No ${word("two")} accounts share an exact name.`, evidence, segmentExemptReason: "Every account is compared with every other at once.", facts };
     return {
       outcome: "issue",
       title: said`Some accounts look like duplicates`,
-      summary: named(said`${plural(inGroups, "account")} share their exact name with at least one other, in ${plural(groups.data.length, "group")}${share !== null && total ? said`: ${share}% of ${grouped(total)} accounts` : ""}. Deals, contacts and activity split across the copies, so no one record shows the whole customer.`, { inGroups, data: groups.data.length }),
+      summary: named(said`${plural(inGroups, "account")} share their exact name with at least ${word("one")} other, in ${plural(groups.data.length, "group")}${share !== null && total ? said`: ${share}% of ${grouped(total)} accounts` : ""}. Deals, contacts and activity split across the copies, so no one record shows the whole customer.`, { inGroups, data: groups.data.length }),
       recommendation: said`Check each group, merge the true duplicates into the record with the most history, then turn on duplicate rules so new ones are caught.`,
       // Merging is destructive, and some may be different companies or branches that share a name (rule 3).
       recommendationType: "investigate",
@@ -311,10 +315,10 @@ const lossReasonMissing: Rule = {
     if (unsplit) return { outcome: "not_measurable", reason: unsplit, evidence: data.evidence };
     const lost = data.deals.filter((d) => d.category === "lost" && d.CloseDate >= ctx.window.from);
     if (lost.length === 0) return { outcome: "pass", summary: said`No deals were lost in the window.`, evidence: data.evidence, segmentExemptReason: "There are no lost deals to segment." };
-    const result = segmentRate(lost, (d) => !d.LossReason, dealDimensions(ctx), { segmentLimit: 40, minSegment: MIN_SEGMENT });
+    const result = segmentRate(lost, (d) => !d.LossReason, dealDimensions(ctx), { segmentLimit: LOST_REASON_SEGMENT_LIMIT_PCT, minSegment: MIN_SEGMENT });
     const evidence = [{ ...data.evidence[0]!, count: lost.length, exclusions: data.exclusions, note: "Lost deals with a close date in the window" }];
     if (result.rate <= 20 && result.hotspots.length === 0) {
-      return { outcome: "pass", summary: named(said`Lost deals with no reason: ${result.hits} of ${result.n} (${result.rate}%), with no segment above 40%.`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"] }), evidence, segmentsChecked: result.segmentsChecked, facts: { hits: result.hits, n: result.n, rate: result.rate } };
+      return { outcome: "pass", summary: named(said`Lost deals with no reason: ${result.hits} of ${result.n} (${result.rate}%), with no segment above ${LOST_REASON_SEGMENT_LIMIT_PCT}%.`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"], segmentLimitPct: LOST_REASON_SEGMENT_LIMIT_PCT }), evidence, segmentsChecked: result.segmentsChecked, facts: { hits: result.hits, n: result.n, rate: result.rate } };
     }
     const worst = result.hotspots[0];
     return {
@@ -444,13 +448,13 @@ const staleLeads: Rule = {
     const openBySource = new Map(health.openLeadsBySource.data.map((r) => [r.s ?? "No source", r.c]));
     const hotspots = health.staleLeadsBySource.data
       .map((r) => ({ source: r.s ?? "No source", stale: r.c, open: openBySource.get(r.s ?? "No source") ?? 0 }))
-      .filter((r) => r.open >= MIN_SEGMENT && pct(r.stale, r.open) > 50)
+      .filter((r) => r.open >= MIN_SEGMENT && pct(r.stale, r.open) > LEAD_SOURCE_LIMIT_PCT)
       .sort((a, b) => pct(b.stale, b.open) - pct(a.stale, a.open) || a.source.localeCompare(b.source));
     const rate = pct(stale.data, open.data);
     const evidence = [ctx.ev(stale.source, { count: stale.data, exclusions: ["Converted leads", `Leads created since ${health.staleBefore}`] }), ctx.ev(open.source, { count: open.data })];
     const segments = [{ dimension: "lead source", segments: openBySource.size }];
     if (rate <= LEAD_STALE_LIMIT && hotspots.length === 0) {
-      return { outcome: "pass", summary: named(said`Open leads with no activity since ${org(health.staleBefore)}: ${stale.data} of ${open.data} (${rate}%), with no source above 50%.`, { data: stale.data, data2: open.data, rate: [rate, "percent"] }), evidence, segmentsChecked: segments, facts: { stale: stale.data, open: open.data, rate } };
+      return { outcome: "pass", summary: named(said`Open leads with no activity since ${org(health.staleBefore)}: ${stale.data} of ${open.data} (${rate}%), with no source above ${LEAD_SOURCE_LIMIT_PCT}%.`, { data: stale.data, data2: open.data, rate: [rate, "percent"], sourceLimitPct: LEAD_SOURCE_LIMIT_PCT }), evidence, segmentsChecked: segments, facts: { stale: stale.data, open: open.data, rate } };
     }
     const worst = hotspots[0];
     const worstPct = worst ? pct(worst.stale, worst.open) : null;
@@ -551,7 +555,8 @@ const recordTypeUse: Rule = {
   version: 1,
   records: true,
   domain: "data_quality",
-  title: "Record types with no records, or none made in the last 12 months",
+  // A whole literal, as the engine texts key it: named with the window the rule reads (DECISIONS.md 892).
+  title: named("Record types with no records, or none made in the last 12 months", { recentMonths: RECENT_MONTHS }),
   evaluate(ctx): RuleResult | RuleResult[] {
     const use = ctx.data(recordTypeUseExtractor);
     const { types } = use;
@@ -610,7 +615,7 @@ const recordTypeUse: Rule = {
     const evidence = [
       ctx.ev(types.source, {
         count: types.data.length,
-        exclusions: [`Inactive record types: ${inactive}`, `Record types from installed packages: ${packaged}`, `Record types made in the ${RECORD_TYPE_MIN_AGE_DAYS} days before the run: ${young}`],
+        exclusions: [`Inactive record types: ${inactive}`, `Record types from installed packages: ${packaged}`, named(`Record types made in the ${RECORD_TYPE_MIN_AGE_DAYS} days before the run: ${young}`, { minAgeDays: RECORD_TYPE_MIN_AGE_DAYS })],
         note: "Record types made by the run's date",
       }),
       ctx.ev(
@@ -620,8 +625,8 @@ const recordTypeUse: Rule = {
           exclusions: [
             `Objects we never count, because a count can't show every record on them (Salesforce archives older tasks and events, shows a user only the files they own or share, and returns article versions by publish status): ${objects(why.partlyHidden)}`,
             `Objects where the connected user can't see every record: ${objects(why.notSeenWhole)}`,
-            `Objects with fewer than ${RECORD_TYPE_MIN_RECENT} records made in the last 12 months: ${objects(why.under)}`,
-            `Objects past the ${RECORD_TYPE_OBJECTS} with the most active record types: ${objects(why.notRead)}`,
+            named(`Objects with fewer than ${RECORD_TYPE_MIN_RECENT} records made in the last ${RECENT_MONTHS} months: ${objects(why.under)}`, { recordTypeMinRecent: RECORD_TYPE_MIN_RECENT, recentMonths: RECENT_MONTHS }),
+            named(`Objects past the ${RECORD_TYPE_OBJECTS} with the most active record types: ${objects(why.notRead)}`, { recordTypeObjects: RECORD_TYPE_OBJECTS }),
             `Objects whose count Salesforce refused: ${objects(why.refused)}`,
             `Objects whose count came back cut short: ${objects(why.truncated)}`,
           ],
@@ -656,7 +661,7 @@ const recordTypeUse: Rule = {
       const parts = [
         why.partlyHidden.length ? said`we don't count ${listedSaid(kinds, 4)}, because a count can't show all of them` : null,
         why.notSeenWhole.length ? named(said`the connected user can't see every record on ${plural(why.notSeenWhole.length, "object")}`, { notSeenWhole: why.notSeenWhole.length }) : null,
-        why.under.length ? named(said`${plural(why.under.length, "object has", "objects have")} fewer than ${RECORD_TYPE_MIN_RECENT} records made in the last 12 months`, { recentMonths: RECENT_MONTHS, under: why.under.length, recordTypeMinRecent: RECORD_TYPE_MIN_RECENT }) : null,
+        why.under.length ? named(said`${plural(why.under.length, "object has", "objects have")} fewer than ${RECORD_TYPE_MIN_RECENT} records made in the last ${RECENT_MONTHS} months`, { recentMonths: RECENT_MONTHS, under: why.under.length, recordTypeMinRecent: RECORD_TYPE_MIN_RECENT }) : null,
         why.refused.length + why.truncated.length ? said`Salesforce refused or cut short the count on ${plural(why.refused.length + why.truncated.length, "object")}` : null,
         why.notRead.length ? named(said`${plural(why.notRead.length, "object is", "objects are")} past the ${RECORD_TYPE_OBJECTS} we count`, { notRead: why.notRead.length, recordTypeObjects: RECORD_TYPE_OBJECTS }) : null,
       ].filter((p) => p !== null);
@@ -666,7 +671,7 @@ const recordTypeUse: Rule = {
     if (noRecords.length + noneRecent.length === 0) {
       return {
         outcome: "pass",
-        summary: named(said`Each of the ${plural(judged.length, "record type")} we could judge has records made in the last 12 months.`, { recentMonths: RECENT_MONTHS, judged: judged.length }),
+        summary: named(said`Each of the ${plural(judged.length, "record type")} we could judge has records made in the last ${RECENT_MONTHS} months.`, { recentMonths: RECENT_MONTHS, judged: judged.length }),
         evidence,
         segmentsChecked: segments,
         facts,
@@ -676,25 +681,25 @@ const recordTypeUse: Rule = {
     const flagged = [...noRecords, ...noneRecent];
     const typeName = (t: RecordTypeRow): string => `${t.Name} on ${labels.object(t.SobjectType)}`;
     const namedSaid = (t: RecordTypeRow): Said => said`${org(t.Name)} on ${org(labels.object(t.SobjectType))}`;
-    const has = (n: number): Said => (n === 1 ? said`1 has` : named(said`${n} have`, { n }));
+    const has = (n: number): Said => (n === 1 ? named(said`${n} has`, { n }) : named(said`${n} have`, { n }));
     const sentences = [
       noRecords.length ? said`${has(noRecords.length)} no records at all: ${listedSaid(noRecords.map(namedSaid), LISTED_TYPES)}.` : null,
-      noneRecent.length ? named(said`${has(noneRecent.length)} records, but none made in the last 12 months: ${listedSaid(noneRecent.map(namedSaid), LISTED_TYPES)}.`, { recentMonths: RECENT_MONTHS }) : null,
+      noneRecent.length ? named(said`${has(noneRecent.length)} records, but none made in the last ${RECENT_MONTHS} months: ${listedSaid(noneRecent.map(namedSaid), LISTED_TYPES)}.`, { recentMonths: RECENT_MONTHS }) : null,
     ].filter((p) => p !== null);
     const one = flagged.length === 1;
-    const title = noRecords.length && noneRecent.length ? named(said`Some record types have no records, or none made in the last 12 months`, { recentMonths: RECENT_MONTHS }) : noRecords.length ? (one ? said`A record type has no records` : said`Some record types have no records`) : one ? named(said`A record type has had no records made in the last 12 months`, { recentMonths: RECENT_MONTHS }) : named(said`Some record types have had no records made in the last 12 months`, { recentMonths: RECENT_MONTHS });
+    const title = noRecords.length && noneRecent.length ? named(said`Some record types have no records, or none made in the last ${RECENT_MONTHS} months`, { recentMonths: RECENT_MONTHS }) : noRecords.length ? (one ? said`A record type has no records` : said`Some record types have no records`) : one ? named(said`A record type has had no records made in the last ${RECENT_MONTHS} months`, { recentMonths: RECENT_MONTHS }) : named(said`Some record types have had no records made in the last ${RECENT_MONTHS} months`, { recentMonths: RECENT_MONTHS });
     const owners = listedSaid([...new Set(flagged.map((t) => labels.object(t.SobjectType)))].sort().map((label) => said`${org(label)}`), LISTED_OBJECTS);
     return {
       outcome: "issue",
       title,
-      summary: named(said`We could judge ${plural(judged.length, "record type")} of your own, on objects with at least ${RECORD_TYPE_MIN_RECENT} records made in the last 12 months. ${joinSaid(sentences, " ")} An active record type is still offered to anyone whose profile has it, and its page layouts and picklist values still have to be kept up.`, { recentMonths: RECENT_MONTHS, minRecent: RECORD_TYPE_MIN_RECENT }),
+      summary: named(said`We could judge ${plural(judged.length, "record type")} of your own, on objects with at least ${RECORD_TYPE_MIN_RECENT} records made in the last ${RECENT_MONTHS} months. ${joinSaid(sentences, " ")} An active record type is still offered to anyone whose profile has it, and its page layouts and picklist values still have to be kept up.`, { recentMonths: RECENT_MONTHS, minRecent: RECORD_TYPE_MIN_RECENT }),
       recommendation: named(said`Deactivate ${plural(flagged.length, "record type")} once you've checked that no profile defaults to ${one ? "it" : "them"} and no flow, Apex or integration names ${one ? "it" : "them"}.`, { flagged: flagged.length }),
       blockedRecommendation: named(said`Review ${plural(flagged.length, "record type")} with the people who own ${owners}; we aren't recommending deactivating ${one ? "it" : "them"}, because we can't see which profiles default to ${one ? "it" : "them"} or which flows, Apex and integrations name ${one ? "it" : "them"}.`, { flagged: flagged.length }),
       recommendationType: "deactivate",
       severity: "low",
       confidence: "medium",
       evidence,
-      value: notSized(said`We don't put a figure on this: the only one to hand would be a guess at upkeep hours.`),
+      value: notSized(said`We don't put a figure on this: the only ${word("one")} to hand would be a guess at upkeep hours.`),
       effort: { size: "S" },
       owner: "Salesforce admin",
       dependencies: ["Check which profiles default to each record type", "Check which flows, Apex and integrations name each record type"],

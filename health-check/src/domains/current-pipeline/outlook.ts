@@ -179,7 +179,7 @@ export function deliveryOutlook(ctx: Ctx, data: Ready, deals: Deal[], evidence: 
 
 /** What each of these metrics is, for a run where open deals couldn't be read. */
 export const OUTLOOK_LABELS = [
-  { id: "current.open_no_amount", label: "Open deals with no amount", unit: "count" as const, definition: "Open deals today with no Amount, or an Amount of zero." },
+  { id: "current.open_no_amount", label: "Open deals with no amount", unit: "count" as const, definition: named("Open deals today with no Amount, or an Amount of zero.", { zeroAmount: ZERO_AMOUNT }) },
   { id: "current.open_past_close", label: "Open deals past their close date", unit: "count" as const, definition: "Open deals today whose close date has passed." },
   { id: "current.open_median_age", label: "Age of open deals", unit: "days" as const, definition: "Median days since open deals were created." },
   { id: "current.weighted_pipeline", label: "Weighted open pipeline", unit: "currency" as const, definition: "Amount of each open deal times the win rate from its stage." },

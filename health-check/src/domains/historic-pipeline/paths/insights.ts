@@ -390,9 +390,9 @@ function whoSaid(c: Comparison, stage: string, startedBefore: string | null, clo
   if (open === 0 && out === 0) return named(said`Of the ${closed} ${who},`, { closed });
   const left =
     out === 0 ? said``
-    : out === 1 ? said`1 whose last move, back to ${org(closedOut!.to)} on closing, closed it out is left out`
+    : out === 1 ? named(said`${out} whose last move, back to ${org(closedOut!.to)} on closing, closed it out is left out`, { out })
     : named(said`${out} whose last move, back to ${org(closedOut!.to)} on closing, closed them out are left out`, { out });
-  const still = open === 0 ? said`` : open === 1 ? said`1 is still open` : named(said`${open} are still open`, { open });
+  const still = open === 0 ? said`` : open === 1 ? named(said`${open} is still open`, { open }) : named(said`${open} are still open`, { open });
   return named(said`Of the ${closed + open + out} ${who}, ${left}${out && open ? said`, and ` : said``}${still}. Of the other ${closed},`, { closed });
 }
 

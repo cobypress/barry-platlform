@@ -1,5 +1,5 @@
 import { belowMinimum, pct, plural, notSized, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
-import { org, said, type Said } from "../../engine/org-words.ts";
+import { org, said, type Said, word } from "../../engine/org-words.ts";
 import { named } from "../../engine/named.ts";
 import { andList } from "../../engine/said-forms.ts";
 import type { Evidence, Metric, MetricSegment, SegmentCheck, SeriesPoint } from "../../schemas/index.ts";
@@ -284,7 +284,7 @@ function smallestTellable(c: Compared, bar: number): number {
 const confidenceOf = (ctx: Ctx, c: Compared): "high" | "medium" | "low" => (c.compared === 0 ? "low" : Math.min(c.group.n, c.other.n) >= ctx.calibration.minSample * 2 ? "high" : "medium");
 
 const stillOpen = (open: number): Said =>
-  open === 0 ? said`` : open === 1 ? said` 1 deal from these leads is still open, and the gap holds whichever way it goes.` : named(said` ${open} deals from these leads are still open, and the gap holds whichever way they go.`, { open });
+  open === 0 ? said`` : open === 1 ? named(said` ${open} deal from these leads is still open, and the gap holds whichever way it goes.`, { open }) : named(said` ${open} deals from these leads are still open, and the gap holds whichever way they go.`, { open });
 
 const segmentsOf = (deals: JourneyDeal[], dims: Record<string, (d: JourneyDeal) => string>): SegmentCheck[] => Object.entries(dims).map(([dimension, keyOf]) => ({ dimension, segments: new Set(deals.map(keyOf)).size }));
 
@@ -390,7 +390,9 @@ export const sourceWinRate: Rule = {
         ? named(said` The gap pointed the same way in ${cmp.held} of the ${cmp.compared} teams we could check it in.`, { held: cmp.held, compared: cmp.compared })
         : said` We couldn't check this within teams: these deals couldn't be split into teams big enough to compare on both sides.`;
       const fromOthers = others === 1 ? said`from the other source` : said`from other sources`;
-      const pair = others === 1 ? said` With two sources, this is one difference seen from one side.` : said``;
+      // Two sources in all, the one raised and the other: a true count, named (DECISIONS.md 892).
+      const pairSources = others + 1;
+      const pair = others === 1 ? named(said` With two sources, this is ${word("one")} difference seen from ${word("one")} side.`, { pairSources }) : said``;
       return {
         outcome: "issue",
         key: `source:${source}`,
@@ -441,7 +443,7 @@ export const fastConversion: Rule = {
     const cmp = compare(ctx, c.from, fast, later, Object.values(dims));
     const checked = segmentsOf(timed, dims);
     if (!cmp) {
-      return { outcome: "not_measurable", reason: named(said`Fewer than ${ctx.calibration.minSample} closed deals, with ${MIN_EACH_OUTCOME} won and ${MIN_EACH_OUTCOME} lost, came from leads converted within ${FAST_DAYS} days, or from leads converted later, so the two can't be compared.`, { minSample: ctx.calibration.minSample, minEachOutcome: MIN_EACH_OUTCOME, minEachOutcome2: MIN_EACH_OUTCOME, fastDays: [FAST_DAYS, "day"] }), evidence: c.evidence };
+      return { outcome: "not_measurable", reason: named(said`Fewer than ${ctx.calibration.minSample} closed deals, with ${MIN_EACH_OUTCOME} won and ${MIN_EACH_OUTCOME} lost, came from leads converted within ${FAST_DAYS} days, or from leads converted later, so the ${word("two")} can't be compared.`, { minSample: ctx.calibration.minSample, minEachOutcome: MIN_EACH_OUTCOME, minEachOutcome2: MIN_EACH_OUTCOME, fastDays: [FAST_DAYS, "day"] }), evidence: c.evidence };
     }
     const bar = zBar(1);
     if (!clears(cmp, bar)) {

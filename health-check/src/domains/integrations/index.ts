@@ -14,7 +14,7 @@ import type { Value } from "../../schemas/index.ts";
 import { apexGap } from "../automation/shared.ts";
 import type { DomainModule } from "../types.ts";
 import { WHERE } from "../where.ts";
-import { joinSaid, org, said, type Said } from "../../engine/org-words.ts";
+import { joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
 import { andList, grouped, seatsSaid } from "../../engine/said-forms.ts";
 
 // Integrations (roadmap 3.2): who and what connects to the org, and whether it
@@ -82,7 +82,7 @@ const personalIntegrations: Rule = {
     const exclusions = [
       "Accounts calibrated as shared, system, integration or test",
       noApiOnlyPermission(ctx) ? NO_API_ONLY : apiOnly ? `Accounts ${API_ONLY_ACCOUNT}` : "Who is API only couldn't be read, so an account set to API only may be counted as a person's",
-      `People with fewer than ${MIN_API_LOGINS} API logins, which is normal for an occasional data load`,
+      valued(`People with fewer than ${MIN_API_LOGINS} API logins, which is normal for an occasional data load`, { minApiLogins: MIN_API_LOGINS }),
     ];
     const { sets } = ctx.data(apiOnlyExtractor);
     const evidence = [
@@ -287,7 +287,7 @@ const integrationLicences: Rule = {
     const unpriced = prices.filter((p): p is Unpriced => !isPriced(p));
     const value: Value =
       movable === 0
-        ? notSized(said`There's no unassigned ${INTEGRATION_LICENCE} licence to move them to, and we hold no price for buying one.`)
+        ? notSized(said`There's no unassigned ${INTEGRATION_LICENCE} licence to move them to, and we hold no price for buying ${word("one")}.`)
         : unpriced.length > 0
           ? notSized(said`A full seat has no price: ${unpriced[0]!.reason}`)
           : {
@@ -435,7 +435,7 @@ const apiUsage: Rule = {
       // One reading, at one moment.
       confidence: "medium",
       evidence,
-      value: notSized(said`The cost is the integrations that stop when an allowance runs out, which one reading can't size.`),
+      value: notSized(said`The cost is the integrations that stop when an allowance runs out, which ${word("one")} reading can't size.`),
       effort: { size: "M" },
       owner: "Salesforce developer",
       segmentsChecked: segments,

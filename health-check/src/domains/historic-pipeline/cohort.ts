@@ -1,5 +1,5 @@
 import { opportunitiesExtractor, stagesExtractor, type HistoryRow, type OpportunityRow, type StageRow } from "../../extract/opportunities.ts";
-import { named, named as valued } from "../../engine/named.ts";
+import { filedOnce, named, named as valued } from "../../engine/named.ts";
 import { usersExtractor } from "../../extract/users.ts";
 import type { RuleContext } from "../../engine/rule.ts";
 import { localDay, zoneOf } from "../time-zone.ts";
@@ -199,17 +199,17 @@ export type PipelineData =
  * metrics read them, and each rebuilt a big org's 200,000 deals before
  * (DECISIONS.md 343). Rules only read what they're given.
  */
-const built = new WeakMap<RuleContext["data"], PipelineData>();
+// Each with its sentences' named values (the exclusions), filed again under each later owner that loads it (DECISIONS.md 892).
+const built = new WeakMap<RuleContext["data"], { value: PipelineData; file: () => void }>();
 
 export function loadPipeline(ctx: Omit<RuleContext, "metrics">): PipelineData {
   // Asked for on every call, cached or not: reading the step is what puts its
   // notes, such as deals left out, on whatever reads the deals (DECISIONS.md 702).
   ctx.data(opportunitiesExtractor);
-  let data = built.get(ctx.data);
-  if (!data) {
-    data = buildPipeline(ctx);
-    built.set(ctx.data, data);
-  }
+  let cached = built.get(ctx.data);
+  if (!cached) built.set(ctx.data, (cached = filedOnce(() => buildPipeline(ctx))));
+  else cached.file();
+  const data = cached.value;
   // Whatever reads the deals leans on what their stages mean, so the engine
   // puts the note on its findings and metrics, and caps its confidence.
   if (data.status === "ok" && data.inferred.length > 0) ctx.assume?.(inferredStagesNote(data.inferred, ctx.calibration.source === "org_settings"));

@@ -7,7 +7,7 @@ import { licencesExtractor, usersExtractor } from "../../extract/users.ts";
 import type { DomainModule } from "../types.ts";
 import { atOwnLeadReturn } from "../value.ts";
 import { WHERE } from "../where.ts";
-import { said, org, type Said } from "../../engine/org-words.ts";
+import { said, org, type Said, word } from "../../engine/org-words.ts";
 import { grouped } from "../../engine/said-forms.ts";
 
 // Marketing Cloud Account Engagement (roadmap Stage 6, DECISIONS.md 261 to 274):
@@ -61,7 +61,7 @@ const scoringGrading: Rule = {
     return {
       outcome: "issue",
       title: said`Marketing isn't rating the leads it hands to sales`,
-      summary: named(said`Of ${plural(synced, "lead")} synced from Account Engagement in the window, ${ungraded} (${facts.ungradedRate}%) have no grade and ${unscored} (${facts.unscoredRate}%) no score. Without both, sales can't tell a good fit who's interested from a poor fit who opened one email, so every lead looks the same.`, { synced, ungraded, ungradedRate: [facts.ungradedRate, "percent"], unscored, unscoredRate: [facts.unscoredRate, "percent"] }),
+      summary: named(said`Of ${plural(synced, "lead")} synced from Account Engagement in the window, ${ungraded} (${facts.ungradedRate}%) have no grade and ${unscored} (${facts.unscoredRate}%) no score. Without both, sales can't tell a good fit who's interested from a poor fit who opened ${word("one")} email, so every lead looks the same.`, { synced, ungraded, ungradedRate: [facts.ungradedRate, "percent"], unscored, unscoredRate: [facts.unscoredRate, "percent"] }),
       recommendation: said`Grade prospects against your ideal customer profile, check that scoring rewards real buying signals, and hand leads to sales on both.`,
       recommendationType: "change",
       severity: "medium",

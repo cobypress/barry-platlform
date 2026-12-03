@@ -1,6 +1,6 @@
 import { belowMinimum, pct, type RuleContext } from "../../../engine/rule.ts";
-import { named } from "../../../engine/named.ts";
-import { org, said, type Said } from "../../../engine/org-words.ts";
+import { aside, filedOnce, named } from "../../../engine/named.ts";
+import { org, said, type Said, word } from "../../../engine/org-words.ts";
 import type { Metric, MetricSegment } from "../../../schemas/index.ts";
 import { loadPipeline, type Deal, type PipelineData, type StageMap } from "../cohort.ts";
 import { base, closedInWindow, measured, median, notMeasurable, round1, unmappedReason } from "../metrics.ts";
@@ -207,7 +207,8 @@ export type Loaded =
   | { status: "ok"; data: Ready; paths: Paths }
   | { status: "not_measurable"; reason: string; data: PipelineData };
 
-const built = new WeakMap<RuleContext["data"], Loaded>();
+// Each with its sentences' named values, filed again under each later owner that loads it (DECISIONS.md 892).
+const built = new WeakMap<RuleContext["data"], { value: Loaded; file: () => void }>();
 
 /**
  * The paths, or not measurable with the reason. Built once per analysis, as the
@@ -216,11 +217,10 @@ const built = new WeakMap<RuleContext["data"], Loaded>();
  */
 export function loadPaths(ctx: Ctx): Loaded {
   const data = loadPipeline(ctx);
-  let loaded = built.get(ctx.data);
-  if (!loaded) {
-    loaded = buildPaths(ctx, data);
-    built.set(ctx.data, loaded);
-  }
+  let cached = built.get(ctx.data);
+  if (!cached) built.set(ctx.data, (cached = filedOnce(() => buildPaths(ctx, data))));
+  else cached.file();
+  const loaded = cached.value;
   return loaded.status === "ok" && data.status === "ok" ? { ...loaded, data } : loaded;
 }
 
@@ -251,7 +251,8 @@ function buildPaths(ctx: Ctx, data: PipelineData): Loaded {
 // ─── The metric ──────────────────────────────────────────────────────────────
 
 // Short, because the deck's definitions page prints it. The rest of how it's worked out is in the assumptions.
-const DEFINITION = "Closed deals grouped by the run of open stages each was in. The usual path, the one won deals took most often, labels the table and is never compared with. The value is the share of closed deals on it.";
+// "the one won deals took": a word, no figure (DECISIONS.md 892).
+const DEFINITION = aside("Closed deals grouped by the run of open stages each was in. The usual path, the one won deals took most often, labels the table and is never compared with. The value is the share of closed deals on it.", "one");
 
 /** How the table is worked out, said with the metric wherever its assumptions are printed. */
 const HOW = [
@@ -276,11 +277,11 @@ export function pathMetrics(ctx: Ctx): Metric[] {
   // A last move back made on closing is how the deal was closed out, not rework.
   const closedOut = p.closed.filter(closingOut).length;
   const assumptions = [
-    said`Your usual path, the one won deals took most often: ${pathSaid(p.standard)}`,
+    said`Your usual path, the ${word("one")} won deals took most often: ${pathSaid(p.standard)}`,
     ...HOW,
     "A stage counts as skipped only after a deal's first recorded stage and before a later stage of the usual path it entered",
     "The usual path is chosen by how often won deals took it, so it is a label, never a side of a comparison",
-    ...(closedOut ? [closedOut === 1 ? said`1 deal whose last move, back to an earlier stage, came within a day of its close isn't counted as sent back: that move closed it out` : named(said`${closedOut} deals whose last move, back to an earlier stage, came within a day of their close aren't counted as sent back: that move closed them out`, { closedOut })] : []),
+    ...(closedOut ? [closedOut === 1 ? named(said`${closedOut} deal whose last move, back to an earlier stage, came within a day of its close isn't counted as sent back: that move closed it out`, { closedOut }) : named(said`${closedOut} deals whose last move, back to an earlier stage, came within a day of their close aren't counted as sent back: that move closed them out`, { closedOut })] : []),
   ];
   const segments: MetricSegment[] = [];
   const stats: Record<string, number> = {
