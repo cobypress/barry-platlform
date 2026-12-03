@@ -6,6 +6,7 @@ import { readOrgStages, type OrgStage } from "../connect/org-stages.ts";
 import { ACCOUNT_ENGAGEMENT_MODULE, ALL_MODULES, CPQ_MODULE, modulesForRun, SALES_CLOUD_MODULES, SERVICE_MODULE } from "../domains/index.ts";
 import type { DomainModule } from "../domains/types.ts";
 import type { CodeLintTools } from "../extract/code-lint.ts";
+import { USER_LOOKUP } from "../extract/record-types.ts";
 import { runHealthCheck, type RunOptions } from "../engine/run.ts";
 import { ApiBudget } from "../salesforce/budget.ts";
 import { SalesforceClient } from "../salesforce/client.ts";
@@ -38,7 +39,8 @@ export const AUTOMATIC_DIGEST_FILE = "automatic-digest.json";
 
 export type AutomaticOptions = {
   provider: ConnectionProvider;
-  connectedUser: RunOptions["connectedUser"];
+  /** Who connected as the `sf` login knows them: its username. The id is looked up from it (DECISIONS.md 875). */
+  connectedUser: { username?: string };
   /** As the worker resolves a run's modules (modulesForRun); the engine takes out what the scope doesn't read. */
   modules: DomainModule[];
   /** Complete unless said: essentials is the set-up review, as the console's runs can be. */
@@ -75,6 +77,8 @@ export type AutomaticResult =
       insights: Record<string, number>;
       notMeasurable: Array<{ ruleId: string; reasons: string[] }>;
       calibration: Calibration;
+      /** Whether the engine was told who connected: false when the user couldn't be looked up, so connected-app use is unavailable. Never the id. */
+      connectedUserTold: boolean;
       calls: { calibration: number; run: number };
     };
 
@@ -122,6 +126,7 @@ export async function runAutomatic(o: AutomaticOptions): Promise<AutomaticResult
   const built = automaticCalibration(stages, { orgId: client.orgId, at: now().toISOString(), currency });
   if (!built.ok) return { kind: "calibration_held", heldReason: built.heldReason, cause: HOLD_CAUSE_WORDS[built.cause], reason: built.reason, counts: built.counts, calls: budget.callsMade };
   const calibration = built.calibration;
+  const connectedUser = await connectedUserOf(client, o.connectedUser.username, log);
 
   // As the worker runs an automatic health check (run-job.ts): its review mode, the inventory and code lint, one delivery that is the last.
   const result = await runHealthCheck({
@@ -136,7 +141,7 @@ export async function runAutomatic(o: AutomaticOptions): Promise<AutomaticResult
     scope: o.scope ?? "complete",
     reviewMode: "automatic",
     codeLint: o.codeLint,
-    connectedUser: o.connectedUser,
+    connectedUser,
     inventory: true,
     lastDelivery: true,
     stopAtShare: o.stopAtShare,
@@ -177,11 +182,37 @@ export async function runAutomatic(o: AutomaticOptions): Promise<AutomaticResult
     insights: byStatus(output.insights),
     notMeasurable: notMeasurableRules(output.findings, (t) => pseudonyms.scrub(t)),
     calibration,
+    connectedUserTold: connectedUser.id !== undefined,
     calls: { calibration: budget.callsMade, run: run.budget.callsMade },
   };
   if (checked.digest) writeFileSync(join(dir, AUTOMATIC_DIGEST_FILE), `${JSON.stringify(checked.digest, null, 2)}\n`, { mode: 0o600 });
   writeFileSync(join(dir, AUTOMATIC_RESULT_FILE), `${JSON.stringify(decided, null, 2)}\n`, { mode: 0o600 });
   return decided;
+}
+
+/**
+ * Who connected, as the worker tells the engine: by id (DECISIONS.md 875). The
+ * `sf` login holds no id, so it is looked up once with the record-type step's
+ * own query, through the same client and allowlist entry. No row, or a read
+ * that fails: said in one line, never with the user's id or username or
+ * Salesforce's text, and the run goes on with the username alone, as before.
+ */
+export async function connectedUserOf(client: SalesforceClient, username: string | undefined, log: (line: string) => void): Promise<{ id?: string; username?: string }> {
+  const carryOn = (why: string): { username?: string } => {
+    log(`The connected user ${why}, so the run goes on ${username ? "with their username alone" : "without them"} and isn't told who connected: connected-app use will be unavailable.`);
+    return username ? { username } : {};
+  };
+  if (!username) return carryOn("has no username in the sf login");
+  let rows: Array<{ Id?: unknown }>;
+  try {
+    rows = (await client.query<{ Id?: unknown }>(USER_LOOKUP(username))).records;
+  } catch (err) {
+    return carryOn(`couldn't be looked up by their username (${err instanceof Error ? err.name : "error"})`);
+  }
+  const id = rows.length === 1 && typeof rows[0]!.Id === "string" ? rows[0]!.Id : null;
+  if (!id) return carryOn(rows.length === 0 ? "wasn't found by their username" : "couldn't be told apart by their username");
+  // As the worker's is: the id alone.
+  return { id };
 }
 
 const unmatchedOf = (u: ReturnType<typeof unmatchedFigures>): SectionResult["unmatched"] => (u.version ? { stored: u.stored, printed: u.printed } : { stored: ["(the section's current text isn't one the run holds)"], printed: [] });
@@ -226,7 +257,8 @@ export function automaticLines(r: AutomaticResult): string[] {
   }
   lines.push(`Not measurable: ${r.notMeasurable.length} rules.`);
   for (const n of r.notMeasurable) lines.push(`  ${n.ruleId}: ${n.reasons.join(" | ")}`);
-  lines.push(`API calls: ${r.calls.calibration} for the calibration, ${r.calls.run} for the run.`);
+  if (!r.connectedUserTold) lines.push("The run wasn't told who connected, so connected-app use is unavailable.");
+  lines.push(`API calls: ${r.calls.calibration} for the calibration and the connected user, ${r.calls.run} for the run.`);
   lines.push(`Written to ${join(r.dir, AUTOMATIC_RESULT_FILE)}${r.digest.made ? `, the digest to ${AUTOMATIC_DIGEST_FILE}` : ""}`);
   return lines;
 }

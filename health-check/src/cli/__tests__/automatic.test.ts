@@ -121,6 +121,56 @@ describe("hc run --automatic gives what the worker gives, on the same simulated 
     const text = [readFileSync(join(cli.dir, AUTOMATIC_RESULT_FILE), "utf8"), readFileSync(join(cli.dir, AUTOMATIC_DIGEST_FILE), "utf8"), ...automaticLines(cli), ...lines].join("\n");
     for (const n of list) assert.ok(!text.includes(n), "a name was printed");
   });
+
+  test("the connected user is looked up, so connected-app use is read as the worker reads it (DECISIONS.md 875)", () => {
+    if (cli.kind !== "decided") return assert.fail(cli.kind);
+    assert.equal(cli.connectedUserTold, true);
+    const mine = appUse(cli.dir);
+    assert.equal(mine.status, "ok");
+    assert.deepEqual(mine, appUse(stored.runDir!));
+  });
+
+  test("the user's id and username are never printed or written to the result files", () => {
+    if (cli.kind !== "decided") return assert.fail(cli.kind);
+    assertNoUser([readFileSync(join(cli.dir, AUTOMATIC_RESULT_FILE), "utf8"), readFileSync(join(cli.dir, AUTOMATIC_DIGEST_FILE), "utf8"), ...automaticLines(cli), ...lines].join("\n"));
+  });
+});
+
+/** The inventory's connected-app use, as the run folder's checkpoint holds it. */
+const appUse = (dir: string): { status: string; reason?: string } => {
+  const c = JSON.parse(readFileSync(join(dir, "checkpoints", "inventory-connected-apps.json"), "utf8")) as { data?: { use: { status: string } }; use?: { status: string } };
+  return (c.data ?? c).use as { status: string; reason?: string };
+};
+
+function assertNoUser(text: string): void {
+  for (const secret of [CONNECTED_USER.id, CONNECTED_USER.id.slice(0, 15), CONNECTED_USER.username]) assert.ok(!text.includes(secret), "the connected user was printed");
+}
+
+describe("a connected user who can't be looked up: the run goes on, and says so (DECISIONS.md 875)", async () => {
+  const cases = [
+    { name: "no row", transport: () => new Simulator(), username: "nobody.here@example.com", line: /wasn't found by their username/ },
+    {
+      name: "a failed read",
+      transport: () => new Simulator({ failQuery: (soql) => (/FROM User WHERE Username/.test(soql) ? { errorCode: "INSUFFICIENT_ACCESS", message: `No access to ${CONNECTED_USER.username}` } : null) }),
+      username: CONNECTED_USER.username,
+      line: /couldn't be looked up by their username/,
+    },
+  ];
+  for (const c of cases) {
+    const lines: string[] = [];
+    const result = await runAutomatic(cliOptions(c.transport(), { connectedUser: { username: c.username }, log: (l) => lines.push(l) }));
+    test(`${c.name}: decided all the same, not told who connected, and said in one line`, () => {
+      if (result.kind !== "decided") return assert.fail(result.kind);
+      assert.equal(result.connectedUserTold, false);
+      assert.equal(lines.filter((l) => c.line.test(l)).length, 1);
+      assert.equal(appUse(result.dir).status, "unavailable");
+      const file = JSON.parse(readFileSync(join(result.dir, AUTOMATIC_RESULT_FILE), "utf8")) as { connectedUserTold: boolean };
+      assert.equal(file.connectedUserTold, false);
+      const printed = automaticLines(result);
+      assert.ok(printed.includes("The run wasn't told who connected, so connected-app use is unavailable."));
+      assertNoUser([readFileSync(join(result.dir, AUTOMATIC_RESULT_FILE), "utf8"), ...printed, ...lines.filter((l) => c.line.test(l))].join("\n"));
+    });
+  }
 });
 
 describe("a calibration that can't be built stops the check with the held reason (DECISIONS.md 873)", async () => {

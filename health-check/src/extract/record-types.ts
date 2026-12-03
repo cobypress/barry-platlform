@@ -67,7 +67,8 @@ export const USER_PLACEHOLDER = "<the connected user>";
 
 const LIST = (end: string): string => `SELECT Id, DeveloperName, Name, SobjectType, IsActive, NamespacePrefix, CreatedDate FROM RecordType WHERE ${end}`;
 const COUNT = (object: string, where: string): string => `SELECT RecordTypeId, COUNT(Id) c FROM ${object} WHERE ${where} GROUP BY RecordTypeId`;
-const LOOKUP = (username: string): string => `SELECT Id FROM User WHERE Username = ${soqlString(username)}`;
+/** The connected user's id by their username: this step's, and `hc run --automatic`'s before the engine starts (DECISIONS.md 875). */
+export const USER_LOOKUP = (username: string): string => `SELECT Id FROM User WHERE Username = ${soqlString(username)}`;
 // A profile's own permission set is among a user's assignments, as are the sets
 // in a group, so these two cover everything that gives the user access
 // (src/connect/read-only-check.ts). A set that has to be activated in a session
@@ -115,7 +116,7 @@ export async function accessOf(ctx: ExtractContext): Promise<RecordAccess> {
   let hide = hider(user);
   let id = user?.id;
   if (!id && user?.username) {
-    const found = await readHidden<{ Id: string }>(ctx, LOOKUP(user.username), hide);
+    const found = await readHidden<{ Id: string }>(ctx, USER_LOOKUP(user.username), hide);
     if (!found.ok) return { status: "unknown", reason: `We couldn't look the connected user up by their username: ${found.reason}` };
     if (found.rows.length !== 1) return { status: "unknown", reason: "We couldn't find the connected user by their username." };
     id = found.rows[0]!.Id;
