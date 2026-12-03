@@ -25,6 +25,10 @@ const USAGE = `Black Cloud Barometer
       --service adds Service Cloud's two areas to the Sales Cloud ones
       --cpq adds Salesforce CPQ's two areas
       --pardot adds Marketing Cloud Account Engagement's area
+  hc run --org <alias> --automatic [--service] [--cpq] [--pardot] [--out <dir>]
+      runs it as an automatic check runs: the calibration read from the org,
+      no person, no Claude, and says whether code would release it or hold it.
+      Writes only the run folder, with automatic-result.json in it
   hc facts --org <alias> [--out <dir>]
   hc facts --connection <name> [--out <dir>]
       checks the Salesforce names the engine assumes, reading no records
@@ -63,7 +67,9 @@ extracts, so export before the run is purged.
 purge deletes a run's raw extracts (checkpoints/) and keeps findings, metrics,
 scores, reports and the pseudonym map, so reports can still be rendered.
 
-Exit codes: 0 finished, 2 refused or failed, 3 stopped at the API budget.`;
+Exit codes: 0 finished, 2 refused or failed, 3 stopped at the API budget.
+With --automatic, 0 is released or held after the run, and 2 includes a
+calibration that couldn't be built, which holds the check before it runs.`;
 
 export const EXIT = { ok: 0, failed: 2, budget: 3 } as const;
 
@@ -108,6 +114,7 @@ async function main(argv: string[]): Promise<number> {
       headcount: { type: "string" },
       consent: { type: "string" },
       summary: { type: "boolean" },
+      automatic: { type: "boolean" },
       "older-than": { type: "string" },
       runs: { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -197,6 +204,8 @@ async function main(argv: string[]): Promise<number> {
     return result.passed ? EXIT.ok : EXIT.failed;
   }
 
+  if (positionals[0] === "run" && values.automatic && !values.help) return runAutomaticCommand(values);
+
   // Exactly one of --org and --connection.
   if (values.help || positionals[0] !== "run" || !values.org === !values.connection || !values.calibration) {
     console.log(USAGE);
@@ -239,6 +248,44 @@ async function main(argv: string[]): Promise<number> {
   const blocked = output!.findings.filter((f) => f.status === "not_measurable").length;
   const pending = output!.manualSteps.filter((s) => s.status === "pending").length;
   console.log(`\nRun ${run.id}: ${issues} issues, ${blocked} not measurable, ${pending} manual steps outstanding.\nWritten to ${dir}`);
+  return EXIT.ok;
+}
+
+/** The options `hc run --automatic` doesn't take: what an automatic check never has. */
+const NOT_WITH_AUTOMATIC = ["connection", "calibration", "answers", "resume"] as const;
+
+/** `hc run --org <alias> --automatic` (DECISIONS.md 873). */
+async function runAutomaticCommand(values: Record<string, string | boolean | undefined>): Promise<number> {
+  const given = NOT_WITH_AUTOMATIC.filter((k) => values[k] !== undefined);
+  if (typeof values.org !== "string" || given.length > 0) {
+    console.log(
+      `--automatic runs only with --org <alias>, through the Salesforce CLI's login, and builds its own calibration from the org.${given.length ? ` It doesn't take ${given.map((k) => `--${k}`).join(", ")}: an automatic check has no stored connection, no calibration file, no answers and is never resumed.` : ""}`,
+    );
+    return EXIT.failed;
+  }
+  // Loaded here so plain `hc run` never needs the worker's modules.
+  const { automaticLines, runAutomatic } = await import("./automatic.ts");
+  const { codeLintTools } = await import("../extract/code-lint.ts");
+  const { findPmd } = await import("../extract/lint/pmd.ts");
+  // The approval check runs in the constructor, before anything talks to the org.
+  const provider = new SfCliConnectionProvider(values.org);
+  const started = Date.now();
+  const result = await runAutomatic({
+    provider,
+    connectedUser: { username: (await provider.connect()).username },
+    modules: [...SALES_CLOUD_MODULES, ...(values.service ? SERVICE_CLOUD_MODULES : []), ...(values.cpq ? CPQ_MODULES : []), ...(values.pardot ? ACCOUNT_ENGAGEMENT_MODULES : [])],
+    outDir: typeof values.out === "string" ? values.out : join(homedir(), ".barometer", "runs"),
+    // PMD as the worker finds it, from the same two variables (DECISIONS.md 670).
+    codeLint: codeLintTools(findPmd(process.env.HC_PMD_HOME || null, process.env.HC_JAVA_HOME || null)),
+    stopAtShare: typeof values["budget-share"] === "string" ? Number(values["budget-share"]) : envNumber("HC_API_BUDGET_SHARE", BUDGET_DEFAULTS.stopAtShare),
+    apiVersion: (typeof values["api-version"] === "string" ? values["api-version"] : undefined) ?? process.env.HC_SF_API_VERSION,
+    log: (message) => console.log(message),
+  });
+  console.log("");
+  for (const line of automaticLines(result)) console.log(line);
+  console.log(`Took ${Math.round((Date.now() - started) / 1000)} seconds.`);
+  if (result.kind === "calibration_held") return EXIT.failed;
+  if (result.kind === "stopped_budget") return EXIT.budget;
   return EXIT.ok;
 }
 

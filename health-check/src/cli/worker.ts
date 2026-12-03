@@ -6,6 +6,7 @@ import { ClaudeWatch, federationCachePath, identityTokenFacts, prepareSignInCach
 import { tokenKeySource, TokenStore } from "../salesforce/token-store.ts";
 import { expectRunStores } from "../engine/org-words.ts";
 import { HEALTH_CHECK_QUEUE, HEAVY_QUEUE, lostRecorder, redisConnection, runQueuer, startQueueWorker, type BullModule } from "../worker/bullmq.ts";
+import { codeLintTools } from "../extract/code-lint.ts";
 import { defaultLintTempBase, findPmd, PMD_TIME_LIMIT_MS, PMD_VERSION, sweepLintTemp } from "../extract/lint/pmd.ts";
 import { GoogleDrive } from "../worker/drive.ts";
 import { readWorkerEnv, retiredStartLine, WORKER_ENV } from "../worker/env.ts";
@@ -164,7 +165,7 @@ export async function workerCommand(
     automatic: config.automatic,
     portalDocuments: config.portalDocuments,
     atRun,
-    codeLint: "found" in pmd ? { pmd: pmd.found } : { pmd: null, pmdMissing: pmd.missing },
+    codeLint: codeLintTools(pmd),
     queueRun: runQueuer(queue),
     narrative,
     log,

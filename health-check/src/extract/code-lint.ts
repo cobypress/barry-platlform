@@ -22,6 +22,9 @@ export type CodeLintTools = {
   eslintOptions?: EslintOptions;
 };
 
+/** The tools as findPmd left them: PMD where it was found, or why not. The worker's and `hc run --automatic`'s (DECISIONS.md 670, 873). */
+export const codeLintTools = (pmd: { found: PmdInstall } | { missing: string }): CodeLintTools => ("found" in pmd ? { pmd: pmd.found } : { pmd: null, pmdMissing: pmd.missing });
+
 export type CodeLintData = { pmd: ToolRun; eslint: ToolRun };
 
 const CLASSES = "SELECT Id, Name, Body FROM ApexClass WHERE NamespacePrefix = null";
