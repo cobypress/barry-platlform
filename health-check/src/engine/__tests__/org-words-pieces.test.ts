@@ -801,6 +801,8 @@ const SIGNED_OFF: string[] = [
   // Numbers: counts, rates, limits and constants the rule works out (each typed number).
   "src/domains/utilisation/index.ts: REPORT_RECENT_DAYS",
   "src/domains/utilisation/index.ts: REPORT_RECENT_DAYS",
+  "src/domains/utilisation/index.ts: RECENT_REPORT_DAYS",
+  "src/domains/utilisation/index.ts: RECENT_REPORT_DAYS",
   "src/domains/utilisation/index.ts: SPARE_SEAT_SHARE",
   "src/domains/utilisation/index.ts: SPARE_SEAT_SHARE",
   "src/domains/utilisation/index.ts: active.length",
@@ -1252,6 +1254,7 @@ const SIGNED_OFF: string[] = [
   "src/domains/lead-funnel/journey.ts: belowMinimum(leads, \"leads made early enough to judge\", minSample)",
   "src/domains/lead-funnel/journey.ts: belowMinimum(wonCount, \"won deals from leads made early enough to judge\", minSample)",
   "src/domains/lead-funnel/index.ts: NO_TOUCH_SEGMENT_LIMIT",
+  "src/domains/lead-funnel/index.ts: RESPONSE_GRACE_DAYS",
   "src/domains/lead-funnel/index.ts: RESPONSE_GRACE_DAYS",
   "src/domains/lead-funnel/index.ts: RESPONSE_SEGMENT_HOURS",
   "src/domains/lead-funnel/index.ts: RESPONSE_SEGMENT_HOURS",

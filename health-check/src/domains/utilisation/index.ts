@@ -421,11 +421,11 @@ const unusedReports: Rule = {
     const range = { from: cutoff.toISOString().slice(0, 10), to: ctx.window.to };
     const evidence = [ctx.ev(reports.source, { count: unused.length, dateRange: range, exclusions })];
     const segments = [{ dimension: "folder", segments: folders.size }];
-    if (share < UNUSED_REPORT_SHARE) return { outcome: "pass", summary: valued(said`${share}% of reports haven't been run in ${REPORT_RECENT_DAYS} days.`, { share: [share, "percent"], reportRecentDays: [REPORT_RECENT_DAYS, "day"] }), evidence, segmentsChecked: segments, facts: { share } };
+    if (share < UNUSED_REPORT_SHARE) return { outcome: "pass", summary: valued(said`${share}% of reports more than ${RECENT_REPORT_DAYS} days old haven't been run in ${REPORT_RECENT_DAYS} days.`, { share: [share, "percent"], recentReportDays: [RECENT_REPORT_DAYS, "day"], reportRecentDays: [REPORT_RECENT_DAYS, "day"] }), evidence, segmentsChecked: segments, facts: { share } };
     return {
       outcome: "issue",
       title: said`Most reports aren't being used`,
-      summary: valued(said`${unused.length} of ${settled.length} reports (${share}%) haven't been run in ${REPORT_RECENT_DAYS} days, so people will struggle to find the ones that matter.`, { reportRecentDays: REPORT_RECENT_DAYS }),
+      summary: valued(said`${unused.length} of ${settled.length} reports more than ${RECENT_REPORT_DAYS} days old (${share}%) haven't been run in ${REPORT_RECENT_DAYS} days, so people will struggle to find the ones that matter.`, { recentReportDays: RECENT_REPORT_DAYS, reportRecentDays: REPORT_RECENT_DAYS }),
       recommendation: said`Agree a core report set by team and archive the rest to a clearly labelled folder.`,
       recommendationType: "investigate",
       severity: "low",

@@ -79,12 +79,12 @@ const conversionBySource: Rule = {
     const sources = groupsOf(leads, (l) => l.source);
     const low = sources.filter(([, group]) => group.length >= minSample && rate(group) < overall * CONVERSION_FLOOR).sort(([a, x], [b, y]) => rate(x) - rate(y) || a.localeCompare(b));
     const segments = [{ dimension: "source", segments: sources.length }];
-    if (low.length === 0) return { outcome: "pass", summary: named(said`${overall}% of leads convert, and no source with ${minSample} or more leads is under half of that.`, { overall: [overall, "percent"], minSample, floorPct: CONVERSION_FLOOR_PCT }), evidence, segmentsChecked: segments, facts: { overall } };
+    if (low.length === 0) return { outcome: "pass", summary: named(said`${overall}% of leads old enough to judge convert, and no source with ${minSample} or more of them is under half of that.`, { overall: [overall, "percent"], minSample, floorPct: CONVERSION_FLOOR_PCT }), evidence, segmentsChecked: segments, facts: { overall } };
     const [name, group] = low[0]!;
     return {
       outcome: "issue",
       title: said`Some lead sources barely convert`,
-      summary: named(said`${overall}% of leads convert overall, but ${org(name)} converts ${rate(group)}% of ${group.length} leads.`, { overall: [overall, "percent"] }),
+      summary: named(said`${overall}% of leads old enough to judge convert overall, but ${org(name)} converts ${rate(group)}% of ${group.length} such leads.`, { overall: [overall, "percent"] }),
       recommendation: said`Find out whether these leads are poor or just poorly handled before changing what you spend on the source.`,
       recommendationType: "investigate",
       severity: "medium",
@@ -196,12 +196,12 @@ const noResponse: Rule = {
     if (leads.length < ctx.calibration.minSample) return { outcome: "not_measurable", reason: thinReason(data, leads.length, ctx.calibration.minSample, "leads"), evidence };
     const result = segmentRate(leads, (l) => l.firstTouch === null, dimensions(ctx), { segmentLimit: NO_TOUCH_SEGMENT_LIMIT, minSegment: MIN_SEGMENT });
     const facts = { hits: result.hits, n: result.n, rate: result.rate };
-    if (result.rate <= NO_TOUCH_LIMIT && result.hotspots.length === 0) return { outcome: "pass", summary: named(said`Leads with no logged response: ${result.hits} of ${result.n} (${result.rate}%), with no segment above ${NO_TOUCH_SEGMENT_LIMIT}%.`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"], noTouchSegmentLimit: [NO_TOUCH_SEGMENT_LIMIT, "percent"] }), evidence, segmentsChecked: result.segmentsChecked, facts };
+    if (result.rate <= NO_TOUCH_LIMIT && result.hotspots.length === 0) return { outcome: "pass", summary: named(said`Leads made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago with no logged response: ${result.hits} of ${result.n} (${result.rate}%), with no segment above ${NO_TOUCH_SEGMENT_LIMIT}%.`, { graceDays: RESPONSE_GRACE_DAYS, hits: result.hits, n: result.n, rate: [result.rate, "percent"], noTouchSegmentLimit: [NO_TOUCH_SEGMENT_LIMIT, "percent"] }), evidence, segmentsChecked: result.segmentsChecked, facts };
     const worst = result.hotspots[0];
     return {
       outcome: "issue",
       title: said`Leads are going unanswered`,
-      summary: named(said`Leads with no logged response after ${RESPONSE_GRACE_DAYS} days: ${result.hits} of ${result.n} (${result.rate}%).${worst ? said` Worst by ${dimensionWord(worst.dimension)}: ${org(worst.key)}, at ${worst.rate}%.` : ""}`, { graceDays: RESPONSE_GRACE_DAYS, worstPct: worst?.rate }),
+      summary: named(said`Leads made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago with no logged response: ${result.hits} of ${result.n} (${result.rate}%).${worst ? said` Worst by ${dimensionWord(worst.dimension)}: ${org(worst.key)}, at ${worst.rate}%.` : ""}`, { graceDays: RESPONSE_GRACE_DAYS, worstPct: worst?.rate }),
       recommendation: said`Check routing first: unassigned or queue-held leads are the usual cause.`,
       recommendationType: "change",
       severity: "medium",

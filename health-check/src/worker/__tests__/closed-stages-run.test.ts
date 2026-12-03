@@ -65,9 +65,11 @@ describe("an automatic run of the synthetic org with its closed stages set", asy
   });
 
   test("the name rule: the same figures as the answer, every finding and metric that read them saying so as an assumption", () => {
-    // The sentence and the marks of where its stage names sit are all that differ.
+    // The sentence and the marks of where its stage names sit are all that differ. A fix prompt the sentence takes past
+    // its limit drops it again, its last, and says the finding says more (src/fix/prompt.ts): since decision 898 named
+    // the deals act.deals-without-activity counts, its prompt on this org is one of those.
     const strip = (o: unknown) =>
-      JSON.parse(JSON.stringify(o), (k, v) => (k === "orgWords" ? undefined : Array.isArray(v) ? v.filter((x) => x !== ASSUMED) : typeof v === "string" ? v.split(` ${ASSUMED}`).join("") : v));
+      JSON.parse(JSON.stringify(o), (k, v) => (k === "orgWords" ? undefined : Array.isArray(v) ? v.filter((x) => x !== ASSUMED) : typeof v === "string" ? v.split(` ${ASSUMED}`).join("").split(" (The finding says more.)").join("") : v));
     assert.deepEqual(strip(named.input.findings), strip(answered.input.findings));
     assert.deepEqual(strip(named.input.metrics), strip(answered.input.metrics));
     assert.deepEqual(named.input.scores, answered.input.scores);

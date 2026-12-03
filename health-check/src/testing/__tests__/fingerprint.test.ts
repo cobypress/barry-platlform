@@ -54,19 +54,23 @@ const HOURS_MEASURES = ["lead.median_response_hours", "survey.admin_hours", "sur
 // measure" where it said "won deals" (one point on the recorded run at 0, two on the generated one at 19 and 6). Every
 // metrics.json and raw-notes.md hash below, the earlier decisions' too, was taken again from this run; no findings.json,
 // scores.json or other hash moved.
+// Its second part moved both runs' findings.json and raw-notes.md, and only those: the pass and issue sentences of
+// lead.conversion-by-source, lead.no-first-response, utl.unused-reports and act.deals-without-activity name the set
+// their share is of, in the words of their too-few reasons (each finding's summary, its fix prompt, and its marks'
+// offsets and text hashes). Every findings.json and raw-notes.md hash below, the earlier decisions' too, was taken again.
 const GOLDEN: Record<string, Record<string, string>> = {
-  recorded: { "findings.json": "199072eda91c62b2", "metrics.json": "368ac42e23b6952d", "scores.json": "40b8f071a87dab6c", "manual-steps.json": "c4daf1ca86584a33", "action-lists.json": "6106519e281c82ce", "raw-notes.md": "488c3971a3303316", "handbook.json": "64dcafcf493eef42" },
-  generated: { "findings.json": "a6e76700b523e5aa", "metrics.json": "a5285e0a11968ffe", "scores.json": "c9421c594040f3de", "manual-steps.json": "15ae87c4fd76d7b6", "action-lists.json": "e125ff977e0093bc", "raw-notes.md": "77c14f1bf079d60e", "handbook.json": "23c075e2337e23a8" },
+  recorded: { "findings.json": "bbfb4faea4dd3691", "metrics.json": "368ac42e23b6952d", "scores.json": "40b8f071a87dab6c", "manual-steps.json": "c4daf1ca86584a33", "action-lists.json": "6106519e281c82ce", "raw-notes.md": "f52a87577c94ddcb", "handbook.json": "64dcafcf493eef42" },
+  generated: { "findings.json": "753a9c4e0579c41b", "metrics.json": "a5285e0a11968ffe", "scores.json": "c9421c594040f3de", "manual-steps.json": "15ae87c4fd76d7b6", "action-lists.json": "e125ff977e0093bc", "raw-notes.md": "4513328b33faac46", "handbook.json": "23c075e2337e23a8" },
 };
 
 // Before decision 853 typed the four hours measures hours: metrics.json and raw-notes.md as they were.
 const BEFORE_853: Record<string, { "metrics.json": string; "raw-notes.md": string }> = {
-  recorded: { "metrics.json": "0e9233a2f03b4dfe", "raw-notes.md": "e544ed7fa54e198e" },
-  generated: { "metrics.json": "7e1975faeccff404", "raw-notes.md": "434f3602c4491d28" },
+  recorded: { "metrics.json": "0e9233a2f03b4dfe", "raw-notes.md": "7c664b4ad0f332d6" },
+  generated: { "metrics.json": "7e1975faeccff404", "raw-notes.md": "3505823a151c430f" },
 };
 
 // findings.json before decision 714 put a difficulty on each issue: that key is all that moved it, and nothing else moved.
-const BEFORE_714: Record<string, string> = { recorded: "f965a8c3049fe4aa", generated: "998e50194fd092df" };
+const BEFORE_714: Record<string, string> = { recorded: "cfcd5d33ea25f50a", generated: "998e50194fd092df" };
 
 // Before decision 844 kept an average beside the printed parts of three places: with those taken out, metrics.json
 // hashes as it did. No other file moved.
@@ -86,29 +90,29 @@ const BEFORE_709: Record<string, { "metrics.json": string }> = {
 // with those taken out, and the stage read's evidence naming the query as it was, findings.json and metrics.json hash
 // as they did. raw-notes.md gains their sections and the counts they add to. Nothing else moved.
 const BEFORE_706: Record<string, { "findings.json": string; "metrics.json": string }> = {
-  recorded: { "findings.json": "5f2140131236d491", "metrics.json": "1479f1c5603052b7" },
-  generated: { "findings.json": "ff7ca0c2038e6418", "metrics.json": "56591ea9f8a0e1a8" },
+  recorded: { "findings.json": "1ee3d9e1c79fd29a", "metrics.json": "1479f1c5603052b7" },
+  generated: { "findings.json": "de10b45eeb241e01", "metrics.json": "56591ea9f8a0e1a8" },
 };
 
 // Before decision 703 added the path insights' findings and the variant table's metric: with those taken out,
 // findings.json and metrics.json hash as they did. raw-notes.md gains their sections and the two counts they add to.
 const BEFORE_703: Record<string, { "findings.json": string; "metrics.json": string }> = {
-  recorded: { "findings.json": "20fb6f8b2cfebf60", "metrics.json": "6dd75909fb631503" },
-  generated: { "findings.json": "9292ff17250b0172", "metrics.json": "cf3d4847b6e529c1" },
+  recorded: { "findings.json": "dcf7631529ae2747", "metrics.json": "6dd75909fb631503" },
+  generated: { "findings.json": "f9e8307f31044350", "metrics.json": "cf3d4847b6e529c1" },
 };
 
 // findings.json before decisions 628 and 636 added each issue's hours to fix, time band, fix complexity and fix prompt.
 // Those two keys are all that moved it: with them taken out it hashes as it did.
-const BEFORE_628: Record<string, string> = { recorded: "fa5f6f1198f1b5f5", generated: "dcf752acfa8561c0" };
+const BEFORE_628: Record<string, string> = { recorded: "a55ac1aa0d54b01d", generated: "20ce8ba29d534989" };
 
 // findings.json before decision 655 marked the org's words in each finding's sentences: the key it added is all that moved it.
-const BEFORE_655: Record<string, string> = { recorded: "fbeebc357fc98e55", generated: "d5a5767d4a4886fc" };
+const BEFORE_655: Record<string, string> = { recorded: "913eb861648eb7b2", generated: "e5320b6ce9b92c55" };
 
 // findings.json before decision 663 marked the value's reason and assumptions and the hours' basis: those three keys of the marks are all that moved it.
-const BEFORE_663: Record<string, string> = { recorded: "7298ba19702ffb78", generated: "f031b573b9cc8f36" };
+const BEFORE_663: Record<string, string> = { recorded: "1797f724d91eae7f", generated: "1846e42d4e6e3089" };
 
 // findings.json before decision 672 marked the org's words in each issue's fix prompt: that key of the marks is all that moved it.
-const BEFORE_672: Record<string, string> = { recorded: "6d4b98534a64e14b", generated: "fc1474c1587bd0ba" };
+const BEFORE_672: Record<string, string> = { recorded: "10f4902f99b92d79", generated: "964d19cfcc10f92a" };
 
 const recordedDir = async () => (await runFromRecording({ answers: loadAnswers(), modules: ALL_MODULES })).dir;
 const generatedDir = async () =>

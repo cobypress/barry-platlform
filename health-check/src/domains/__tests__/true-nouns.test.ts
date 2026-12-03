@@ -233,3 +233,13 @@ test("11: the win drivers' long-cycle factor, with won deals but none with stage
   else assert.ok(m.reason.includes(`Took longer than 75% of won deals: ${clause}`), m.reason);
   says(clause, clause, "There are no won deals with stage history, which is below our minimum of 20, too few to say how long a won deal usually takes.", "There are no won deals with stage history, which is fewer than the 20 we need for a reliable figure, too few to say how long a won deal usually takes.");
 });
+
+// The second part of 898: the pass and issue sentences of the same rules name the set their share is of, in the words of their too-few reasons.
+test("the shares of the same rules are of the set the too-few reasons name", () => {
+  const a = analyseExtracts(recorded);
+  const summary = (ruleId: string): string => [...a.findings, ...a.insights].find((f) => f.ruleId === ruleId)!.summary!;
+  assert.match(summary("lead.conversion-by-source"), /^[\d.]+% of leads old enough to judge convert /);
+  assert.match(summary("lead.no-first-response"), /^Leads made in the last year and more than 7 days ago with no logged response: \d+ of \d+ /);
+  assert.match(summary("utl.unused-reports"), /^(\d+ of \d+ reports more than 90 days old \(|[\d.]+% of reports more than 90 days old haven't)/);
+  assert.match(summary("act.deals-without-activity"), /^(Won and lost deals created in the last year with no task|Affected: \d+ of \d+ won and lost deals created in the last year )/);
+});
