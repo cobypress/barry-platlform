@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CheckedDigest } from "../digest/checked.ts";
 import type { BuiltReport } from "../narrative/sections.ts";
 import { checkNumbers, type FigureSet } from "../numbercheck/index.ts";
+import type { UnmatchedFigure } from "../numbercheck/check.ts";
 import type { Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import { pageDataset } from "../render/page-dataset.ts";
 import { asPrinted } from "../render/render-released.ts";
@@ -50,6 +51,21 @@ function passes(report: BuiltReport, section: ReportSection, versionId: string |
   const version = built?.versions.find((v) => v.id === versionId);
   if (!version || !version.numberCheck.passed) return false;
   return checkNumbers(asPrinted(version.body, pseudonyms, section.output), set).passed;
+}
+
+/**
+ * What a section's current text could not match, as checkSections checks it: as
+ * stored, and as the page prints it, against the same set. For `hc run
+ * --automatic` to say why a section failed (DECISIONS.md 873); it decides
+ * nothing. As printed, a name is put back, so each figure is scrubbed to its
+ * token again before it is given back.
+ */
+export function unmatchedFigures(report: BuiltReport, section: ReportSection, pseudonyms: Pseudonymiser): { version: boolean; stored: string[]; printed: UnmatchedFigure[] } {
+  const version = report.outputs[section.output]?.versions.find((v) => v.id === section.currentVersionId);
+  if (!version) return { version: false, stored: [], printed: [] };
+  const printed = checkNumbers(asPrinted(version.body, pseudonyms, section.output), pageDataset(report.dataset, pseudonyms)).unmatched;
+  const scrub = (u: UnmatchedFigure): UnmatchedFigure => ({ raw: pseudonyms.scrub(u.raw), reason: pseudonyms.scrub(u.reason) });
+  return { version: true, stored: version.numberCheck.unmatched.map((raw) => pseudonyms.scrub(raw)), printed: printed.map(scrub) };
 }
 
 /**

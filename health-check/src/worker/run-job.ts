@@ -667,46 +667,8 @@ async function runLocked(runId: string, deps: WorkerDeps, attempt: Attempt, seen
     // whose writes all happened, and every delivery drafts again, so a half-done
     // one never stands (DECISIONS.md 529). A scan and a pulse are never reviewed
     // or printed, so neither keeps any.
-    const { input: reportInput, pseudonyms, baselineRowsUnread } = loadRun(dir, { baselineRows: "live" });
-    if (input.run.product !== "scan" && input.run.product !== "pulse") {
-      // Read as none, so the draft holds the figures as read, as its documents will (DECISIONS.md 531). A pulse says so when it's built.
-      if (baselineRowsUnread) log(`Run ${runId}: ${BASELINE_ROWS_UNREAD}`);
-      const kept = join(dir, BASELINE_OVERRIDES_FILE);
-      const rows = reportInput.baseline?.overrides ?? [];
-      if (rows.length > 0) writeRows(kept, rows);
-      else rmSync(kept, { force: true });
-      // Only a re-check: a first health check's folder is left as it was.
-      if (reportInput.run.baselineRunId) writeBaselineRead(join(dir, BASELINE_READ_FILE), reportInput.baseline != null);
-    }
-    // Before the sections, because these are kept as they're made and the
-    // sections aren't: a job stopped part way through picks the summaries up
-    // where they were and drafts the sections once, where the other order would
-    // pay for every section again on each delivery. Each catches its own
-    // failures, so neither costs the other. With no code kept, nothing is asked.
-    await summariseApex({ dir, runId, enabled: apexSummaries, client: deps.narrative, pseudonyms, now: now(), log });
-    // A scan and a pulse are never reviewed, so Claude has nothing to draft for either.
-    const unreviewed = input.run.product === "scan" || input.run.product === "pulse";
-    // A run awaiting manual steps is analysed again once the last answer is in,
-    // and that delivery drafts: nobody can edit or approve these sections before
-    // then, so Claude's wording now would be paid for and thrown away (DECISIONS.md 543).
-    const awaiting = result.run.status === "awaiting_manual";
-    if (deps.narrative && !unreviewed && awaiting) log(`Run ${runId} is awaiting manual steps, so its sections are the engine's own text until the answers are in.`);
-    const report = deps.narrative && !unreviewed && !awaiting ? await draftSections(runId, dir, reportInput, deps.narrative, pseudonyms, now(), log) : buildReport(reportInput);
-    // An automatic run's sections are checked by code, with no person (DECISIONS.md 693): before anything is written, so the folder holds what's saved.
     const automatic = input.run.reviewMode === "automatic" && input.run.product === "barometer";
-    if (automatic) {
-      const checked = checkSections(report, pseudonyms);
-      if (checked.fellBack || checked.failed) log(`Run ${runId}: ${checked.fellBack} section${checked.fellBack === 1 ? "" : "s"} fell back to the engine's own text, and ${checked.failed} didn't pass its check.`);
-    }
-    // A pulse keeps it beside its own result, from the report that result is built from (finishPulse).
-    if (input.run.product !== "pulse") keepRuleChanges(dir, report.progress?.carried);
-    const outputs = Object.values(report.outputs);
-    // The survey's metrics as this report made them, stored with the run's own,
-    // so its sections cite only what the run holds (DECISIONS.md 645). Before the
-    // sections file, as every other write the sections rest on is.
-    const surveyMetrics = surveyMetricsOf(report);
-    keepSurveyMetrics(dir, surveyMetrics);
-    writeFileSync(join(dir, SECTIONS_FILE), `${JSON.stringify(outputs, null, 2)}\n`, { mode: 0o600 });
+    const { reportInput, pseudonyms, report, outputs, surveyMetrics } = await sectionsAfterEngine({ runId, dir, product: input.run.product, automatic, awaiting: result.run.status === "awaiting_manual", narrative: deps.narrative, apexSummaries, now, log });
     const facts = factsOf(dir, log);
     // Only with the switch on, as it stands now: off, the console's table is never named.
     const handbookSummaries = apexSummaries ? summariesOf(dir, runId, log) : null;
@@ -715,16 +677,8 @@ async function runLocked(runId: string, deps: WorkerDeps, attempt: Attempt, seen
     const complexity = complexityOf(dir, log);
     // A pulse's digest, from the report its result is made from, with its results (DECISIONS.md 632). A check's waits for its documents.
     // An automatic run's, checked, masked or held, written with its release (DECISIONS.md 693): its portal has nothing else to show.
-    const named = automatic || gatedPulse ? namedValuesOf(dir) : {};
-    const notFigures = automatic || gatedPulse ? notFiguresOf(dir) : {};
     // The portal's named wording only with a key to seal it under (DECISIONS.md 840): it never changes the digest or the decision.
-    const wording = Boolean(deps.micrositeKey);
-    const checkedOne = automatic ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures, wording }) : null;
-    // An automatic customer's pulse: its digest checked, marked and masked as an automatic check's, and released or held by the same checks (746).
-    const checkedPulse = gatedPulse ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures, wording }) : null;
-    // What the strict check would have masked, in shadow (DECISIONS.md 768): counts in the log, the figures in the run folder, nothing else.
-    const shadowFor = checkedOne ?? checkedPulse;
-    const shadowRecord = keepStrictShadow(dir, runId, shadowFor?.strictShadow, log, shadowFor ? { masks: shadowFor.masks, held: shadowFor.held } : undefined, now().toISOString());
+    const { checkedOne, checkedPulse, shadowRecord } = checkedDigests({ runId, dir, reportInput, pseudonyms, inventory, automatic, gatedPulse, wording: Boolean(deps.micrositeKey), now, log });
     // And its ids and counts on the run's row, for staff (DECISIONS.md 812): after the file, never on a consultant-led run.
     await noteStrictShadow(runId, shadowRecord, deps);
     const digest = input.run.product === "pulse" ? (checkedPulse ? checkedPulse.digest : digestOf(runId, () => buildDigest({ report, pseudonyms, inventory, madeAt: now().toISOString() }), log)) : (checkedOne?.digest ?? null);
@@ -799,6 +753,102 @@ async function runLocked(runId: string, deps: WorkerDeps, attempt: Attempt, seen
   if (pulseDecision?.kind === "hold") return { outcome: "done", detail: `Pulse ${runId} is held: ${pulseDecision.reason}` };
   if (decision) return { outcome: "done", detail: decision.kind === "release" ? `Run ${runId} is released` : `Run ${runId} is held: ${decision.reason}` };
   return { outcome: "done", detail: `Run ${runId} is ${result.run.status.replace("_", " ")}` };
+}
+
+export type SectionsAfterEngine = { reportInput: ReportInput; pseudonyms: Pseudonymiser; report: BuiltReport; outputs: BuiltReport["outputs"][keyof BuiltReport["outputs"]][]; surveyMetrics: ReturnType<typeof surveyMetricsOf> };
+
+/**
+ * The run's sections once the engine has finished, as the worker makes them and
+ * `hc run --automatic` makes them by calling this (DECISIONS.md 873): the folder
+ * loaded, the baseline's rows kept, Claude's summaries and drafts where there is
+ * a client, an automatic run's sections checked, and the files the sections rest
+ * on written before the sections file. Throws as the steps inside it do.
+ */
+export async function sectionsAfterEngine(o: {
+  runId: string;
+  dir: string;
+  product: Run["product"];
+  /** An automatic health check: its sections are checked by code. */
+  automatic: boolean;
+  /** The run is awaiting manual steps. */
+  awaiting: boolean;
+  /** Claude, for summaries and drafts; none for the engine's own text. */
+  narrative: NarrativeClient | undefined;
+  apexSummaries: boolean;
+  now: () => Date;
+  log: (line: string) => void;
+}): Promise<SectionsAfterEngine> {
+  const { runId, dir, product, automatic, awaiting, narrative, apexSummaries, now, log } = o;
+  const { input: reportInput, pseudonyms, baselineRowsUnread } = loadRun(dir, { baselineRows: "live" });
+  if (product !== "scan" && product !== "pulse") {
+    // Read as none, so the draft holds the figures as read, as its documents will (DECISIONS.md 531). A pulse says so when it's built.
+    if (baselineRowsUnread) log(`Run ${runId}: ${BASELINE_ROWS_UNREAD}`);
+    const kept = join(dir, BASELINE_OVERRIDES_FILE);
+    const rows = reportInput.baseline?.overrides ?? [];
+    if (rows.length > 0) writeRows(kept, rows);
+    else rmSync(kept, { force: true });
+    // Only a re-check: a first health check's folder is left as it was.
+    if (reportInput.run.baselineRunId) writeBaselineRead(join(dir, BASELINE_READ_FILE), reportInput.baseline != null);
+  }
+  // Before the sections, because these are kept as they're made and the
+  // sections aren't: a job stopped part way through picks the summaries up
+  // where they were and drafts the sections once, where the other order would
+  // pay for every section again on each delivery. Each catches its own
+  // failures, so neither costs the other. With no code kept, nothing is asked.
+  await summariseApex({ dir, runId, enabled: apexSummaries, client: narrative, pseudonyms, now: now(), log });
+  // A scan and a pulse are never reviewed, so Claude has nothing to draft for either.
+  const unreviewed = product === "scan" || product === "pulse";
+  // A run awaiting manual steps is analysed again once the last answer is in,
+  // and that delivery drafts: nobody can edit or approve these sections before
+  // then, so Claude's wording now would be paid for and thrown away (DECISIONS.md 543).
+  if (narrative && !unreviewed && awaiting) log(`Run ${runId} is awaiting manual steps, so its sections are the engine's own text until the answers are in.`);
+  const report = narrative && !unreviewed && !awaiting ? await draftSections(runId, dir, reportInput, narrative, pseudonyms, now(), log) : buildReport(reportInput);
+  // An automatic run's sections are checked by code, with no person (DECISIONS.md 693): before anything is written, so the folder holds what's saved.
+  if (automatic) {
+    const checked = checkSections(report, pseudonyms);
+    if (checked.fellBack || checked.failed) log(`Run ${runId}: ${checked.fellBack} section${checked.fellBack === 1 ? "" : "s"} fell back to the engine's own text, and ${checked.failed} didn't pass its check.`);
+  }
+  // A pulse keeps it beside its own result, from the report that result is built from (finishPulse).
+  if (product !== "pulse") keepRuleChanges(dir, report.progress?.carried);
+  const outputs = Object.values(report.outputs);
+  // The survey's metrics as this report made them, stored with the run's own,
+  // so its sections cite only what the run holds (DECISIONS.md 645). Before the
+  // sections file, as every other write the sections rest on is.
+  const surveyMetrics = surveyMetricsOf(report);
+  keepSurveyMetrics(dir, surveyMetrics);
+  writeFileSync(join(dir, SECTIONS_FILE), `${JSON.stringify(outputs, null, 2)}\n`, { mode: 0o600 });
+  return { reportInput, pseudonyms, report, outputs, surveyMetrics };
+}
+
+/**
+ * An automatic check's digest, and an automatic customer's pulse's, checked
+ * (DECISIONS.md 693, 746), with the strict check's shadow kept beside them in
+ * the run folder (768). Shared by the worker and `hc run --automatic` (873).
+ * Null for each that doesn't apply; never throws for the shadow.
+ */
+export function checkedDigests(o: {
+  runId: string;
+  dir: string;
+  reportInput: ReportInput;
+  pseudonyms: Pseudonymiser;
+  inventory: Parameters<typeof checkedDigest>[0]["inventory"];
+  automatic: boolean;
+  gatedPulse: boolean;
+  /** The portal's named wording is made too: never changes the digest or the decision (840). */
+  wording: boolean;
+  now: () => Date;
+  log: (line: string) => void;
+}): { checkedOne: CheckedDigest | null; checkedPulse: CheckedDigest | null; shadowRecord: StrictShadowAtRun | null } {
+  const { runId, dir, reportInput, pseudonyms, inventory, automatic, gatedPulse, wording, now, log } = o;
+  const named = automatic || gatedPulse ? namedValuesOf(dir) : {};
+  const notFigures = automatic || gatedPulse ? notFiguresOf(dir) : {};
+  const checkedOne = automatic ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures, wording }) : null;
+  // An automatic customer's pulse: its digest checked, marked and masked as an automatic check's, and released or held by the same checks (746).
+  const checkedPulse = gatedPulse ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures, wording }) : null;
+  // What the strict check would have masked, in shadow (DECISIONS.md 768): counts in the log, the figures in the run folder, nothing else.
+  const shadowFor = checkedOne ?? checkedPulse;
+  const shadowRecord = keepStrictShadow(dir, runId, shadowFor?.strictShadow, log, shadowFor ? { masks: shadowFor.masks, held: shadowFor.held } : undefined, now().toISOString());
+  return { checkedOne, checkedPulse, shadowRecord };
 }
 
 /** The run folder's not-figures (DECISIONS.md 773), or none: a missing or unreadable file only makes the shadow count more. */
