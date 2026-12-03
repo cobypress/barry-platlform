@@ -1,6 +1,6 @@
 import { joinSaid, org, said, type Said } from "../../../engine/org-words.ts";
 import { named as valued } from "../../../engine/named.ts";
-import { notSized, pct, plural, type Rule, type RuleContext, type RuleResult } from "../../../engine/rule.ts";
+import { belowMinimum, notSized, pct, plural, type Rule, type RuleContext, type RuleResult } from "../../../engine/rule.ts";
 import { andList } from "../../../engine/said-forms.ts";
 import { PROBABILITY_FIELD, stagesExtractor, type StageRow, type StagesRead } from "../../../extract/opportunities.ts";
 import type { Evidence, Metric, MetricSegment, SegmentCheck } from "../../../schemas/index.ts";
@@ -283,8 +283,8 @@ function build(ctx: Ctx, data: PipelineData): Loaded {
   if (closedInIt < minSample) {
     return nm(
       beforeHistory
-        ? valued(said`${closedInIt} closed deals created since your stage history starts is below the calibrated minimum of ${minSample}.`, { closedInIt, minSample })
-        : valued(said`${closedInIt} closed deals with stage history is below the calibrated minimum of ${minSample}.`, { closedInIt, minSample }),
+        ? valued(said`${belowMinimum(closedInIt, "closed deals created since your stage history starts", minSample)}.`, { closedInIt, minSample })
+        : valued(said`${belowMinimum(closedInIt, "closed deals with stage history", minSample)}.`, { closedInIt, minSample }),
     );
   }
   const listed = stagesListed(data, read.data, deals);

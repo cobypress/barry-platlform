@@ -1,7 +1,7 @@
 import type { Extractor, SourceInfo } from "../extract/types.ts";
 import type { Calibration, DateRange, RunScope, Effort, Evidence, Guard, ManualAnswer, ManualStep, Metric, RecommendationType, SegmentCheck, Subject, Value } from "../schemas/index.ts";
 import type { Pseudonymiser } from "../privacy/pseudonymiser.ts";
-import { eng, type LiteralText, type Said } from "./org-words.ts";
+import { eng, said, type LiteralText, type Said } from "./org-words.ts";
 
 type Severity = "critical" | "high" | "medium" | "low" | "info";
 type Confidence = "high" | "medium" | "low";
@@ -179,6 +179,47 @@ export function plural(n: number, one: string, many?: string): string;
 export function plural(n: number, one: string, many = `${one}s`): string {
   // The first overload holds both nouns to literal types: the only words here are ours.
   return eng(`${n} ${n === 1 ? one : many}`);
+}
+
+/**
+ * A sentence of said's with our own words written into its fixed text, as a
+ * template literal holds them, and only numbers put in (DECISIONS.md 882). A
+ * word put in as a value is looked up among the org's words, so an org whose
+ * value is spelled "leads" would have our noun marked as its own; fixed text is
+ * never looked up. Said records it in the open ledger, so a sentence that quotes
+ * it takes its marks from there, none, whatever the org's store holds.
+ */
+function saidFixed(parts: readonly string[], ...numbers: number[]): Said {
+  const strings = Object.assign([...parts], { raw: [...parts] }) as unknown as TemplateStringsArray;
+  return said(strings, ...numbers);
+}
+
+/**
+ * "12 leads is below the calibrated minimum of 30", or at 0 "There are no leads,
+ * which is below the calibrated minimum of 30" (DECISIONS.md 879). Every reader
+ * of the words (the kind, scoring's thin reason, the automatic run's "our
+ * minimum", the printed-words pass) matches "is below the calibrated minimum of
+ * M", so the zero form keeps that phrase whole. From 1 up the text and its marks
+ * are what the templates wrote before, byte for byte. `things` is literal nouns
+ * only, held to literal types as plural holds them, and written as our own text
+ * (DECISIONS.md 882). The caller writes what follows, the full stop included.
+ */
+export function belowMinimum<const T extends string>(count: number, things: T & LiteralText<T>, minimum: number): Said;
+export function belowMinimum(count: number, things: string, minimum: number): Said {
+  return count === 0 ? saidFixed([`There are no ${things}, which is below the calibrated minimum of `, ""], minimum) : saidFixed(["", ` ${things} is below the calibrated minimum of `, ""], count, minimum);
+}
+
+/** As belowMinimum, for a fixed minimum of ours: "12 reports is below the 20 needed", or at 0 "There are no reports, which is below the 20 needed". */
+export function belowNeeded<const T extends string>(count: number, things: T & LiteralText<T>, needed: number): Said;
+export function belowNeeded(count: number, things: string, needed: number): Said {
+  return count === 0 ? saidFixed([`There are no ${things}, which is below the `, " needed"], needed) : saidFixed(["", ` ${things} is below the `, " needed"], count, needed);
+}
+
+/** "Only 3 cases", or at 0 "No cases" (DECISIONS.md 879), for a sentence that goes on as it would after either. Literal nouns as plural takes them, written as our own text (882). */
+export function onlyCount<const O extends string>(n: number, one: O & LiteralText<O>): Said;
+export function onlyCount<const O extends string, const M extends string>(n: number, one: O & LiteralText<O>, many: M & LiteralText<M>): Said;
+export function onlyCount(n: number, one: string, many = `${one}s`): Said {
+  return n === 0 ? saidFixed([`No ${many}`]) : saidFixed(["Only ", ` ${n === 1 ? one : many}`], n);
 }
 
 /** A pct with one decimal place, for text. The exact figure stays in `facts`. */

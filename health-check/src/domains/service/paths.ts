@@ -1,4 +1,4 @@
-import { notSized, pct, plural, segmentRate, type Hotspot, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
+import { belowMinimum, notSized, pct, plural, segmentRate, type Hotspot, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { org, passedOn, said, type Said } from "../../engine/org-words.ts";
 import { named } from "../../engine/named.ts";
 import { holdsNameOrSecret } from "../../narrative/guard.ts";
@@ -313,7 +313,9 @@ export function caseCohortOf(ctx: Ctx): CaseCohort {
   // The lag: the closed cases made since the start, by the days each took from its day to its close day.
   const closedDays = rows.filter((r) => r.closed && dayOf(r) >= start).map((r) => Math.max(0, daysBetween(dayOf(r), localDay(new Date(instant(r.closed!.ClosedDate)), zone))));
   const closedCount = closedDays.length;
-  if (closedCount < minSample) return { status: "not_measurable", reason: named(said`${closedCount} closed cases made since ${daySaid(start)} is below the calibrated minimum of ${minSample}.`, { closedCount, start: [start, "date"], minSample }), evidence };
+  // The day is a sentence said made, not a literal noun, so its own two templates write it rather than belowMinimum (DECISIONS.md 879, 882).
+  const few = closedCount === 0 ? said`There are no closed cases made since ${daySaid(start)}, which is below the calibrated minimum of ${minSample}.` : said`${closedCount} closed cases made since ${daySaid(start)} is below the calibrated minimum of ${minSample}.`;
+  if (closedCount < minSample) return { status: "not_measurable", reason: named(few, { closedCount, start: [start, "date"], minSample }), evidence };
   const percentile = nearestRank(closedDays, LAG_QUANTILE);
   const floored = percentile < LEAST_LAG_DAYS;
   const lagDays = Math.max(LEAST_LAG_DAYS, percentile);

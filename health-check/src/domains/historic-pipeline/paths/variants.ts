@@ -1,4 +1,4 @@
-import { pct, type RuleContext } from "../../../engine/rule.ts";
+import { belowMinimum, pct, type RuleContext } from "../../../engine/rule.ts";
 import { named } from "../../../engine/named.ts";
 import { org, said, type Said } from "../../../engine/org-words.ts";
 import type { Metric, MetricSegment } from "../../../schemas/index.ts";
@@ -236,12 +236,12 @@ function buildPaths(ctx: Ctx, data: PipelineData): Loaded {
   if (closedAll.length > 0 && fromOpen.length === 0) {
     return { status: "not_measurable", reason: named(said`Stage history isn't tracked for these deals: none of the ${closedAll.length} deals that closed in the window has a recorded open stage.`, { closedAll: closedAll.length }), data };
   }
-  if (fromOpen.length < minSample) return { status: "not_measurable", reason: named(said`${fromOpen.length} closed deals with stage history is below the calibrated minimum of ${minSample}.`, { fromOpen: fromOpen.length, minSample }), data };
+  if (fromOpen.length < minSample) return { status: "not_measurable", reason: named(said`${belowMinimum(fromOpen.length, "closed deals with stage history", minSample)}.`, { fromOpen: fromOpen.length, minSample }), data };
   const closed: PathDeal[] = fromOpen.map((deal) => ({ id: deal.Id, deal, path: openPathOf(deal, data.stages), won: deal.category === "won", days: daysToClose(deal) }));
   const distinct = new Set(closed.map((d) => keyOf(d.path))).size;
   if (distinct === closed.length) return { status: "not_measurable", reason: named(said`Each of the ${closed.length} closed deals took a different path through your stages, so no path is common enough to compare with.`, { closed: closed.length }), data };
   const won = closed.filter((d) => d.won);
-  if (won.length < minSample) return { status: "not_measurable", reason: named(said`${won.length} won deals with stage history is below the calibrated minimum of ${minSample}.`, { won: won.length, minSample }), data };
+  if (won.length < minSample) return { status: "not_measurable", reason: named(said`${belowMinimum(won.length, "won deals with stage history", minSample)}.`, { won: won.length, minSample }), data };
   if (new Set(won.map((d) => keyOf(d.path))).size === won.length) {
     return { status: "not_measurable", reason: named(said`Each of the ${won.length} won deals took a different path through your stages, so there's no usual path to compare with.`, { won: won.length }), data };
   }

@@ -512,7 +512,7 @@ describe("Lead Status history not kept (audit risk 10)", () => {
 
   test("changes found only in the last days: the thin sample says the history cut it", () => {
     const a = on(richSpecs(), (leads) => [{ Id: "017000000000999001AAA".slice(0, 18), LeadId: leads[0]!.Id, CreatedDate: "2026-10-20T10:00:00.000+0000" }]);
-    assert.equal(one(a, "lead.no-first-response").notMeasurableReason, "0 leads is below the calibrated minimum of 20. The earliest lead status change we found is on 20 October 2026, so leads made before then are left out.");
-    assert.equal(one(a, "lead.response-time").notMeasurableReason, "0 leads with a response is below the calibrated minimum of 20. The earliest lead status change we found is on 20 October 2026, so leads made before then are left out.");
+    assert.equal(one(a, "lead.no-first-response").notMeasurableReason, "There are no leads, which is below the calibrated minimum of 20. The earliest lead status change we found is on 20 October 2026, so leads made before then are left out.");
+    assert.equal(one(a, "lead.response-time").notMeasurableReason, "There are no leads with a response, which is below the calibrated minimum of 20. The earliest lead status change we found is on 20 October 2026, so leads made before then are left out.");
   });
 });

@@ -110,8 +110,9 @@ export function notStatedKind(text: string): NotStatedKind {
   // An automatic run's words for the same reasons (automatic-words.ts) are read alike.
   if (/^(The calibration doesn't say|You haven't told us) what these stages mean: /.test(text)) return "stages_not_mapped";
   if (/^Stage history isn't tracked for these deals: /.test(text)) return "history_not_tracked";
-  if (/^\d+ closed deals with stage history is below (?:the calibrated|our) minimum of \d+\./.test(text)) return "too_few_closed";
-  if (/^\d+ won deals with stage history is below (?:the calibrated|our) minimum of \d+\./.test(text)) return "too_few_won";
+  // "There are no closed deals with stage history, which is below ..." is the same reason at a count of 0 (DECISIONS.md 879).
+  if (/^(?:\d+ closed deals with stage history|There are no closed deals with stage history, which) is below (?:the calibrated|our) minimum of \d+\./.test(text)) return "too_few_closed";
+  if (/^(?:\d+ won deals with stage history|There are no won deals with stage history, which) is below (?:the calibrated|our) minimum of \d+\./.test(text)) return "too_few_won";
   if (/^Each of the \d+ closed deals took a different path through your stages/.test(text)) return "every_path_different";
   if (/^Each of the \d+ won deals took a different path through your stages/.test(text)) return "no_usual_path";
   return "other";
@@ -137,9 +138,10 @@ const UNLOCK_LINES: Partial<Record<NotStatedKind, string>> = {
 export function unlockOf(kind: NotStatedKind, reason: string): string | undefined {
   const line = UNLOCK_LINES[kind];
   if (line) return line;
-  const m = /^(\d+) (?:closed|won) deals with stage history is below (?:the calibrated|our) minimum of (\d+)\./.exec(reason);
+  const m = /^(?:(\d+) (?:closed|won) deals with stage history|There are no (?:closed|won) deals with stage history, which) is below (?:the calibrated|our) minimum of (\d+)\./.exec(reason);
   if (!m) return undefined;
-  const [found, needed] = [Number(m[1]), Number(m[2])];
+  // No digit is "There are no ... deals": a count of 0.
+  const [found, needed] = [Number(m[1] ?? 0), Number(m[2])];
   if (kind === "too_few_closed") return said`We need at least ${needed} closed deals with stage history to compare the paths deals take, and found ${found}.`;
   if (kind === "too_few_won") return said`We need at least ${needed} won deals with stage history to compare the paths deals take, and found ${found}.`;
   return undefined;

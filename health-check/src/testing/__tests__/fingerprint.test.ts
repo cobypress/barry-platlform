@@ -45,15 +45,19 @@ const HOURS_MEASURES = ["lead.median_response_hours", "survey.admin_hours", "sur
 // Decision 853 moved both runs' metrics.json and raw-notes.md, and only those: a lead's first response is typed hours
 // and keeps its average (the stat mean) by 709's rule, so its raw notes heading says "hours" and its detail line gives
 // the mean. With the unit put back to count and the mean taken out, metrics.json is as before 853 (BEFORE_853).
+// Decision 879 moved both runs' metrics.json and raw-notes.md, and only those: a count of 0 below the calibrated minimum
+// reads "There are no <things>, which is below the calibrated minimum of 20" (three deal size points on the recorded run,
+// the slipped deals' reason on the generated one). Every metrics.json and raw-notes.md hash below, the earlier decisions'
+// too, was taken again from this run; no findings.json, scores.json or other hash moved.
 const GOLDEN: Record<string, Record<string, string>> = {
-  recorded: { "findings.json": "199072eda91c62b2", "metrics.json": "4f2998580f5b1eb4", "scores.json": "40b8f071a87dab6c", "manual-steps.json": "c4daf1ca86584a33", "action-lists.json": "6106519e281c82ce", "raw-notes.md": "0e385a1fa656ba93", "handbook.json": "64dcafcf493eef42" },
-  generated: { "findings.json": "a6e76700b523e5aa", "metrics.json": "76b76e03dc36ccf5", "scores.json": "c9421c594040f3de", "manual-steps.json": "15ae87c4fd76d7b6", "action-lists.json": "e125ff977e0093bc", "raw-notes.md": "36de4446fa1501fa", "handbook.json": "23c075e2337e23a8" },
+  recorded: { "findings.json": "199072eda91c62b2", "metrics.json": "d3764c558e54b680", "scores.json": "40b8f071a87dab6c", "manual-steps.json": "c4daf1ca86584a33", "action-lists.json": "6106519e281c82ce", "raw-notes.md": "cb2172f0fb302cb4", "handbook.json": "64dcafcf493eef42" },
+  generated: { "findings.json": "a6e76700b523e5aa", "metrics.json": "44561a445ce58074", "scores.json": "c9421c594040f3de", "manual-steps.json": "15ae87c4fd76d7b6", "action-lists.json": "e125ff977e0093bc", "raw-notes.md": "5694f057ab28320b", "handbook.json": "23c075e2337e23a8" },
 };
 
 // Before decision 853 typed the four hours measures hours: metrics.json and raw-notes.md as they were.
 const BEFORE_853: Record<string, { "metrics.json": string; "raw-notes.md": string }> = {
-  recorded: { "metrics.json": "29153491b879fc74", "raw-notes.md": "082c75fad02a07df" },
-  generated: { "metrics.json": "3df0f8883346fe36", "raw-notes.md": "78a536402484baec" },
+  recorded: { "metrics.json": "29ab5c3cc100d79b", "raw-notes.md": "7391de91c292b4c6" },
+  generated: { "metrics.json": "99ee7530dfbf36a7", "raw-notes.md": "172c3e6f1f1e253a" },
 };
 
 // findings.json before decision 714 put a difficulty on each issue: that key is all that moved it, and nothing else moved.
@@ -62,30 +66,30 @@ const BEFORE_714: Record<string, string> = { recorded: "f965a8c3049fe4aa", gener
 // Before decision 844 kept an average beside the printed parts of three places: with those taken out, metrics.json
 // hashes as it did. No other file moved.
 const BEFORE_844: Record<string, { "metrics.json": string }> = {
-  recorded: { "metrics.json": "87676a86874e3782" },
-  generated: { "metrics.json": "62f60ac3038fa4b5" },
+  recorded: { "metrics.json": "90b5bcee7f3b45ea" },
+  generated: { "metrics.json": "28ce67dd4ae8df66" },
 };
 
 // Before decision 709 kept each duration's average beside its median: with the stat taken out, metrics.json hashes as
 // it did. findings.json and scores.json never moved; raw-notes.md gains the stat in each measure's detail line.
 const BEFORE_709: Record<string, { "metrics.json": string }> = {
-  recorded: { "metrics.json": "fabf6d8f5aa7c279" },
-  generated: { "metrics.json": "19f324bde693ccb3" },
+  recorded: { "metrics.json": "a9eb2ad29718b65e" },
+  generated: { "metrics.json": "52e67cff5d23bb23" },
 };
 
 // Before decision 706 added the stage probabilities' finding and metric, and its stage read named the probability field:
 // with those taken out, and the stage read's evidence naming the query as it was, findings.json and metrics.json hash
 // as they did. raw-notes.md gains their sections and the counts they add to. Nothing else moved.
 const BEFORE_706: Record<string, { "findings.json": string; "metrics.json": string }> = {
-  recorded: { "findings.json": "5f2140131236d491", "metrics.json": "3b998705ab1b8c40" },
-  generated: { "findings.json": "ff7ca0c2038e6418", "metrics.json": "d5b7fb896eff1ab8" },
+  recorded: { "findings.json": "5f2140131236d491", "metrics.json": "07740722fc0995c3" },
+  generated: { "findings.json": "ff7ca0c2038e6418", "metrics.json": "f679de562b0d5f75" },
 };
 
 // Before decision 703 added the path insights' findings and the variant table's metric: with those taken out,
 // findings.json and metrics.json hash as they did. raw-notes.md gains their sections and the two counts they add to.
 const BEFORE_703: Record<string, { "findings.json": string; "metrics.json": string }> = {
-  recorded: { "findings.json": "20fb6f8b2cfebf60", "metrics.json": "97f1cb7a25f65c2f" },
-  generated: { "findings.json": "9292ff17250b0172", "metrics.json": "a5a1024857367646" },
+  recorded: { "findings.json": "20fb6f8b2cfebf60", "metrics.json": "f6105d4e72ef7aea" },
+  generated: { "findings.json": "9292ff17250b0172", "metrics.json": "db03cf3b65c615e6" },
 };
 
 // findings.json before decisions 628 and 636 added each issue's hours to fix, time band, fix complexity and fix prompt.

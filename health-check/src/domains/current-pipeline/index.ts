@@ -4,7 +4,7 @@ import { quotasExtractor, revenueForecastType } from "../../extract/forecast.ts"
 import { nextStepsExtractor, opportunitiesExtractor, stagesExtractor } from "../../extract/opportunities.ts";
 import { daysBefore } from "../../extract/types.ts";
 import { usersExtractor } from "../../extract/users.ts";
-import { notSized, pct, plural, segmentRate, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
+import { belowMinimum, notSized, pct, plural, segmentRate, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { exposure } from "../data-quality/index.ts";
 import { loadPipeline, type Deal } from "../historic-pipeline/cohort.ts";
 import { potentialRevenue, SITUATIONS, type Situation } from "../historic-pipeline/potential.ts";
@@ -450,7 +450,7 @@ function currentMetrics(ctx: Ctx): Metric[] {
   const placed = deals.filter((d) => enteredCurrentStage(d));
   const days = (d: Deal): number => daysSince(enteredCurrentStage(d)!, ctx.now);
   const round = (n: number): number => Math.round(n * 10) / 10;
-  if (placed.length < minSample) metrics.push({ ...definitions.age, ...common, status: "not_measurable", reason: named(said`${placed.length} open deals with stage history is below the calibrated minimum of ${minSample}.`, { placed: placed.length, minSample }) });
+  if (placed.length < minSample) metrics.push({ ...definitions.age, ...common, status: "not_measurable", reason: named(said`${belowMinimum(placed.length, "open deals with stage history", minSample)}.`, { placed: placed.length, minSample }) });
   else metrics.push({ ...definitions.age, ...common, status: "measured", value: round(median(placed.map(days))), n: placed.length, segments: segment(placed, dims, minSample, (group) => round(median(group.map(days)))), ...rest, stats: meanStat(placed.map(days)) });
   metrics.push(...openStageMetrics(ctx, data, deals, evidence), ...deliveryOutlook(ctx, data, deals, evidence));
   return metrics;

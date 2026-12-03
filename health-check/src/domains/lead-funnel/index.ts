@@ -6,7 +6,7 @@ import { leadsExtractor } from "../../extract/leads.ts";
 import { opportunitiesExtractor, stagesExtractor } from "../../extract/opportunities.ts";
 import { daysBefore } from "../../extract/types.ts";
 import { usersExtractor } from "../../extract/users.ts";
-import { notSized, pct, plural, segmentRate, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
+import { belowMinimum, notSized, pct, plural, segmentRate, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { meanStat } from "../average.ts";
 import { loadPipeline } from "../historic-pipeline/cohort.ts";
 import { groupBy, median } from "../historic-pipeline/metrics.ts";
@@ -70,7 +70,7 @@ const conversionBySource: Rule = {
     const leads = settled(ctx, data);
     const { minSample } = ctx.calibration;
     const evidence = [{ ...data.evidence[0]!, count: leads.length, exclusions: [...data.exclusions, `Leads created in the last ${CONVERSION_AGE_DAYS} days, which haven't had time to convert`] }];
-    if (leads.length < minSample) return { outcome: "not_measurable", reason: named(said`${leads.length} leads old enough to judge is below the calibrated minimum of ${minSample}.`, { leads: leads.length, minSample }), evidence };
+    if (leads.length < minSample) return { outcome: "not_measurable", reason: named(said`${belowMinimum(leads.length, "leads old enough to judge", minSample)}.`, { leads: leads.length, minSample }), evidence };
     const rate = (group: Lead[]): number => pct(group.filter((l) => l.IsConverted).length, group.length);
     const overall = rate(leads);
     const sources = groupsOf(leads, (l) => l.source);
@@ -121,11 +121,11 @@ const thinReason = (data: Ready, n: number, minSample: number, what: "response" 
 const thinSaid = (data: Ready, n: number, minSample: number, what: "response" | "leads"): Said =>
   data.statusHistory.kind === "from"
     ? what === "response"
-      ? named(said`${n} leads with a response is below the calibrated minimum of ${minSample}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample })
-      : named(said`${n} leads is below the calibrated minimum of ${minSample}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample })
+      ? named(said`${belowMinimum(n, "leads with a response", minSample)}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample })
+      : named(said`${belowMinimum(n, "leads", minSample)}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample })
     : what === "response"
-      ? named(said`${n} leads with a response is below the calibrated minimum of ${minSample}.`, { n, minSample })
-      : named(said`${n} leads is below the calibrated minimum of ${minSample}.`, { n, minSample });
+      ? named(said`${belowMinimum(n, "leads with a response", minSample)}.`, { n, minSample })
+      : named(said`${belowMinimum(n, "leads", minSample)}.`, { n, minSample });
 
 const responseTime: Rule = {
   id: "lead.response-time",
@@ -390,7 +390,7 @@ const funnelMetrics = (ctx: Ctx): Metric[] => {
     );
   const rate = (group: Lead[]): number => pct(group.filter((l) => l.IsConverted).length, group.length);
   const leads = settled(ctx, data);
-  if (leads.length < minSample) metrics.push({ ...definitions.conversion, evidence, status: "not_measurable", reason: named(said`${leads.length} leads is below the calibrated minimum of ${minSample}.`, { leads: leads.length, minSample }) });
+  if (leads.length < minSample) metrics.push({ ...definitions.conversion, evidence, status: "not_measurable", reason: named(said`${belowMinimum(leads.length, "leads", minSample)}.`, { leads: leads.length, minSample }) });
   else metrics.push({ ...definitions.conversion, evidence, status: "measured", value: rate(leads), n: leads.length, segments: cuts(leads, rate), ...rest });
 
   const touched = judgeable(ctx, data).filter((l) => l.firstTouch);

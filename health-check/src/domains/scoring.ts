@@ -111,7 +111,7 @@ export const SHORT_REASON = 100;
  * minimum" before the area is scored. Nothing else: "under the calibrated minimum", ", below the calibrated minimum"
  * and "Sample below the calibrated minimum" are left as 769 says them.
  */
-const THIN_REASON = /\bis below (?:the calibrated|our) minimum of \d/;
+export const THIN_REASON = /\bis below (?:the calibrated|our) minimum of \d/;
 const isThin = (reason: string): boolean => THIN_REASON.test(reason);
 
 /** One part of an area's reason: words of ours, or a reason its checks gave, with the findings that gave it. */

@@ -16,7 +16,7 @@ import {
   type UserRow,
 } from "../../extract/users.ts";
 import { USER_GUARD_BLOCKERS, userGuards } from "../../guards/user-guards.ts";
-import { notSized, pct, plural, type RecordList, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
+import { belowNeeded, notSized, pct, plural, type RecordList, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import type { Guard, Value } from "../../schemas/index.ts";
 import type { DomainModule } from "../types.ts";
 import { judged, lapse, lapseByDate, onIntegrationLicence, type Lapse } from "../logins.ts";
@@ -412,7 +412,7 @@ const unusedReports: Rule = {
     const settled = reports.data.filter((r) => new Date(r.CreatedDate) < daysBefore(ctx.now, RECENT_REPORT_DAYS));
     const exclusions = [`Reports created in the last ${RECENT_REPORT_DAYS} days`, "Private reports the connected user can't see"];
     if (settled.length < MIN_REPORTS) {
-      return { outcome: "not_measurable", reason: valued(said`${settled.length} reports is below the ${MIN_REPORTS} needed for a usage rate to mean anything.`, { settled: settled.length, minReports: MIN_REPORTS }), evidence: [ctx.ev(reports.source, { count: settled.length, exclusions })] };
+      return { outcome: "not_measurable", reason: valued(said`${belowNeeded(settled.length, "reports", MIN_REPORTS)} for a usage rate to mean anything.`, { settled: settled.length, minReports: MIN_REPORTS }), evidence: [ctx.ev(reports.source, { count: settled.length, exclusions })] };
     }
     const isUnused = (r: { LastRunDate: string | null }): boolean => r.LastRunDate === null || new Date(r.LastRunDate) < cutoff;
     const unused = settled.filter(isUnused);

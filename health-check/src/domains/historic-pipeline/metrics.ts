@@ -1,7 +1,7 @@
 import type { RuleContext } from "../../engine/rule.ts";
 import { named } from "../../engine/named.ts";
 import { eng, joinSaid, org, passedOn, said, type Said } from "../../engine/org-words.ts";
-import { pct } from "../../engine/rule.ts";
+import { belowMinimum, pct } from "../../engine/rule.ts";
 import { orgExtractor } from "../../extract/configuration.ts";
 import type { DateRange, Evidence, Metric, MetricSegment, SeriesPoint } from "../../schemas/index.ts";
 import { meanStat, partMean } from "../average.ts";
@@ -146,7 +146,7 @@ function winRate(ctx: Ctx, data: Ready): Metric[] {
   const unsplit = unsplitLostReason(data, ctx, [definitions.count.id, definitions.value.id, definitions.noDecision.id]);
   const won = decided.filter((d) => d.category === "won");
   const rate = (group: Deal[]): number => pct(group.filter((d) => d.category === "won").length, group.length);
-  const thin = (n: number): Said => named(said`${n} closed deals is below the calibrated minimum of ${minSample}.`, { n, minSample });
+  const thin = (n: number): Said => named(said`${belowMinimum(n, "closed deals", minSample)}.`, { n, minSample });
   const dims = dimensions(ctx);
   const metrics: Metric[] = [];
 
@@ -214,7 +214,7 @@ function stageConversion(ctx: Ctx, data: Ready): Metric[] {
   const neverOpen = closed.length - withStages.length;
   const exclusions = [...definition.exclusions, ...(neverOpen ? [named(said`${neverOpen} deals with no recorded open stage`, { neverOpen })] : [])];
   const { minSample } = ctx.calibration;
-  if (withStages.length < minSample) return [notMeasurable({ ...definition, exclusions }, named(said`${withStages.length} closed deals with stage history is below the calibrated minimum of ${minSample}.`, { withStages: withStages.length, minSample }))];
+  if (withStages.length < minSample) return [notMeasurable({ ...definition, exclusions }, named(said`${belowMinimum(withStages.length, "closed deals with stage history", minSample)}.`, { withStages: withStages.length, minSample }))];
 
   // Only stages a deal in the window actually sat in. A retired stage earlier in
   // the order would otherwise show every deal passing through it: on a real org,
@@ -272,7 +272,7 @@ function salesCycle(ctx: Ctx, data: Ready): Metric[] {
     const deals = inWindow.filter((d) => (d.history.length === 0 || hasOpenStage(d, data)) && rawDays(d) >= -1);
     const unusable = inWindow.length - deals.length;
     const exclusions = [...definition.exclusions, ...(unusable ? [named(said`${unusable} deals created already closed, or closed before they were created`, { unusable })] : [])];
-    if (deals.length < minSample) return notMeasurable({ ...definition, exclusions }, named(said`${deals.length} ${outcome} deals is below the calibrated minimum of ${minSample}.`, { deals: deals.length, minSample }));
+    if (deals.length < minSample) return notMeasurable({ ...definition, exclusions }, named(said`${belowMinimum(deals.length, `${outcome} deals`, minSample)}.`, { deals: deals.length, minSample }));
     const days = (d: Deal): number => Math.max(0, rawDays(d));
     const all = deals.map(days);
     const fallback = deals.filter((d) => d.closedAtSource === "close_date").length;
@@ -319,7 +319,7 @@ function slippage(ctx: Ctx, data: Ready): Metric[] {
   const missing = deals.length - withHistory.length;
   const exclusions = [...data.exclusions, ...(missing ? [named(said`${missing} deals with no recorded open stage`, { missing })] : [])];
   if (withHistory.length < minSample) {
-    const reason = named(said`${withHistory.length} closed deals with history is below the calibrated minimum of ${minSample}.`, { withHistory: withHistory.length, minSample });
+    const reason = named(said`${belowMinimum(withHistory.length, "closed deals with history", minSample)}.`, { withHistory: withHistory.length, minSample });
     return [rateDefinition, quarterDefinition, daysDefinition].map((d) => notMeasurable({ ...d, exclusions }, reason));
   }
   const dims = dimensions(ctx);
@@ -333,7 +333,7 @@ function slippage(ctx: Ctx, data: Ready): Metric[] {
       ? notMeasurable({ ...quarterDefinition, exclusions }, "The org's fiscal year couldn't be read, and the calibration doesn't set one.")
       : measured({ ...quarterDefinition, exclusions }, { value: crossRate(withHistory), n: withHistory.length, dateRange: ctx.window, segments: segment(withHistory, dims, minSample, crossRate) }),
   ];
-  if (slipped.length < minSample) metrics.push(notMeasurable({ ...daysDefinition, exclusions }, named(said`${slipped.length} slipped deals is below the calibrated minimum of ${minSample}.`, { slipped: slipped.length, minSample })));
+  if (slipped.length < minSample) metrics.push(notMeasurable({ ...daysDefinition, exclusions }, named(said`${belowMinimum(slipped.length, "slipped deals", minSample)}.`, { slipped: slipped.length, minSample })));
   else metrics.push(measured({ ...daysDefinition, exclusions }, { value: round1(median(slipped.map(totalDays))), n: slipped.length, dateRange: ctx.window, segments: segment(slipped, dims, minSample, (group) => round1(median(group.map(totalDays)))), stats: meanStat(slipped.map(totalDays)) }));
   return metrics;
 }

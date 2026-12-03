@@ -69,7 +69,8 @@ const SORTED: readonly Sorted[] = [
   { kind: "too_little_data", pattern: /^[^:]* is too few to\b/ },
   { kind: "too_little_data", pattern: /^[^:]*, too few to\b/ },
   { kind: "too_little_data", pattern: /^Too few [^:]* to compare:/ },
-  { kind: "too_little_data", pattern: /^Only [\d,]+ [^:]*(?:so a share means little|and we need [\d,]+)\b/ },
+  // "No <things> ..." is the same sentence at a count of 0 (DECISIONS.md 879).
+  { kind: "too_little_data", pattern: /^(?:Only [\d,]+|No) [^:]*(?:so a share means little|and we need [\d,]+)\b/ },
   { kind: "too_little_data", pattern: /^[\d,.]+%? (?:of [\d,]+ )?[^:]* (?:has|have) no amount, so [^:]* would mislead\./ },
   { kind: "too_little_data", pattern: /^(?:Open|Closed) deals have no amounts\b/ },
   { kind: "too_little_data", pattern: /^Won deals on accounts have no amounts\./ },

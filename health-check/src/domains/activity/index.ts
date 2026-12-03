@@ -4,7 +4,7 @@ import { schemaExtractor } from "../../extract/configuration.ts";
 import { opportunitiesExtractor, stagesExtractor } from "../../extract/opportunities.ts";
 import { daysBefore } from "../../extract/types.ts";
 import { activityCaptureExtractor, usersExtractor } from "../../extract/users.ts";
-import { notSized, plural, segmentRate, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
+import { belowMinimum, notSized, onlyCount, plural, segmentRate, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { shareRule } from "../current-pipeline/index.ts";
 import { loadPipeline, unsplitLostReason, type Deal } from "../historic-pipeline/cohort.ts";
 import { closedInWindow, groupBy, median, segment } from "../historic-pipeline/metrics.ts";
@@ -12,7 +12,7 @@ import { localDay, todayIn, zoneNote, zoneOf } from "../time-zone.ts";
 import type { Evidence, Metric, SeriesPoint } from "../../schemas/index.ts";
 import type { DomainModule } from "../types.ts";
 import { loadActivity, type ActivityData, type Touch } from "./load.ts";
-import { org, said } from "../../engine/org-words.ts";
+import { org, said, type Said } from "../../engine/org-words.ts";
 
 /** Our name for a segment's dimension: one of the rules' own keys, or, to be safe, the org's words (DECISIONS.md 657). */
 const DIMENSION_WORDS = ["team", "rep", "task type"] as const;
@@ -97,10 +97,10 @@ const eventLinkCollapse: Rule = {
     const overall = compare(data.events, prior, recent);
     const { minSample } = ctx.calibration;
     const evidence = [stamped(ctx, data, overall.prior.total + overall.recent.total, `Linked means the event has a related record. Compares ${[...prior][0]} to ${[...prior].at(-1)} with ${[...recent][0]} to ${[...recent].at(-1)}`)];
-    if (overall.prior.total < minSample) return { outcome: "not_measurable", reason: named(said`${overall.prior.total} events in the comparison months is below the calibrated minimum of ${minSample}.`, { total: overall.prior.total, minSample }), evidence };
+    if (overall.prior.total < minSample) return { outcome: "not_measurable", reason: named(said`${belowMinimum(overall.prior.total, "events in the comparison months", minSample)}.`, { total: overall.prior.total, minSample }), evidence };
     // A real org went from 3 linked events to 1, which halves the share and means nothing.
     if (overall.prior.linked < MIN_GROUP_EVENTS) {
-      return { outcome: "not_measurable", reason: named(said`Only ${plural(overall.prior.linked, "event")} in the earlier months ${overall.prior.linked === 1 ? "was" : "were"} linked to a record, too few to call a fall.`, { linked: overall.prior.linked }), evidence };
+      return { outcome: "not_measurable", reason: named(said`${onlyCount(overall.prior.linked, "event")} in the earlier months ${overall.prior.linked === 1 ? "was" : "were"} linked to a record, too few to call a fall.`, { linked: overall.prior.linked }), evidence };
     }
 
     const roles = new Map(users.status === "ok" ? users.data.map((u) => [u.Id, u.UserRole?.Name ?? "No role"]) : []);
@@ -187,6 +187,21 @@ const dealsWithoutActivity = shareRule({
   sized: false,
 });
 
+/**
+ * "12 won and 3 lost deals is below the calibrated minimum of 20 each", with a
+ * side that is 0 read as "no" (DECISIONS.md 882): "No won and 12 lost deals is
+ * below ...". The matched phrase stays whole, and each count of 1 or more is put
+ * in as the template always put it, so its bytes and marks are as before.
+ */
+export const thinBoth = (won: number, lost: number, minSample: number): Said =>
+  won === 0 && lost === 0
+    ? said`No won and no lost deals is below the calibrated minimum of ${minSample} each.`
+    : won === 0
+      ? said`No won and ${lost} lost deals is below the calibrated minimum of ${minSample} each.`
+      : lost === 0
+        ? said`${won} won and no lost deals is below the calibrated minimum of ${minSample} each.`
+        : said`${won} won and ${lost} lost deals is below the calibrated minimum of ${minSample} each.`;
+
 const wonAgainstLost: Rule = {
   id: "act.won-vs-lost-activity",
   version: 1,
@@ -206,7 +221,7 @@ const wonAgainstLost: Rule = {
     const lost = deals.filter((d) => d.category === "lost");
     const { minSample } = ctx.calibration;
     const evidence = [stamped(ctx, data, deals.length, "Won and lost deals created in the readable year")];
-    if (won.length < minSample || lost.length < minSample) return { outcome: "not_measurable", reason: named(said`${won.length} won and ${lost.length} lost deals is below the calibrated minimum of ${minSample} each.`, { won: won.length, lost: lost.length, minSample }), evidence };
+    if (won.length < minSample || lost.length < minSample) return { outcome: "not_measurable", reason: named(thinBoth(won.length, lost.length, minSample), { won: won.length, lost: lost.length, minSample }), evidence };
     const wonMedian = median(won.map(count));
     const lostMedian = median(lost.map(count));
     const teams = new Set(deals.map((d) => d.team)).size;
@@ -332,7 +347,7 @@ function activityMetrics(ctx: Ctx): Metric[] {
     const rows = data.events.filter((e) => e.month === month);
     const thin = rows.length < minSample;
     const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
-    return { date: last, value: thin ? null : Math.round((rows.filter((e) => e.WhatId !== null).length / rows.length) * 1000) / 10, n: rows.length, notMeasurableReason: thin ? `${rows.length} events is below the calibrated minimum of ${minSample}` : null };
+    return { date: last, value: thin ? null : Math.round((rows.filter((e) => e.WhatId !== null).length / rows.length) * 1000) / 10, n: rows.length, notMeasurableReason: thin ? belowMinimum(rows.length, "events", minSample) : null };
   });
   const latest = series.filter((p) => p.value !== null).at(-1);
   if (!latest) metrics.push({ ...definitions.linked, ...common, status: "not_measurable", reason: named(said`No whole month has ${minSample} events.`, { minSample }) });
@@ -347,7 +362,7 @@ function activityMetrics(ctx: Ctx): Metric[] {
     const rows = deals.filter((d) => d.category === category);
     // Lost leaves no decision out (DECISIONS.md 600).
     if (unsplit && category === "lost") metrics.push({ ...definition, ...common, status: "not_measurable", reason: unsplit });
-    else if (rows.length < minSample) metrics.push({ ...definition, ...common, status: "not_measurable", reason: named(said`${rows.length} ${category} deals is below the calibrated minimum of ${minSample}.`, { rows: rows.length, minSample }) });
+    else if (rows.length < minSample) metrics.push({ ...definition, ...common, status: "not_measurable", reason: named(said`${belowMinimum(rows.length, `${category} deals`, minSample)}.`, { rows: rows.length, minSample }) });
     else metrics.push({ ...definition, ...common, status: "measured", value: median(rows.map(count)), n: rows.length, dateRange: { from: data.from, to: ctx.window.to }, segments: segment(rows, dims, minSample, (group) => median(group.map(count))), segmentExemptReason: null, series: [], stats: {} });
   }
   return metrics;

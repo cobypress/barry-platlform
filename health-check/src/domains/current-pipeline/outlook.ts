@@ -1,4 +1,4 @@
-import type { RuleContext } from "../../engine/rule.ts";
+import { belowMinimum, type RuleContext } from "../../engine/rule.ts";
 import { named, aside } from "../../engine/named.ts";
 import { org, said } from "../../engine/org-words.ts";
 import { stagesExtractor } from "../../extract/opportunities.ts";
@@ -78,7 +78,7 @@ export function openStageMetrics(ctx: Ctx, data: Ready, deals: Deal[], evidence:
   ];
   const ages = (group: Deal[]): number[] => group.map((d) => ageDays(d, ctx.now));
   const age = (group: Deal[]): number => round1(median(ages(group)));
-  if (deals.length < minSample) metrics.push({ ...definitions.age, ...shared, status: "not_measurable", reason: named(said`${deals.length} open deals is below the calibrated minimum of ${minSample}.`, { deals: deals.length, minSample }) });
+  if (deals.length < minSample) metrics.push({ ...definitions.age, ...shared, status: "not_measurable", reason: named(said`${belowMinimum(deals.length, "open deals", minSample)}.`, { deals: deals.length, minSample }) });
   else metrics.push({ ...definitions.age, ...shared, status: "measured", value: age(deals), n: deals.length, ...rest, segments: segment(deals, dims, MIN_STAGE_DEALS, age, { id: definitions.age.id, values: ages }), stats: meanStat(ages(deals)) });
 
   const rates = stageWinRates(ctx, data);
@@ -129,7 +129,7 @@ export function deliveryOutlook(ctx: Ctx, data: Ready, deals: Deal[], evidence: 
     deals: { id: "current.delivery_outlook_deals", label: "Expected won deals by month", unit: "count" as const, definition: "The same outlook in deals. Each counts as its stage win rate, and each month and the total are rounded to whole deals." },
   };
   const won = wonFromOpen(ctx, data);
-  const gate = data.unmapped.finalStages.length > 0 ? unmappedReason("stages", data.unmapped.finalStages) : won.length < minSample ? named(said`${won.length} won deals with stage history is below the calibrated minimum of ${minSample}, so we can't say how late close dates run.`, { won: won.length, minSample }) : null;
+  const gate = data.unmapped.finalStages.length > 0 ? unmappedReason("stages", data.unmapped.finalStages) : won.length < minSample ? named(said`${belowMinimum(won.length, "won deals with stage history", minSample)}, so we can't say how late close dates run.`, { won: won.length, minSample }) : null;
   if (gate) return [{ ...definitions.value, ...shared, status: "not_measurable", reason: gate }, { ...definitions.deals, ...shared, status: "not_measurable", reason: gate }];
 
   const late = round1(median(won.map(daysLate)));

@@ -188,10 +188,11 @@ describe("the synthetic org", () => {
     // probability field, then 709's averages beside the medians, then 714's difficulty on each issue, added to the run's
     // files, then 712's period start in 706's sentence and closing-out count in 703's table, then 726's daily allowance
     // rule and its trap at 96%, then 781's switches made the engine, then 844's averages beside the printed parts' medians,
-    // then 853's first response in hours with its average, which the fingerprint test holds.
+    // then 853's first response in hours with its average, then 879's count of nothing worded at the source, which the
+    // fingerprint test holds.
     assert.equal(print["findings.json"], "199072eda91c62b2");
-    assert.equal(print["metrics.json"], "4f2998580f5b1eb4");
-    assert.equal(print["raw-notes.md"], "0e385a1fa656ba93");
+    assert.equal(print["metrics.json"], "d3764c558e54b680");
+    assert.equal(print["raw-notes.md"], "cb2172f0fb302cb4");
     const scores = JSON.parse(readFileSync(join(dir, "scores.json"), "utf8")) as Score[];
     const findings = JSON.parse(readFileSync(join(dir, "findings.json"), "utf8")) as Finding[];
     const overall = overallScore(scores, findings);

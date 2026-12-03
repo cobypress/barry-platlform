@@ -27502,7 +27502,7 @@
       "date": "2026-10-01",
       "value": null,
       "n": 0,
-      "notMeasurableReason": "0 won and lost deals is below the calibrated minimum of 20"
+      "notMeasurableReason": "There are no won and lost deals, which is below the calibrated minimum of 20"
      }
     ],
     "stats": {}
@@ -27599,7 +27599,7 @@
       "date": "2026-10-01",
       "value": null,
       "n": 0,
-      "notMeasurableReason": "0 won deals with an amount is below the calibrated minimum of 20"
+      "notMeasurableReason": "There are no won deals with an amount, which is below the calibrated minimum of 20"
      }
     ],
     "stats": {}
@@ -27701,7 +27701,7 @@
       "date": "2026-10-01",
       "value": null,
       "n": 0,
-      "notMeasurableReason": "0 won deals is below the calibrated minimum of 20"
+      "notMeasurableReason": "There are no won deals, which is below the calibrated minimum of 20"
      }
     ],
     "stats": {}

@@ -1,4 +1,4 @@
-import { pct, plural, notSized, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
+import { belowMinimum, pct, plural, notSized, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { org, said, type Said } from "../../engine/org-words.ts";
 import { named } from "../../engine/named.ts";
 import { andList } from "../../engine/said-forms.ts";
@@ -109,7 +109,7 @@ export function journeyOf(ctx: Ctx): Cohort {
   const closedDays = [...followed.values()].flatMap((d) => (d.days === null ? [] : [d.days]));
   const evidence = data.evidence;
   const closedCount = closedDays.length;
-  if (closedCount < minSample) return { status: "not_measurable", reason: named(said`${closedCount} closed deals from leads is below the calibrated minimum of ${minSample}.`, { closedCount, minSample }), evidence };
+  if (closedCount < minSample) return { status: "not_measurable", reason: named(said`${belowMinimum(closedCount, "closed deals from leads", minSample)}.`, { closedCount, minSample }), evidence };
   // Nearest rank, not interpolated: the ⌈0.9n⌉-th shortest journey, so at least 90% of them really closed within the
   // days the sentences state (an interpolated 90th percentile of 25 journeys left only 88% within it).
   const percentile = nearestRank(closedDays, LAG_QUANTILE);
@@ -162,7 +162,7 @@ function readyOrWhy(ctx: Ctx): Extract<Cohort, { status: "ok" }> | { reason: str
   if (c.status !== "ok") return { reason: c.reason, evidence: c.evidence };
   const { minSample } = ctx.calibration;
   const leads = c.leads.length;
-  if (leads < minSample) return { reason: named(said`${leads} leads made early enough to judge is below the calibrated minimum of ${minSample}.`, { leads, minSample }), evidence: c.evidence };
+  if (leads < minSample) return { reason: named(said`${belowMinimum(leads, "leads made early enough to judge", minSample)}.`, { leads, minSample }), evidence: c.evidence };
   const open = tooOpen(c);
   return open ? { reason: open, evidence: c.evidence } : c;
 }
@@ -200,7 +200,7 @@ export function journeyMetrics(ctx: Ctx): Metric[] {
 
   const won = c.deals.filter((d) => d.won);
   const wonCount = won.length;
-  if (wonCount < minSample) metrics.push({ ...definitions.days, evidence, status: "not_measurable", reason: named(said`${wonCount} won deals from leads is below the calibrated minimum of ${minSample}.`, { wonCount, minSample }) });
+  if (wonCount < minSample) metrics.push({ ...definitions.days, evidence, status: "not_measurable", reason: named(said`${belowMinimum(wonCount, "won deals from leads", minSample)}.`, { wonCount, minSample }) });
   else {
     const days = (group: JourneyDeal[]): number => round1(median(group.map((d) => d.days!)));
     const segments: MetricSegment[] = [...groupBy(won, (d) => d.lead.source)].sort(([a], [b]) => a.localeCompare(b)).map(([key, group]) => ({ dimension: "source", key, n: group.length, value: group.length < minSample ? null : days(group), notMeasurableReason: group.length < minSample ? thin(group.length, minSample) : null }));
