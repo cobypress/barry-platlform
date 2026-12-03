@@ -118,8 +118,8 @@ function reviewSheet(c: Context, list: ReviewList, name: string): Sheet {
       { header: "Link", width: 20 },
       { header: `${OBJECT_LABELS[list.object]} name`, width: 36 },
       { header: "Owner", width: 24 },
-      // No heading has been approved for the line (DECISIONS.md 780), so none is given.
-      { header: "", width: 70 },
+      // The owner's heading for the line (DECISIONS.md 870).
+      { header: "Time in stage", width: 70 },
     ],
     rows: list.rows.map((r) => [r.id, link(r.id), r.name ?? "", owner(r.ownerId), c.words(r.line)]),
   };

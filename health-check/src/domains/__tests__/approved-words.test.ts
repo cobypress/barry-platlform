@@ -78,6 +78,8 @@ describe("the For review sheet (decision 780)", () => {
     assert.ok(sheets["For review"]!.includes(`<t xml:space="preserve">${FOR_REVIEW_NOTE}</t>`) || sheets["For review"]!.includes(`<t>${FOR_REVIEW_NOTE}</t>`), sheets["For review"]!.slice(0, 400));
     assert.ok(!sheets["Issues"]!.includes("waited longest"), "not on the Issues sheet");
     assert.doesNotMatch(sheets["For review"]!, /What&apos;s wrong|What's wrong|>Fix</);
+    // The line's column has the owner's heading, and no column is left without one (DECISIONS.md 870).
+    assert.match(sheets["For review"]!, />Time in stage</);
     assert.doesNotMatch(buildTickets(report, loaded.pseudonyms, lists), /waited longest/, "no ticket");
   });
 
