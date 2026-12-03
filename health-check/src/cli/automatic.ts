@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { automaticCalibration } from "../connect/auto-calibration.ts";
 import { readOrgCurrency } from "../connect/org-currency.ts";
 import { readOrgStages, type OrgStage } from "../connect/org-stages.ts";
+import { ACCOUNT_ENGAGEMENT_MODULE, ALL_MODULES, CPQ_MODULE, modulesForRun, SALES_CLOUD_MODULES, SERVICE_MODULE } from "../domains/index.ts";
 import type { DomainModule } from "../domains/types.ts";
 import type { CodeLintTools } from "../extract/code-lint.ts";
 import { runHealthCheck, type RunOptions } from "../engine/run.ts";
@@ -10,7 +11,7 @@ import { ApiBudget } from "../salesforce/budget.ts";
 import { SalesforceClient } from "../salesforce/client.ts";
 import type { ConnectionProvider } from "../salesforce/connection.ts";
 import type { Transport } from "../salesforce/transport.ts";
-import type { Calibration, Finding } from "../schemas/index.ts";
+import { RunScope, type Calibration, type Finding } from "../schemas/index.ts";
 import { HOLD_CAUSE_WORDS } from "../worker/connect-job.ts";
 import { inventoryOf } from "../worker/inventory.ts";
 import { decideRelease, type FlagCounts, type HoldReason, unmatchedFigures } from "../worker/release.ts";
@@ -38,7 +39,10 @@ export const AUTOMATIC_DIGEST_FILE = "automatic-digest.json";
 export type AutomaticOptions = {
   provider: ConnectionProvider;
   connectedUser: RunOptions["connectedUser"];
+  /** As the worker resolves a run's modules (modulesForRun); the engine takes out what the scope doesn't read. */
   modules: DomainModule[];
+  /** Complete unless said: essentials is the set-up review, as the console's runs can be. */
+  scope?: RunScope;
   outDir: string;
   codeLint: CodeLintTools;
   stopAtShare?: number;
@@ -75,6 +79,26 @@ export type AutomaticResult =
     };
 
 /**
+ * The modules a run with these areas has, as the worker resolves the console's
+ * module ids for it (modulesForRun): the Sales Cloud areas, and Service Cloud,
+ * CPQ and Account Engagement where asked.
+ */
+export function automaticModules(areas: { service?: boolean; cpq?: boolean; pardot?: boolean }): DomainModule[] {
+  const ids = [...SALES_CLOUD_MODULES.map((m) => m.id), ...(areas.service ? [SERVICE_MODULE] : []), ...(areas.cpq ? [CPQ_MODULE] : []), ...(areas.pardot ? [ACCOUNT_ENGAGEMENT_MODULE] : [])];
+  return modulesForRun(ids, ALL_MODULES);
+}
+
+/** A budget share the worker's environment would take (src/worker/env.ts): more than 0 and at most 1. */
+export const BUDGET_SHARE_REFUSED = "The budget share must be more than 0 and at most 1, as the worker's HC_API_BUDGET_SHARE must.";
+export const budgetShareOk = (share: number): boolean => share > 0 && share <= 1;
+
+/** The scope as given, or null for one we don't have. */
+export const scopeOf = (given: string | undefined): RunScope | null => {
+  const parsed = RunScope.safeParse(given ?? "complete");
+  return parsed.success ? parsed.data : null;
+};
+
+/**
  * Runs it. Throws only as `hc run` does (a connection that can't be opened, an
  * engine error); every outcome a customer's check could have is a result.
  */
@@ -109,6 +133,7 @@ export async function runAutomatic(o: AutomaticOptions): Promise<AutomaticResult
     ...(o.runId ? { runId: o.runId } : {}),
     answers: [],
     product: "barometer",
+    scope: o.scope ?? "complete",
     reviewMode: "automatic",
     codeLint: o.codeLint,
     connectedUser: o.connectedUser,

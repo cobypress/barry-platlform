@@ -25,7 +25,7 @@ const USAGE = `Black Cloud Barometer
       --service adds Service Cloud's two areas to the Sales Cloud ones
       --cpq adds Salesforce CPQ's two areas
       --pardot adds Marketing Cloud Account Engagement's area
-  hc run --org <alias> --automatic [--service] [--cpq] [--pardot] [--out <dir>]
+  hc run --org <alias> --automatic [--scope complete|essentials] [--service] [--cpq] [--pardot] [--out <dir>]
       runs it as an automatic check runs: the calibration read from the org,
       no person, no Claude, and says whether code would release it or hold it.
       Writes only the run folder, with automatic-result.json in it
@@ -115,6 +115,7 @@ async function main(argv: string[]): Promise<number> {
       consent: { type: "string" },
       summary: { type: "boolean" },
       automatic: { type: "boolean" },
+      scope: { type: "string" },
       "older-than": { type: "string" },
       runs: { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -264,7 +265,18 @@ async function runAutomaticCommand(values: Record<string, string | boolean | und
     return EXIT.failed;
   }
   // Loaded here so plain `hc run` never needs the worker's modules.
-  const { automaticLines, runAutomatic } = await import("./automatic.ts");
+  const { automaticLines, automaticModules, BUDGET_SHARE_REFUSED, budgetShareOk, runAutomatic, scopeOf } = await import("./automatic.ts");
+  // Both checked before anything talks to the org.
+  const scope = scopeOf(typeof values.scope === "string" ? values.scope : undefined);
+  if (!scope) {
+    console.log("--scope is complete (the default) or essentials, the set-up review.");
+    return EXIT.failed;
+  }
+  const stopAtShare = typeof values["budget-share"] === "string" ? Number(values["budget-share"]) : envNumber("HC_API_BUDGET_SHARE", BUDGET_DEFAULTS.stopAtShare);
+  if (!budgetShareOk(stopAtShare)) {
+    console.log(BUDGET_SHARE_REFUSED);
+    return EXIT.failed;
+  }
   const { codeLintTools } = await import("../extract/code-lint.ts");
   const { findPmd } = await import("../extract/lint/pmd.ts");
   // The approval check runs in the constructor, before anything talks to the org.
@@ -273,11 +285,12 @@ async function runAutomaticCommand(values: Record<string, string | boolean | und
   const result = await runAutomatic({
     provider,
     connectedUser: { username: (await provider.connect()).username },
-    modules: [...SALES_CLOUD_MODULES, ...(values.service ? SERVICE_CLOUD_MODULES : []), ...(values.cpq ? CPQ_MODULES : []), ...(values.pardot ? ACCOUNT_ENGAGEMENT_MODULES : [])],
+    modules: automaticModules({ service: values.service === true, cpq: values.cpq === true, pardot: values.pardot === true }),
+    scope,
     outDir: typeof values.out === "string" ? values.out : join(homedir(), ".barometer", "runs"),
     // PMD as the worker finds it, from the same two variables (DECISIONS.md 670).
     codeLint: codeLintTools(findPmd(process.env.HC_PMD_HOME || null, process.env.HC_JAVA_HOME || null)),
-    stopAtShare: typeof values["budget-share"] === "string" ? Number(values["budget-share"]) : envNumber("HC_API_BUDGET_SHARE", BUDGET_DEFAULTS.stopAtShare),
+    stopAtShare,
     apiVersion: (typeof values["api-version"] === "string" ? values["api-version"] : undefined) ?? process.env.HC_SF_API_VERSION,
     log: (message) => console.log(message),
   });
