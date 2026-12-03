@@ -2,6 +2,7 @@ import type { Finding, ManualStep, Metric, NumberOverride, Run, Score } from "..
 import { extractFigures, inOrgWords, type Figure, type PartialDate } from "./extract.ts";
 import { kindTallies } from "../narrative/unmeasured.ts";
 import { passedOnMerit, unscoredVersion } from "../domains/scoring.ts";
+import { scorecard, verdictOf } from "../narrative/select.ts";
 import type { PseudonymEntry } from "../privacy/pseudonymiser.ts";
 import { spansIfCurrent, type MarkedSentence, type OrgSpan } from "../engine/org-words.ts";
 
@@ -308,7 +309,19 @@ function addSummary(set: FigureSet, all: Finding[], metrics: Metric[], manualSte
   c.number(metrics.filter((m) => m.status === "measured").length);
   c.number(manualSteps.length);
   c.number(manualSteps.filter((s) => s.status === "pending").length);
-  for (const severity of ["critical", "high", "medium", "low", "info"]) c.number(issues.filter((f) => f.severity === severity).length);
+  const bySeverity = (severity: string): number => issues.filter((f) => f.severity === severity).length;
+  for (const severity of ["critical", "high", "medium", "low", "info"]) c.number(bySeverity(severity));
+  // The verdict's own counts, which leave out the code checker's groups and a version shown and not scored (DECISIONS.md 673,
+  // 864), from verdictOf itself, and each area's high count as the scorecard works it out. Only where it differs from the
+  // count over every issue, so a run without an unscored issue has the set it had.
+  const verdict = verdictOf(findings);
+  if (verdict.issues !== issues.length) c.number(verdict.issues);
+  if (verdict.critical !== bySeverity("critical")) c.number(verdict.critical);
+  if (verdict.high !== bySeverity("high")) c.number(verdict.high);
+  for (const row of scorecard(findings, [])) {
+    const every = issues.filter((f) => f.domain === row.domain && (f.severity === "critical" || f.severity === "high")).length;
+    if (row.high !== every) c.number(row.high);
+  }
   const byDomain = new Map<string, Finding[]>();
   for (const f of findings) byDomain.set(f.domain, [...(byDomain.get(f.domain) ?? []), f]);
   c.number(byDomain.size);
