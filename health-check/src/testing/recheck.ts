@@ -1,7 +1,8 @@
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { Finding, NumberOverride, Run } from "../schemas/index.ts";
+import type { Finding, NumberOverride, Run, Score } from "../schemas/index.ts";
 import { STORAGE_RULE } from "../progress/compare.ts";
+import { scoreDomains } from "../domains/scoring.ts";
 import { LIMITS_AT_START_FILE } from "../extract/types.ts";
 
 // A re-check of the synthetic org, with its earlier health check in the folder
@@ -59,7 +60,14 @@ export function plantEarlier(recorded: string, earlier: string): { earlierId: st
   const sized = findings.find((f) => f.ruleId === SIZED_RULE && f.status === "issue");
   const [shared, sharedToo] = SHARED_RULES.map((rule) => findings.find((f) => f.ruleId === rule && f.status === "issue"));
   if (!titled || !sized || !shared || !sharedToo || [sized, shared, sharedToo].some((f) => f.value.kind === "not_sized")) throw new Error("The synthetic run's findings have changed");
-  writeJson(earlier, "findings.json", findings.map((f): Finding => (f.id === titled.id ? { ...f, status: "issue", severity: "medium", title: `${f.title} (4,321 records)`, facts: { ...f.facts, records: 4321 } } : f)));
+  const planted = findings.map((f): Finding => (f.id === titled.id ? { ...f, status: "issue", severity: "medium", title: `${f.title} (4,321 records)`, facts: { ...f.facts, records: 4321 } } : f));
+  writeJson(earlier, "findings.json", planted);
+  // Scored again from the planted findings, so the earlier score is the one its findings give (DECISIONS.md 865): a
+  // kept scores file would no longer be reproduced by them, and the split of the score's move would be withheld.
+  if (existsSync(join(recorded, "scores.json"))) {
+    const kept = readJson<Score[]>(recorded, "scores.json");
+    writeJson(earlier, "scores.json", scoreDomains(kept.map((s) => s.domain), planted, kept[0]?.ruleSetVersion));
+  }
   const row = (id: string, f: Finding, field: string, previousValue: number, newValue: number): NumberOverride => ({ id, runId: earlierId, target: { type: "finding", id: f.id, field }, previousValue, newValue, reason: "Checked with the customer.", overriddenBy: "Synthetic Reviewer", overriddenAt: AT });
   const amount = (f: Finding): number => (f.value.kind === "not_sized" ? NaN : f.value.amount);
   return {

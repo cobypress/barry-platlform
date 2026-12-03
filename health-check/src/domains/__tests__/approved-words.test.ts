@@ -19,6 +19,7 @@ import type { Finding } from "../../schemas/index.ts";
 import { currentPipelineModule, reviewRows, reviewTimes } from "../current-pipeline/index.ts";
 import { CHECKS_CHANGED, unscoredMovesOf, progressColumns, progressFigures, progressNoteWeight, progressListed, progressTitles, PROGRESS_LISTED, type Progress, type RuleChange } from "../../progress/compare.ts";
 import { micrositePages, pageText } from "../../microsite/pages.ts";
+import { attributionNote, type Attribution } from "../../progress/attribution.ts";
 import { checkNumbers } from "../../numbercheck/index.ts";
 import { executiveHtml, executiveMaxPages } from "../../render/executive.ts";
 import { deckRangeFor, fullReportHtml } from "../../render/full-report.ts";
@@ -421,7 +422,14 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
   // "sentence": the score-moved note on one area; "twoNotes": on two (786); "checks": the sentence that our checks changed (786).
   // "unscored": one of the changed checks read now at a version we show and don't score, so the plainer note (806).
   // "couldCheck": the first-time note in its longer form, one of them under a check the earlier run couldn't measure (809).
-  type Note = "moves" | "sentence" | "twoNotes" | "unknown" | "firstTime" | "couldCheck" | "changed" | "unscored" | "stricter" | "storage" | "checks";
+  // "attribution": the note on what moved the score (DECISIONS.md 865), at the longest of its forms the slide's pair allows:
+  // T3 or T4 with the cap, each with T2 after it, every count 99 and every part two digits.
+  type Note = "moves" | "sentence" | "twoNotes" | "unknown" | "firstTime" | "couldCheck" | "changed" | "unscored" | "stricter" | "storage" | "checks" | "attribution";
+  const ATTRIBUTION_FORMS: Attribution[] = [
+    { baselineRunId: "hc-1", cappedNow: false, areas: [], overall: { before: 100, after: 49, fixedPts: 99, newPts: -99, restPts: -51, fixedRules: 99, newRules: 99 } },
+    { baselineRunId: "hc-1", cappedNow: true, areas: [], overall: { before: 100, after: 49, fixedPts: 0, newPts: -10, restPts: -41, fixedRules: 99, newRules: 99 } },
+  ];
+  const LONGEST_ATTRIBUTION = ATTRIBUTION_FORMS.reduce((a, b) => (attributionNote(b)!.length > attributionNote(a)!.length ? b : a));
   const fullest = (lists: 3 | 4, notes: Note[]): Progress => {
     const has = new Set(notes);
     return {
@@ -440,6 +448,7 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
       areas: has.has("moves") ? areas.map((domain, i) => ({ domain, before: 100, after: 10 + i })) : [],
       unscoredMoves: has.has("twoNotes") ? [areas[2]!, areas[3]!] : has.has("sentence") ? [areas[3]!] : undefined,
       checksChanged: has.has("checks") ? "score_and_money" : undefined,
+      attribution: has.has("attribution") ? LONGEST_ATTRIBUTION : undefined,
       storage: has.has("storage") ? { compared: ["Data storage", "File storage"].map((label) => ({ label, then: { used: 1_234_567, max: 1_000_000 }, now: { used: 9_876_543, max: 1_000_000 }, days: 365, average: 712_345 })) } : null,
     };
   };
@@ -462,6 +471,20 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
     // Decision 809's longer first-time note.
     [3, ["moves", "sentence", "unknown", "couldCheck", "changed", "storage"]],
   ];
+  // Decision 865: each of those again with the note on what moved the score at its longest, the note beside each other
+  // note alone, and sets at the last weight a title still fits, so the table is measured with it at every weight a set
+  // with it can have. A set it takes to the weight where not one title fits alone (9 with three lists, 8 with four)
+  // goes to the documents job's call below, which carries the slide over (783).
+  const NO_TITLE_FITS = { 3: 9, 4: 8 } as const;
+  const withAttribution: Array<[3 | 4, Note[]]> = [
+    ...cases.map(([lists, notes]): [3 | 4, Note[]] => [lists, [...notes, "attribution"]]),
+    ...([3, 4] as const).flatMap((lists) => (["moves", "unknown", "firstTime", "changed", "stricter", "storage", "checks"] as const).map((n): [3 | 4, Note[]] => [lists, [n, "attribution"]])),
+    [3, ["attribution"]], [4, ["attribution"]],
+    [3, ["moves", "unknown", "changed", "storage", "attribution"]], [4, ["moves", "unknown", "firstTime", "changed", "attribution"]],
+    [3, ["moves", "sentence", "unknown", "changed", "checks", "attribution"]], [4, ["storage", "checks", "unknown", "attribution"]],
+  ];
+  const carriedWithAttribution = withAttribution.filter(([lists, notes]) => progressNoteWeight(fullest(lists, notes)) >= NO_TITLE_FITS[lists]);
+  cases.push(...withAttribution.filter((c) => !carriedWithAttribution.includes(c)));
   for (const [lists, notes] of cases) {
     test(`${lists} lists, ${notes.join(", ")}: no layout problem on either deck`, async () => {
       const r = { ...report, progress: fullest(lists, notes) };
@@ -486,6 +509,8 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
   // Decision 809: every note possible with the first-time note in its longer form.
   const COULD_ALL: Note[] = ALL.map((n) => (n === "firstTime" ? "couldCheck" : n));
   heaviest.push([3, COULD_ALL], [4, COULD_ALL], [3, [...COULD_ALL, "unscored"]], [4, [...COULD_ALL, "unscored"]]);
+  // Decision 865: every note possible and the note on what moved the score.
+  heaviest.push([3, [...ALL, "attribution"]], [4, [...ALL, "attribution"]], [3, [...COULD_ALL, "unscored", "attribution"]], [4, [...COULD_ALL, "unscored", "attribution"]], ...carriedWithAttribution);
   const NOTE_TEXT: Record<Note, string> = {
     moves: "Biggest moves:",
     sentence: SCORE_MOVED_UNSCORED,
@@ -498,6 +523,7 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
     unscored: "We've changed how we check 99 of the earlier issues. We can't tell",
     stricter: "We've made 99 of our checks stricter",
     storage: "Data storage:",
+    attribution: attributionNote(LONGEST_ATTRIBUTION)!.slice(0, 40),
   };
   for (const [lists, notes] of heaviest) {
     test(`decision 783: ${lists} lists, ${notes.join(", ")}: through the documents job's call, every note once, the slide continued under its heading`, async () => {

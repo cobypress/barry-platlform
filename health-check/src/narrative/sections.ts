@@ -1,4 +1,5 @@
-import { changedKinds, compareWithBaseline, firstKinds, limitsReadAt, NOT_CHECKED_HEADING, progressDays, progressFigures, progressTitles, storageSentences, stricterHeading, unscoredMovesOf, worthFigures, checksChangedOf, checksChangedSentence, type Progress } from "../progress/compare.ts";
+import { attributionAreaLines, attributionNote, attributionOf } from "../progress/attribution.ts";
+import { changedKinds, compareWithBaseline, firstKinds, limitsReadAt, NOT_CHECKED_HEADING, progressDays, progressFigures, progressPoints, progressTitles, storageSentences, stricterHeading, unscoredMovesOf, worthFigures, checksChangedOf, checksChangedSentence, type Progress } from "../progress/compare.ts";
 import { passedOnMerit } from "../domains/scoring.ts";
 import { readFromNameNote } from "../connect/stage-outcomes.ts";
 import { factsText, type FactsSummary } from "../facts/summary.ts";
@@ -387,6 +388,9 @@ function progressText(p: Progress, currency: string): string {
   const list = (title: string, items: Progress["fixed"], why = "") => (items.length ? `${title} (${items.length})${why}:\n${items.map((c) => c.title).join("\n")}` : null);
   return lines(
     p.score.before !== null && p.score.after !== null ? `Your Barometer score has gone from ${p.score.before} to ${p.score.after} since your first health check.` : null,
+    // What moved it (DECISIONS.md 865): the overall's sentences, then a line for each area that moved.
+    attributionNote(p.attribution),
+    attributionAreaLines(p.attribution).map((s) => s.text).join("\n"),
     p.worth ? `What the open issues are worth has gone from ${m(p.worth.before)} to ${m(p.worth.after)}. Some of that change can come from the business itself, not only from fixes.` : null,
     // That our checks changed between the two runs, in the form true of the pairs above (DECISIONS.md 786).
     checksChangedSentence(p),
@@ -1053,6 +1057,13 @@ export function buildReport(all: ReportInput): BuiltReport {
     // Whether, and in which form, every page says our checks changed between the two runs (DECISIONS.md 786).
     const checksChanged = checksChangedOf(progress, input.baseline.run.ruleSetVersion, run.ruleSetVersion);
     if (checksChanged) progress = { ...progress, checksChanged };
+    // What moved the score (DECISIONS.md 865), from the findings as read on both sides: an override moves no score. A
+    // throw in the split leaves the comparison as it was before it, never the report without its documents.
+    try {
+      progress = { ...progress, attribution: attributionOf(progress, { findings: input.baseline.findings, scores: input.baseline.scores ?? [] }, { findings, overall }) };
+    } catch {
+      // Nothing said of what moved the score: every page reads as before 865.
+    }
   }
   // Every compared figure comes from deals, which a set-up review never reads.
   const comparisons = isSetupReview(run) ? [] : compareRun({
@@ -1112,6 +1123,7 @@ export function buildReport(all: ReportInput): BuiltReport {
     dataset.figures.push(...progressFigures(progress).map((value) => ({ source: PROGRESS, kind: "number" as const, value })));
     dataset.figures.push(...worthFigures(progress).map((value) => ({ source: PROGRESS, kind: "currency" as const, value, currency: calibration.currency })));
     dataset.figures.push(...progressDays(progress).map((value) => ({ source: PROGRESS, kind: "duration" as const, value, unit: "day" })));
+    dataset.figures.push(...progressPoints(progress).map((value) => ({ source: PROGRESS, kind: "points" as const, value })));
   }
   // What each area is worth, as its chapter in the full report says it, and the chapter's counts.
   for (const domain of new Set(team.map((f) => f.domain))) {

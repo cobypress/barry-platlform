@@ -602,6 +602,49 @@ export const DigestProbability = z
   });
 export type DigestProbability = z.infer<typeof DigestProbability>;
 
+/** Why a part of the split of a score's move is not given (DECISIONS.md 865). */
+export const ATTRIBUTION_WITHHELD = ["not_scored_then", "not_scored_now", "scoring_changed", "rule_moved_area", "unexpected_sign"] as const;
+
+const Whole = z.number().int();
+const AttributionPartsShape = {
+  before: Whole.min(0).max(100),
+  after: Whole.min(0).max(100),
+  fixedPts: Whole,
+  newPts: Whole,
+  restPts: Whole,
+  fixedRules: Whole.min(0),
+  newRules: Whole.min(0),
+};
+type PartsLike = { before: number; after: number; fixedPts: number; newPts: number; restPts: number };
+/** The parts sum to the move, fixes never take away and new issues never add. */
+const partsHold = (p: PartsLike, ctx: z.RefinementCtx): void => {
+  if (p.before + p.fixedPts + p.newPts + p.restPts !== p.after) ctx.addIssue({ code: "custom", path: ["restPts"], message: "The parts sum to the move" });
+  if (p.fixedPts < 0) ctx.addIssue({ code: "custom", path: ["fixedPts"], message: "Fixes never take points away" });
+  if (p.newPts > 0) ctx.addIssue({ code: "custom", path: ["newPts"], message: "New issues never add points" });
+};
+const AttributionWithheld = z.object({ withheld: z.enum(ATTRIBUTION_WITHHELD) }).strict();
+
+/**
+ * What moved the score between this run and its baseline (DECISIONS.md 865),
+ * numbers and ids only: for the overall and for each area, the earlier and later
+ * score and the points from fixes, from new issues and from the rest, each a
+ * difference of two whole scores, so they sum to the move; or the kind of reason
+ * it is withheld. An area's ids are the fixed issues (the earlier run's, largest
+ * weight removed first; this run's for a carried rule's fix) and the new ones.
+ */
+export const DigestAttribution = z.object({
+  baselineRunId: Id,
+  overall: z.union([z.object(AttributionPartsShape).strict().superRefine(partsHold), AttributionWithheld]),
+  cappedNow: z.boolean(),
+  areas: z.array(
+    z.union([
+      z.object({ domain: DomainId, ...AttributionPartsShape, fixedFindingIds: Ids, newFindingIds: Ids }).strict().superRefine(partsHold),
+      z.object({ domain: DomainId, withheld: z.enum(ATTRIBUTION_WITHHELD) }).strict(),
+    ]),
+  ),
+});
+export type DigestAttribution = z.infer<typeof DigestAttribution>;
+
 export const RunDigest = z.object({
   version: z.literal(DIGEST_VERSION),
   runId: Id,
@@ -658,6 +701,12 @@ export const RunDigest = z.object({
    * absent when the run made no such comparison and on a digest made before it.
    */
   probability: DigestProbability.optional(),
+  /**
+   * What moved the score since the baseline (DECISIONS.md 865), numbers and ids
+   * only. Only on a run compared with a baseline; absent otherwise and on a digest
+   * made before it. A reader that doesn't know the key strips it.
+   */
+  attribution: DigestAttribution.optional(),
 });
 export type RunDigest = z.infer<typeof RunDigest>;
 
@@ -674,4 +723,5 @@ export const DIGEST_KEYS: ReadonlySet<string> = new Set([
   "readiness", "opening", "pillars", "question", "verdict", "metricIds", "figures", "metricId", "stat", "fixIds",
   "paths", "insights", "stages", "headline", "insightId", "text", "notStated", "unlock", "relatedFindingIds", "name",
   "probability", "findingId", "stage", "direction", "sentence", "named",
+  "attribution", "cappedNow", "before", "after", "fixedPts", "newPts", "restPts", "fixedRules", "newRules", "fixedFindingIds", "newFindingIds", "withheld",
 ]);
