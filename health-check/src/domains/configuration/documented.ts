@@ -234,7 +234,7 @@ function automation(ctx: Ctx): Metric {
     [...own.map((i) => seg([i.object, i.step, state(i.described)].join(SEP), i.name, i.active ? 1 : 0, 1)), ...[...cells].map(([key, c]) => seg(COUNT_ON_SAVE, key, c.active, c.all)), ...labelSegments([...new Set(own.map((i) => i.object))].map((o) => [o, labelsOf(ctx).object(o)]))],
     {
       exclusions,
-      assumptions: ["The order is Salesforce's for a record saved by insert, update or upsert. Within one step, Salesforce doesn't guarantee which runs first", "For an Apex trigger, a description means a comment in its code", "Duplicate rules are listed without a description, which we don't read"],
+      assumptions: [aside("The order is Salesforce's for a record saved by insert, update or upsert. Within one step, Salesforce doesn't guarantee which runs first", "one"), "For an Apex trigger, a description means a comment in its code", "Duplicate rules are listed without a description, which we don't read"],
       stats: { objects: new Set(own.map((i) => i.object)).size, active: own.filter((i) => i.active).length },
     },
   );

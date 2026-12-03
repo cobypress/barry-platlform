@@ -54,6 +54,8 @@ export const PROBABILITY_RULE = "pipe.probability-vs-reality";
 export { cohortDeals, daySaid, LAG_QUANTILE, OPEN_SHARE, reached, type CohortDeal };
 /** LAG_QUANTILE as the percentage each stage's period sentence says and names (DECISIONS.md 892); rounded, as 0.9 * 100 isn't 90 in floating point. */
 const LAG_PCT = Math.round(LAG_QUANTILE * 100);
+/** OPEN_SHARE as the percentage the metric's assumptions say ("5%"), named there (DECISIONS.md 895). */
+const OPEN_PCT = Math.round(OPEN_SHARE * 100);
 /**
  * The lowest z the interval is drawn at, whatever the number of stages tested.
  * With one stage tested, a floor of 2 named a true probability in up to 6.4% of
@@ -367,9 +369,9 @@ const DEF = { id: PROBABILITY_METRIC, label: "Stage probability against how ofte
 
 const HOW = [
   "A deal reached a stage when its stage history shows it there; a stage before its first recorded stage isn't counted as reached",
-  "Each stage counts the deals, open or closed, that reached it from the start of the window to a cut-off: the run's date less the time within which 90% of the closed deals that reached the stage had closed. Deals are chosen by when they reached the stage, not when they closed, which would favour whichever outcome closes faster whenever the number of deals is changing",
-  "A stage isn't named while more than 5% of the deals that reached it in its period are still open, and only when the gap holds with those still open counted as all lost and as all won",
-  "A stage is named only when the gap also holds in each third of its period on its own, so a setting that was wrong only earlier isn't said of the whole",
+  valued("Each stage counts the deals, open or closed, that reached it from the start of the window to a cut-off: the run's date less the time within which 90% of the closed deals that reached the stage had closed. Deals are chosen by when they reached the stage, not when they closed, which would favour whichever outcome closes faster whenever the number of deals is changing", { lagPct: LAG_PCT }),
+  valued("A stage isn't named while more than 5% of the deals that reached it in its period are still open, and only when the gap holds with those still open counted as all lost and as all won", { openPct: OPEN_PCT }),
+  valued("A stage is named only when the gap also holds in each third of its period on its own, so a setting that was wrong only earlier isn't said of the whole", { parts: PARTS }),
   "The won share said is won deals as a share of the closed deals that reached the stage in its period, so no decision counts as not won",
   "Stages are listed in Salesforce's own stage order, which no figure here depends on",
 ];

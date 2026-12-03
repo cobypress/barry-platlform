@@ -14,6 +14,8 @@ import { licencesExtractor } from "./users.ts";
 export const PARDOT_NAMESPACE = "pi";
 /** The Lead fields the checks read. pi__url__c is set on a lead that's synced with an Account Engagement prospect. */
 export const PI_FIELDS = { url: "pi__url__c", score: "pi__score__c", grade: "pi__grade__c" } as const;
+/** The score counted as no score, as the unscored read compares and the rule's note says (DECISIONS.md 895). */
+export const NO_SCORE = 0;
 /** A synced lead nobody has touched this long after it was created has been left unworked. Our judgement. */
 export const UNWORKED_DAYS = 14;
 /**
@@ -101,7 +103,7 @@ export const pardotLeadsExtractor: Extractor<PardotLeads> = {
     const queries = {
       synced: `SELECT COUNT() FROM Lead WHERE ${window}`,
       ungraded: `SELECT COUNT() FROM Lead WHERE ${window} AND ${PI_FIELDS.grade} = null`,
-      unscored: `SELECT COUNT() FROM Lead WHERE ${window} AND (${PI_FIELDS.score} = null OR ${PI_FIELDS.score} = 0)`,
+      unscored: `SELECT COUNT() FROM Lead WHERE ${window} AND (${PI_FIELDS.score} = null OR ${PI_FIELDS.score} = ${NO_SCORE})`,
     };
     const openWhere = `${window} AND IsConverted = false`;
     const select = "Id, Name, OwnerId, CreatedDate, LastActivityDate, LeadSource";

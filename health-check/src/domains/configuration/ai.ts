@@ -2,6 +2,7 @@ import { aiSignalsExtractor, ARTICLE_CAP, SETTINGS, type SettingKey } from "../.
 import { apexExtractor, metadataExtractor } from "../../extract/automation.ts";
 import { unreadReason } from "../../extract/metadata-parse.ts";
 import { pct, type RuleContext } from "../../engine/rule.ts";
+import { aside, named } from "../../engine/named.ts";
 import type { Metric, MetricSegment } from "../../schemas/index.ts";
 
 // The two figures AI readiness reads beyond the findings (DECISIONS.md 237 and
@@ -71,7 +72,7 @@ function actionsMetric(ctx: Ctx): Metric {
     unit: "count" as const,
     evidence: [ctx.ev(metadata.source, { count: metadata.status === "ok" ? metadata.data.flows.length : null }), ctx.ev(classes.source, { count: classes.status === "ok" ? classes.data.length : null, note: "Read from the code: @InvocableMethod" })],
     exclusions: ["Inactive flows and code", "Test classes", "Installed packages' flows and code", "Record-triggered, scheduled and platform event flows, which run on their trigger"],
-    assumptions: ["A flow or method is something an agent could call, not one it can use well: that also needs a clear description"],
+    assumptions: [aside("A flow or method is something an agent could call, not one it can use well: that also needs a clear description", "one")],
   };
   if (metadata.status !== "ok") return { ...head, status: "not_measurable", reason: `Metadata couldn't be retrieved: ${metadata.reason}` };
   if (classes.status !== "ok") return { ...head, status: "not_measurable", reason: `Apex classes couldn't be read: ${classes.reason}` };
@@ -126,7 +127,7 @@ function legacyMetric(ctx: Ctx, actions: Metric): Metric {
     evidence: actions.evidence,
     // Every kind of flow counts here, triggered or not: only inactive and packaged automation is left out.
     exclusions: ["Inactive flows and code", "Test classes", "Installed packages' flows and code"],
-    assumptions: [`Up to ${LEGACY_READY}% is ready, and past ${LEGACY_NOT_YET}% is not yet: our working lines`],
+    assumptions: [named(`Up to ${LEGACY_READY}% is ready, and past ${LEGACY_NOT_YET}% is not yet: our working lines`, { legacyReady: [LEGACY_READY, "percent"], legacyNotYet: [LEGACY_NOT_YET, "percent"] })],
   };
   if (actions.status !== "measured") return { ...head, status: "not_measurable", reason: actions.reason };
   if (unread) return { ...head, status: "not_measurable", reason: unread };

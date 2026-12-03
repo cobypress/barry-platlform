@@ -1,5 +1,5 @@
 import { apexExtractor, apexRefusedByEdition } from "../../extract/automation.ts";
-import { named as valued } from "../../engine/named.ts";
+import { aside, named as valued } from "../../engine/named.ts";
 import { userKinds } from "../user-kinds.ts";
 import { customObjectsExtractor, orgExtractor, recordCountsExtractor } from "../../extract/configuration.ts";
 import { orgDocumentationExtractor } from "../../extract/documentation.ts";
@@ -30,6 +30,8 @@ import { andList, grouped, seatsSaid } from "../../engine/said-forms.ts";
 
 const DOMAIN = "integrations";
 const MIN_API_LOGINS = 5;
+/** Salesforce's API limits are counted over a rolling day, as the limits note says and names (DECISIONS.md 895). */
+const LIMITS_WINDOW_HOURS = 24;
 const NON_PERSON_KINDS = new Set(["shared", "system", "integration", "test"]);
 /** The licence Salesforce gives for API-only integration users (Well-Architected, Trust). */
 export const INTEGRATION_LICENCE = "Salesforce Integration";
@@ -266,7 +268,7 @@ const integrationLicences: Rule = {
     const { accounts, apiOnly } = integrationAccounts(ctx, users.data);
     const noApiOnly = noApiOnlyPermission(ctx);
     const evidence = [
-      ctx.ev(users.source, { count: accounts.length, exclusions: ["Inactive users"], note: noApiOnly ? "Integration accounts: calibrated as one" : `Integration accounts: calibrated as one, or ${API_ONLY_ACCOUNT}` }),
+      ctx.ev(users.source, { count: accounts.length, exclusions: ["Inactive users"], note: noApiOnly ? aside("Integration accounts: calibrated as one", "one") : aside(`Integration accounts: calibrated as one, or ${API_ONLY_ACCOUNT}`, "one") }),
       apiOnlySetsEvidence(ctx, sets.status === "ok" ? sets.data.length : null),
       ctx.ev(userLicenses.source, { count: userLicenses.data.length }),
     ];
@@ -404,7 +406,7 @@ const apiUsage: Rule = {
       }
     }
     const listed = (labels: Array<Named["label"]>): Said => andList(labels.map((label) => said`${label}`));
-    const evidence = [ctx.ev(limits.source, { count: read.length, note: "Read when this check first connected, before its own calls, over Salesforce's rolling 24 hours." })];
+    const evidence = [ctx.ev(limits.source, { count: read.length, note: valued("Read when this check first connected, before its own calls, over Salesforce's rolling 24 hours.", { limitsWindowHours: LIMITS_WINDOW_HOURS }) })];
     const segments = [{ dimension: "allowance", segments: read.length }];
     const facts = Object.fromEntries(read.flatMap((r) => [[`${r.key}Used`, r.used], [`${r.key}Max`, r.max], [`${r.key}Share`, r.share]]));
     // Past the allowance, "100,500 of 100,000" would read as a part larger than its whole, which the number check refuses (as storage, 502).

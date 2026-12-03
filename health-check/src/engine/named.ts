@@ -139,18 +139,22 @@ export function withNamedValues<T>(run: () => T): T {
  * and the word() pieces it set aside, are filed under whoever ran it first, so
  * the next owner to print one of its sentences couldn't take their values
  * (DECISIONS.md 892). `run` builds it; `file` files them again under the owner
- * running now, for each later load of the cached build.
+ * running now, once for each owner however often it loads the build (895).
  */
 export function filedOnce<T>(run: () => T): { value: T; file: () => void } {
   const [atNamed, atWords] = [ledger?.length ?? 0, words?.length ?? 0];
   const value = run();
   const made = ledger ? ledger.slice(atNamed) : [];
   const set = words ? words.slice(atWords) : [];
+  // The owners filed already, the first among them: each takes the build's sentences once.
+  const filed = new Set<string | null>([owner]);
   return {
     value,
     file: () => {
-      if (ledger) for (const e of made) if (e.owner !== owner) ledger.push({ ...e, owner });
-      if (words) for (const e of set) if (e.owner !== owner) words.push({ ...e, owner });
+      if (filed.has(owner)) return;
+      filed.add(owner);
+      if (ledger) for (const e of made) ledger.push({ ...e, owner });
+      if (words) for (const e of set) words.push({ ...e, owner });
     },
   };
 }

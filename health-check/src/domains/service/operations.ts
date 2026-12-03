@@ -8,7 +8,7 @@ import type { DomainModule } from "../types.ts";
 import { meanStat } from "../average.ts";
 import { localDay, zoneOf } from "../time-zone.ts";
 import { missingFieldReason } from "../../extract/fields.ts";
-import { org, passedOn, said, type Said, word } from "../../engine/org-words.ts";
+import { org, passedOn, said, type Said } from "../../engine/org-words.ts";
 import { grouped } from "../../engine/said-forms.ts";
 import { closedStraight, reopenedTime, sentBackCases, statusPathMetrics, stuckInStatus } from "./paths.ts";
 import { ageDays, byOrigin, caseQueues, HOUR, limitsOf, median, MIN_SEGMENT, originOf, ownerType, priorityOf, quantile, queueOwned, round1, yearRange, yearsCases } from "./shared.ts";
@@ -37,6 +37,9 @@ const GROWTH_LIMIT = 4;
 const QUEUE_DAYS = 2;
 /** A first reply to an email case within a working day. */
 const FIRST_REPLY_HOURS = 24;
+/** The first replies' upper quartile, and the share of cases past it that "a quarter" says (DECISIONS.md 895). */
+const REPLY_QUANTILE = 0.75;
+const ABOVE_QUANTILE_PCT = Math.round((1 - REPLY_QUANTILE) * 100);
 const REOPEN_LIMIT = 10;
 const MILESTONE_LIMIT = 10;
 
@@ -305,7 +308,7 @@ const firstReply: Rule = {
     if (cut) return nm(said`The read of ${cut === replies ? "replies" : "cases"} stopped at its row limit, so we can't tell how quickly every email case got its first reply.`, evidence);
     const hoursTo = (c: (typeof answered)[number]): number => (first.get(c.Id)! - Date.parse(c.CreatedDate)) / HOUR;
     const med = round1(median(answered.map(hoursTo)));
-    const p75 = round1(quantile(answered.map(hoursTo), 0.75));
+    const p75 = round1(quantile(answered.map(hoursTo), REPLY_QUANTILE));
     const unanswered = emailCases.length - answered.length;
     const result = segmentRate(answered, (c) => hoursTo(c) > FIRST_REPLY_HOURS, { priority: priorityOf, "owner type": ownerType }, { segmentLimit: 50, minSegment: MIN_SEGMENT });
     const facts = { medianHours: med, p75Hours: p75, answered: answered.length, unanswered, cases: emailCases.length, targetHours: FIRST_REPLY_HOURS, late: result.hits, lateRate: result.rate };
@@ -316,7 +319,7 @@ const firstReply: Rule = {
     return {
       outcome: "issue",
       title: said`Customers who email wait too long for a first reply`,
-      summary: named(said`Email cases waited a median ${med} hours for a first reply, and ${word("a quarter")} waited more than ${p75} hours. ${result.hits} of ${answered.length} replied cases (${result.rate}%) took longer than ${FIRST_REPLY_HOURS} hours.${worst ? said` Worst by ${dimensionWords(worst.dimension)}: ${org(worst.key)}, at ${worst.rate}%.` : ""}`, { worstPct: worst?.rate, firstReplyHours: FIRST_REPLY_HOURS }),
+      summary: named(said`Email cases waited a median ${med} hours for a first reply, and a quarter waited more than ${p75} hours. ${result.hits} of ${answered.length} replied cases (${result.rate}%) took longer than ${FIRST_REPLY_HOURS} hours.${worst ? said` Worst by ${dimensionWords(worst.dimension)}: ${org(worst.key)}, at ${worst.rate}%.` : ""}`, { worstPct: worst?.rate, firstReplyHours: FIRST_REPLY_HOURS, abovePct: ABOVE_QUANTILE_PCT }),
       recommendation: said`Send an automatic acknowledgement with a realistic reply time, route email cases into a watched queue, and set a first-response milestone so the wait is visible.`,
       recommendationType: "change",
       severity: "medium",

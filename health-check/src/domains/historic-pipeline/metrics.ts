@@ -374,7 +374,7 @@ function pointInTime(ctx: Ctx, data: Ready): Metric[] {
     label: "Open pipeline at each month end",
     unit: "currency",
     definition: "Total amount of deals whose stage at each month end was open, using the amount recorded then. The value is the latest month end.",
-    assumptions: ["A deal with no amount at the time counts as zero"],
+    assumptions: [named("A deal with no amount at the time counts as zero", { countedAs: NO_AMOUNT })],
   });
   const gaps = [...data.unmapped.finalStages, ...data.unmapped.historyStages];
   if (gaps.length > 0) {

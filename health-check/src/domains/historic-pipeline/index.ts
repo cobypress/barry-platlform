@@ -58,7 +58,7 @@ const unmappedStages: Rule = {
     const unflagged = missing.filter((s) => !flagged.has(s));
     const consequence = unflagged.length === 0
       ? said`Where a deal in scope is in ${word("one")}, we've used Salesforce's own setting for whether it's open, won or lost, and said so; a check that needs its place in the sales order is reported as not measurable.`
-      : said`Where a deal in scope is in ${word("one")}, we've used Salesforce's own setting for whether it's open, won or lost, and said so, except for ${stageList(unflagged)}, which Salesforce's stage settings don't hold; checks that depend on ${unflagged.length === 1 ? word("that one") : "those"}, or on a stage's place in the sales order, are reported as not measurable.`;
+      : said`Where a deal in scope is in ${word("one")}, we've used Salesforce's own setting for whether it's open, won or lost, and said so, except for ${stageList(unflagged)}, which Salesforce's stage settings don't hold; checks that depend on ${unflagged.length === 1 ? named(said`that one`, { unflagged: unflagged.length }) : "those"}, or on a stage's place in the sales order, are reported as not measurable.`;
     return {
       outcome: "issue",
       title: said`The calibration is missing stages`,

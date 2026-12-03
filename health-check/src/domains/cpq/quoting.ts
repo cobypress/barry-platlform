@@ -149,7 +149,7 @@ const discountLeakage: Rule = {
       outcome: "issue",
       // Singular when one is named, so the title matches the summary (night 3 reading pass).
       title: flagged.length === 1 ? valued(said`${flagged[0]!.dimension === "rep" ? "One rep discounts" : "One team discounts"} deeper than peers without winning more`, { flagged: flagged.length }) : said`Some teams and reps discount deeper without winning more`,
-      summary: valued(said`${opening} ${andList(flagged.slice(0, MAX_LISTED).map((f) => said`${org(f.key)} discounts ${f.median}% against ${f.peerMedian}% for ${f.against}, and wins ${f.rate}% of closed deals against ${f.peerRate}%`))}${flagged.length > MAX_LISTED ? said`, and ${flagged.length - MAX_LISTED} more` : ""}. That's at least ${DISCOUNT_GAP} points deeper, without winning more often.`, { discountGap: [DISCOUNT_GAP, "points"] }),
+      summary: valued(said`${opening} ${andList(flagged.slice(0, MAX_LISTED).map((f) => valued(said`${org(f.key)} discounts ${f.median}% against ${f.peerMedian}% for ${f.against}, and wins ${f.rate}% of closed deals against ${f.peerRate}%`, { median: [f.median, "percent"], peerMedian: [f.peerMedian, "percent"], rate: [f.rate, "percent"], peerRate: [f.peerRate, "percent"] })))}${flagged.length > MAX_LISTED ? said`, and ${flagged.length - MAX_LISTED} more` : ""}. That's at least ${DISCOUNT_GAP} points deeper, without winning more often.`, { discountGap: [DISCOUNT_GAP, "points"] }),
       recommendation: said`Agree a discount policy with limits by deal size, send anything deeper through approval, and review these deals against it in pipeline meetings.`,
       recommendationType: "change",
       severity: "high",
@@ -199,7 +199,7 @@ const discountApprovals: Rule = {
     // A cut-off read can't show a quote had no approval: it may be among the rows not read (DECISIONS.md 325).
     if (without.length > 0 && approvals.truncated) return { outcome: "not_measurable", reason: valued(said`The approvals read stopped at ${grouped(approvals.data.length)} rows, so a quote with no approval among them may have ${word("one")} we didn't read.`, { data: approvals.data.length }), evidence: [ctx.ev(approvals.source, { count: approvals.data.length, dateRange: ctx.window, note: "Approval processes started in the window, cut off" })] };
     const anyApproval = quotes.data.some((q) => approved.has(q.Id.slice(0, 15)));
-    const evidence = [ctx.ev(quotes.source, { count: deep.length, dateRange: ctx.window, note: `Primary quotes on won deals discounted ${DEEP_DISCOUNT}% or more off list price`, exclusions: ["Quotes on deals still open or lost, whose approval may not have been needed or reached yet"] }), ctx.ev(approvals.source, { count: approvals.data.length, dateRange: ctx.window, note: "Approval processes started in the window, matched to quotes by id" })];
+    const evidence = [ctx.ev(quotes.source, { count: deep.length, dateRange: ctx.window, note: valued(`Primary quotes on won deals discounted ${DEEP_DISCOUNT}% or more off list price`, { deepDiscount: [DEEP_DISCOUNT, "percent"] }), exclusions: ["Quotes on deals still open or lost, whose approval may not have been needed or reached yet"] }), ctx.ev(approvals.source, { count: approvals.data.length, dateRange: ctx.window, note: "Approval processes started in the window, matched to quotes by id" })];
     const share = pct(without.length, deep.length);
     const facts = { deep: deep.length, without: without.length, share, threshold: DEEP_DISCOUNT };
     if (deep.length === 0) return { outcome: "pass", summary: valued(said`No primary quote on a won deal in the window was discounted ${DEEP_DISCOUNT}% or more off list price.`, { deepDiscount: [DEEP_DISCOUNT, "percent"] }), evidence, segmentExemptReason: "There are no deep discounts to segment.", facts };
@@ -278,7 +278,7 @@ const renewalsNotStarted: Rule = {
     const { contracts } = ctx.data(cpqQuotesExtractor);
     if (contracts.status !== "ok") return { outcome: "not_measurable", reason: `Contracts couldn't be read: ${contracts.reason}`, evidence: [ctx.ev(contracts.source, { count: null })] };
     const pending = contracts.data.filter((c) => !c.SBQQ__RenewalOpportunity__c).sort((a, b) => a.EndDate.localeCompare(b.EndDate));
-    const evidence = [ctx.ev(contracts.source, { count: contracts.data.length, note: `Activated contracts ending in the next ${RENEWAL_DAYS} days` })];
+    const evidence = [ctx.ev(contracts.source, { count: contracts.data.length, note: valued(`Activated contracts ending in the next ${RENEWAL_DAYS} days`, { renewalDays: RENEWAL_DAYS }) })];
     const facts = { contracts: contracts.data.length, pending: pending.length, days: RENEWAL_DAYS };
     if (contracts.data.length === 0) return { outcome: "pass", summary: valued(said`No activated contract ends in the next ${RENEWAL_DAYS} days.`, { renewalDays: [RENEWAL_DAYS, "day"] }), evidence, segmentExemptReason: "There are no contracts to segment.", facts };
     const segments = [{ dimension: "owner", segments: new Set(contracts.data.map((c) => c.OwnerId)).size }];
