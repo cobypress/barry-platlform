@@ -1,3 +1,4 @@
+import { named } from "../../engine/named.ts";
 import { said, type Said } from "../../engine/org-words.ts";
 import type { RuleContext } from "../../engine/rule.ts";
 import { localDay, zoneOf } from "../time-zone.ts";
@@ -85,6 +86,14 @@ export type Period = {
   leftOut: number;
   /** The day the period would start: the window's start, or the stage history's if later. */
   start: string;
+  /**
+   * No period only because the stage history starts after the day it would end:
+   * the window alone would have one (DECISIONS.md 886, 890). Said with
+   * `historyTooRecentSaid`, never as deals too slow to close or too few won and
+   * lost. The lag is left unsaid: it is read from the deals already closed, so
+   * with young history it describes only the quick ones.
+   */
+  historyTooRecent: boolean;
 };
 
 /**
@@ -110,7 +119,8 @@ export function periodOf(ctx: Ctx, deals: CohortDeal[], stage: string, by: "reac
   const closed = cohort.filter((d) => !d.open);
   const open = cohort.length - closed.length;
   const leftOut = history.before.filter((d) => reached(d, stage) && inside(d)).length;
-  return { stage, lagDays, from, to, cohort, closed, open, tooOpen: cohort.length > 0 && open > OPEN_SHARE * cohort.length, dayOf, leftOut, start };
+  const historyTooRecent = from === null && to !== null && history.start !== null && history.start > to && to >= ctx.window.from;
+  return { stage, lagDays, from, to, cohort, closed, open, tooOpen: cohort.length > 0 && open > OPEN_SHARE * cohort.length, dayOf, leftOut, start, historyTooRecent };
 }
 
 const MONTHS: ReadonlyArray<() => Said> = [
@@ -121,3 +131,35 @@ const monthOf = (day: string): Said => MONTHS[Number(day.slice(5, 7)) - 1]!();
 
 /** A calendar day in full, as "21 September 2026", so the period is one the customer can check. */
 export const daySaid = (day: string): Said => said`${Number(day.slice(8, 10))} ${monthOf(day)} ${Number(day.slice(0, 4))}`;
+
+/**
+ * The day stage history begins, as a sentence may say it beside the check's own
+ * date (DECISIONS.md 876, 890). The check's date is printed as the UTC day of its
+ * moment (the documents) or the London day (the portal), never earlier than the
+ * UTC day, and history days are the org's: so a day is printed only when it is
+ * on or before both the org's day and the UTC day of the check. East of UTC the
+ * org's day can be a day ahead: then it is "the day of this check", and a
+ * history read after the check's moment begins "after the day of this check".
+ */
+export type HistoryDay = { kind: "on"; day: string } | { kind: "check_day" } | { kind: "after" };
+export function historyDayOf(ctx: Ctx, start: string): HistoryDay {
+  const today = localDay(ctx.now, zoneOf(ctx));
+  if (start <= today && start <= ctx.now.toISOString().slice(0, 10)) return { kind: "on", day: start };
+  return start <= today ? { kind: "check_day" } : { kind: "after" };
+}
+
+/** "begins on 31 October 2026", or the words for a day that can't be printed beside the check's. */
+export const beginsSaid = (h: HistoryDay): Said =>
+  h.kind === "on" ? said`begins on ${daySaid(h.day)}` : h.kind === "check_day" ? said`begins on the day of this check` : said`begins after the day of this check`;
+
+/**
+ * Why there is no period when the stage history began too lately (DECISIONS.md
+ * 886, 890): the day it begins and what the code can stand behind, with no
+ * figure for how long deals take, which young history can't give.
+ */
+export function historyTooRecentSaid(ctx: Ctx, start: string): Said {
+  const h = historyDayOf(ctx, start);
+  const text = said`Stage history ${beginsSaid(h)}. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from ${h.kind === "after" ? said`the day it begins` : said`that day`}.`;
+  // The day, the one figure, named for the strict check when it is printed.
+  return h.kind === "on" ? named(text, { historyStart: [h.day, "date"] }) : text;
+}

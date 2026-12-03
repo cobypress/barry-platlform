@@ -18,7 +18,7 @@ import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/au
 import { checkSections, decideRelease } from "../../worker/release.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { deals, EARLY, openDeals, probabilityFinding, real, small, USUAL, type Options, type Spec } from "./probability-orgs.ts";
+import { deals, EARLY, openDeals, probabilityAnalysis, probabilityFinding, real, small, USUAL, type Options, type Spec } from "./probability-orgs.ts";
 
 // The digest's probability block (DECISIONS.md 845): the rule's one finding
 // (706) cut into a sentence per stage, served only on a check made by code, and
@@ -175,6 +175,26 @@ const UNLOCKS = {
   too_few_won_and_lost: "A stage needs enough deals that reached it and have since closed, some won and some lost. It can fill in as more of them close.",
 };
 const usual = deals(20, USUAL, 12);
+/** 20 deals, 2 won, the org's only stage history, entering every stage from `start` and closing `hours` later (886). */
+const planted = (start: string, hours: number): Spec[] =>
+  deals(20, USUAL, 2).map((d, i) => {
+    const at = Date.parse(start) + i * 60_000;
+    return { ...d, at, enter: USUAL.map((_, k) => at + k * 1000), closedAt: at + hours * 3_600_000 };
+  });
+/** History from 01:00 UTC on the check's own day, closing 10 hours later: a lag of 1 day, and no period. */
+const recent = planted("2026-10-31T01:00:00Z", 10);
+/** History from the day before, closing 25 hours later: a lag of 2 days, and no period. */
+const dayBefore = planted("2026-10-30T09:00:00Z", 25);
+/** `n` deals along `path`, `won` won, made at `at` a second apart, entering each stage `enter` after, closing `close` hours after (null: open). */
+const mk = (n: number, won: number, path: string[], at: number, enter: number[], close: number | null): Spec[] =>
+  deals(n, path, won).map((d, i) => ({ ...d, at: at + i * 1000, enter: enter.map((o) => at + i * 1000 + o), closedAt: close === null ? null : at + i * 1000 + close * 3_600_000 }));
+const AT29 = Date.parse("2026-10-29T09:00:00Z");
+/** Case A of 890's review: 20 closed after 50 hours, 100 still open. */
+const caseA = [...mk(20, 10, USUAL, AT29, [0, 1000, 2000, 3000], 50), ...mk(100, 0, USUAL, AT29 + 3_600_000, [0, 1000, 2000, 3000], null)];
+/** Case C: Prospecting held back (10 won, 30 lost closed), the later stages with a period and none won. */
+const caseC = [...mk(20, 0, USUAL, AT29, [0, 3_600_000, 3_601_000, 3_602_000], 3), ...mk(20, 10, [USUAL[0]!], AT29, [0], 50)];
+const RECENT_REASON = "Stage history begins on 31 October 2026. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day.";
+const RECENT_UNLOCK = "We need stage history that goes back further than the time deals take to close; it begins on 31 October 2026.";
 /** `unmarked`: the engine's reason quotes the read's own failure and carries no marks, so it is withheld (rule 10), as it is everywhere it has none. */
 type Reasoned = { kind: (typeof PROBABILITY_NOT_STATED)[number]; specs: Spec[]; options: Options; reason: RegExp; unlock?: string | RegExp; unmarked?: true };
 const REASONS: Array<[string, Reasoned]> = [
@@ -190,6 +210,13 @@ const REASONS: Array<[string, Reasoned]> = [
   ["no probability set", { kind: "no_probability_set", specs: usual, options: { probabilities: { Prospecting: null, Discovery: null, Proposal: null, Negotiation: null } }, reason: /^None of the open stages your closed deals reached has a probability set in Salesforce\.$/ }],
   ["too many open", { kind: "too_many_open", specs: [...deals(100, USUAL, 66), ...openDeals(10, EARLY)], options: { calibration: real, probabilities: SET }, reason: /^No open stage could be tested: too many of the deals that reached /, unlock: UNLOCKS.too_many_open }],
   ["too few won and lost", { kind: "too_few_won_and_lost", specs: deals(25, USUAL, 2), options: { calibration: real, probabilities: SET }, reason: /^No open stage could be tested: none with a probability set had enough deals /, unlock: UNLOCKS.too_few_won_and_lost }],
+  ["stage history too recent", { kind: "history_too_recent", specs: recent, options: {}, reason: new RegExp(`^${RECENT_REASON.replace(/[.]/g, "\\.")}$`), unlock: RECENT_UNLOCK }],
+  ["stage history too recent, from the day before", { kind: "history_too_recent", specs: dayBefore, options: {}, reason: new RegExp(`^${"Stage history begins on 30 October 2026. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day.".replace(/[.]/g, "\\.")}$`), unlock: "We need stage history that goes back further than the time deals take to close; it begins on 30 October 2026." }],
+  ["case A, young history with most deals open", { kind: "history_too_recent", specs: caseA, options: {}, reason: /^Stage history begins on 29 October 2026\. That is not yet long enough to compare stages: [^.]*\. Later checks will measure deals from that day\.$/, unlock: "We need stage history that goes back further than the time deals take to close; it begins on 29 October 2026." }],
+  // The history leads, and the stages truly short of won deals are named after it: the kind is the history's (890).
+  ["case C, mixed and none tested", { kind: "history_too_recent", specs: caseC, options: {}, reason: /^Stage history begins on 29 October 2026\. That is not yet long enough to compare stages: [^.]*\. Later checks will measure deals from that day\. Discovery, Proposal and Negotiation didn't have enough deals that reached them and have since closed to be tested: a stage needs 5 or more, with 5 won and 5 lost\.$/, unlock: "We need stage history that goes back further than the time deals take to close; it begins on 29 October 2026." }],
+  // From the lag's 2 days before, the period is that one day: its deals are counted, and too few were won, which is true.
+  ["stage history from the lag's days before", { kind: "too_few_won_and_lost", specs: planted("2026-10-29T09:00:00Z", 25), options: {}, reason: /^No open stage could be tested: none with a probability set had enough deals /, unlock: UNLOCKS.too_few_won_and_lost }],
 ];
 
 /** Each number an unlock line says is one its reason says. */
@@ -453,6 +480,31 @@ describe("what vouches for the numbers, said plainly (DECISIONS.md 849)", () => 
     const wrong = { ...f, summary, orgWords: { ...f.orgWords!, summary: { ...f.orgWords!.summary!, textSha256: textSha256(summary) } } };
     const w = check(withOurs(wrong));
     assert.deepEqual([w.digest!.probability!.stages[0]!.sentence, w.digest!.probability!.stages[0]!.figures, w.probabilityWithheld, w.held], [MASK, undefined, 1, null]);
+  });
+
+  test("stage history too recent: the strict shadow traces the day, in the reason and the unlock line (886, 890)", () => {
+    const read = (file: string) => (existsSync(join(automaticDir, file)) ? JSON.parse(readFileSync(join(automaticDir, file), "utf8")) : {});
+    const plants: Array<[Spec[], string, string]> = [
+      [recent, RECENT_REASON, RECENT_UNLOCK],
+      [dayBefore, "Stage history begins on 30 October 2026. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day.", "We need stage history that goes back further than the time deals take to close; it begins on 30 October 2026."],
+    ];
+    for (const [specs, reason, unlock] of plants) {
+      for (const words of ["consultant", "automatic"] as const) {
+        const { finding, named } = probabilityAnalysis(specs);
+        const f = words === "automatic" ? rewordFinding(finding) : finding;
+        assert.equal(f.notMeasurableReason, reason, "an automatic run stores it unchanged");
+        const c = checkedDigest({ input: withOurs(f), pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, named: { ...read(NAMED_VALUES_FILE), ...named }, notFigures: read(NOT_FIGURES_FILE) });
+        assert.deepEqual([c.digest!.probability!.notStated!.kind, c.digest!.probability!.notStated!.reason, c.digest!.probability!.notStated!.unlock], ["history_too_recent", reason, unlock]);
+        assert.deepEqual({ held: c.held, unmarked: c.unmarked, unmatched: c.unmatched, withheld: c.probabilityWithheld }, { held: null, unmarked: 0, unmatched: 0, withheld: 0 }, words);
+        assert.ok(c.strictShadow?.ok);
+        // Nothing of this rule's is untraced: the day and the lag are named by the rule that writes them.
+        assert.deepEqual(c.strictShadow.ok ? c.strictShadow.shadow.figures.filter((x) => x.ruleId === PROBABILITY_RULE) : null, [], `${words}: ${reason}`);
+        // Without the rule's named values, a day that isn't the run's own is left untraced: the check is looking at it.
+        const bare = checkedDigest({ input: withOurs(f), pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, named: read(NAMED_VALUES_FILE), notFigures: read(NOT_FIGURES_FILE) });
+        const left = bare.strictShadow?.ok ? bare.strictShadow.shadow.figures.filter((x) => x.ruleId === PROBABILITY_RULE).map((x) => x.figure) : null;
+        if (specs === dayBefore) assert.ok(left?.includes("30 October 2026"), `${words}: ${JSON.stringify(left)}`);
+      }
+    }
   });
 
   test("the strict shadow of the synthetic org's run, with its named values: this rule's only untraced figures are the period's two dates", () => {

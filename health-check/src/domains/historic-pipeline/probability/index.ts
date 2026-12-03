@@ -8,7 +8,7 @@ import { loadPipeline, type PipelineData } from "../cohort.ts";
 import { base, closedInWindow, dimensions, groupBy, measured, notMeasurable, round1, SEGMENT_NOTE, unmappedReason } from "../metrics.ts";
 import { closedFromOpen } from "../outcomes.ts";
 import { MIN_EACH_OUTCOME, WHOLE_SHARE, WIN_GAP, Z_FLOOR, zBar } from "../paths/insights.ts";
-import { cohortDeals, dayPlus, daySaid, LAG_QUANTILE, OPEN_SHARE, periodOf, reached, type CohortDeal } from "../reached.ts";
+import { cohortDeals, dayPlus, daySaid, historyTooRecentSaid, LAG_QUANTILE, OPEN_SHARE, periodOf, reached, type CohortDeal } from "../reached.ts";
 import { outside, wilson, type Interval } from "./wilson.ts";
 
 // Roadmap stage 2, item 2 (DECISIONS.md 706): for each open stage, the
@@ -123,7 +123,7 @@ export type StageFigures = {
 
 export type Loaded =
   | { status: "ok"; data: Ready; stagesEvidence: Evidence; deals: CohortDeal[]; beforeHistory: number; stages: StageFigures[]; tested: number; z: number }
-  | { status: "not_measurable"; reason: string; evidence: Evidence[]; data: PipelineData };
+  | { status: "not_measurable"; reason: string; evidence: Evidence[]; data: PipelineData; again?: () => string };
 
 
 /** Both outcomes often enough, and enough deals: the path insights' bars for one side. */
@@ -228,19 +228,38 @@ export function loadProbabilities(ctx: Ctx): Loaded {
     loaded = build(ctx, data);
     built.set(ctx.data, loaded);
   }
+  if (loaded.status === "not_measurable" && loaded.again) return { ...loaded, reason: loaded.again() };
   return loaded.status === "ok" && data.status === "ok" ? { ...loaded, data } : loaded;
 }
 
 
+/**
+ * Nothing tested, and at least one stage held back because the stage history
+ * began too lately (890): the history sentence, then the stages too many of
+ * whose deals are still open, then those that truly had too few: reached by a
+ * deal, with a period or no closed deal at all, and not enough closed, won and
+ * lost in it.
+ */
+function recentReason(ctx: Ctx, start: string, counted: Array<Pick<StageFigures, "stage" | "probability" | "tooOpen" | "lagDays" | "from"> & { historyTooRecent: boolean }>, deals: CohortDeal[]): string {
+  // A stage no deal reached is listed from the settings only, and says nothing here.
+  const few = counted.filter((s) => s.probability !== null && !s.historyTooRecent && !s.tooOpen && (s.lagDays === null || s.from !== null) && deals.some((d) => reached(d, s.stage))).map((s) => s.stage);
+  const { minSample } = ctx.calibration;
+  const fewSaid = few.length
+    ? valued(said` ${andList(few.map((s) => said`${org(s)}`))} didn't have enough deals that reached ${few.length === 1 ? said`it` : said`them`} and have since closed to be tested: a stage needs ${minSample} or more, with ${MIN_EACH_OUTCOME} won and ${MIN_EACH_OUTCOME} lost.`, { minSample, minEachOutcome: MIN_EACH_OUTCOME, minEachOutcome2: MIN_EACH_OUTCOME })
+    : said``;
+  return said`${historyTooRecentSaid(ctx, start)}${tooOpenSaid(counted)}${fewSaid}`;
+}
+
 /** One stage's deals in its period, and its figures but for the bars that count every stage tested. */
 function stageOf(ctx: Ctx, s: { stage: string; probability: number | null }, deals: CohortDeal[], history: { start: string | null; before: CohortDeal[] }) {
-  const { lagDays, from, to, cohort, closed, open, tooOpen, dayOf, leftOut } = periodOf(ctx, deals, s.stage, "reached", history);
+  const { lagDays, from, to, cohort, closed, open, tooOpen, dayOf, leftOut, start, historyTooRecent } = periodOf(ctx, deals, s.stage, "reached", history);
   const won = closed.filter((d) => d.won).length;
   const { minSample } = ctx.calibration;
   const untested =
     s.probability === null ? "No probability is set on this stage"
     : lagDays === null ? "No closed deal has reached this stage, so how long its deals take to close isn't known"
-    : !from ? "No deal could have reached this stage early enough in the window to have closed by now"
+    // Held back only because the stage history began too lately: said as that (DECISIONS.md 890).
+    : !from ? (historyTooRecent ? historyTooRecentSaid(ctx, start) : "No deal could have reached this stage early enough in the window to have closed by now")
     : tooOpen ? `Too many of the deals that reached ${s.stage} in this period are still open to say how often they are won`
     : !enough(minSample, closed.length, won) ? `${SEGMENT_NOTE}, or fewer than ${MIN_EACH_OUTCOME} won and ${MIN_EACH_OUTCOME} lost`
     : null;
@@ -248,7 +267,7 @@ function stageOf(ctx: Ctx, s: { stage: string; probability: number | null }, dea
   const span = from && to ? Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) : 0;
   const bounds = from && to ? Array.from({ length: PARTS }, (_, k) => ({ from: k === 0 ? from : dayPlus(from, Math.floor((span * k) / PARTS) + 1), to: k === PARTS - 1 ? to : dayPlus(from, Math.floor((span * (k + 1)) / PARTS)) })) : null;
   const partDeals = bounds ? bounds.map((b) => ({ ...b, deals: closed.filter((d) => dayOf(d) >= b.from && dayOf(d) <= b.to) })) : null;
-  return { ...s, lagDays, from, to, cohort: cohort.length, open, closed, partDeals, leftOut, reached: closed.length, won, share: pct(won, closed.length), tooOpen, untested, testable: untested === null };
+  return { ...s, lagDays, from, to, cohort: cohort.length, open, closed, partDeals, leftOut, start, historyTooRecent, reached: closed.length, won, share: pct(won, closed.length), tooOpen, untested, testable: untested === null };
 }
 
 /** A part of the period, and whether it shows the gap alone: on the same side, with the setting outside its own interval. */
@@ -264,7 +283,7 @@ function build(ctx: Ctx, data: PipelineData): Loaded {
   const read = ctx.data(stagesExtractor);
   const stagesEvidence = ctx.ev(read.source, { count: read.status === "ok" ? read.data.length : null });
   const evidence = [...data.evidence, stagesEvidence];
-  const nm = (reason: string): Loaded => ({ status: "not_measurable", reason, evidence, data });
+  const nm = (reason: string, again?: () => string): Loaded => ({ status: "not_measurable", reason, evidence, data, ...(again ? { again } : {}) });
   if (data.status !== "ok") return nm(data.reason);
   if (read.status !== "ok") return nm(`Salesforce's stage settings couldn't be read, so the probability set on each stage isn't known: ${read.reason}`);
   if (read.missingFields?.includes(PROBABILITY_FIELD)) return nm(refusedReason(read));
@@ -296,6 +315,14 @@ function build(ctx: Ctx, data: PipelineData): Loaded {
   // Nothing to test: not measurable, with what stood in the way.
   if (tested === 0) {
     const open = counted.filter((s) => s.probability !== null && s.tooOpen).map((s) => s.stage);
+    // A stage held back only because the stage history began too lately (DECISIONS.md 886, 890): the history is said
+    // first, then only what is true of the others, each by name, never a blanket "none had enough" over every stage.
+    const recent = counted.filter((s) => s.probability !== null && s.historyTooRecent);
+    if (recent.length > 0) {
+      const said = (): string => recentReason(ctx, recent[0]!.start, counted, deals);
+      // Made again on each load (loadProbabilities), so the finding's own sentence names the day for the strict check, as the metric's does.
+      return nm(said(), said);
+    }
     return nm(
       open.length
         ? valued(said`No open stage could be tested: too many of the deals that reached ${andList(open.map((s) => said`${org(s)}`))} in their period are still open to say how often they are won, and no other stage had enough deals that reached it and have since closed, with ${MIN_EACH_OUTCOME} won and ${MIN_EACH_OUTCOME} lost.`, { minEachOutcome: MIN_EACH_OUTCOME, minEachOutcome2: MIN_EACH_OUTCOME })
@@ -304,7 +331,7 @@ function build(ctx: Ctx, data: PipelineData): Loaded {
   }
   // Every stage tested raises the bar for all, as every comparison does for the path insights (703), never below Z_MIN.
   const z = Math.max(Z_MIN, zBar(tested));
-  const stages = counted.map(({ closed, partDeals, ...s }): StageFigures => {
+  const stages = counted.map(({ closed, partDeals, start: _start, historyTooRecent: _recent, ...s }): StageFigures => {
     const p = s.probability;
     const interval = s.testable ? wilson(s.won, s.reached, z) : null;
     const gap = p === null || s.reached === 0 ? null : round1(s.share - p);
@@ -451,7 +478,7 @@ const segmentsChecked = (ctx: Ctx, deals: CohortDeal[]): SegmentCheck[] =>
     .map(([dimension, keyOf]) => ({ dimension, segments: new Set(deals.map((d) => keyOf(d.deal))).size }));
 
 /** What kept stages with a probability from being tested because too many of their deals are still open, said beside a pass. */
-function tooOpenSaid(stages: StageFigures[]): Said {
+function tooOpenSaid(stages: Array<Pick<StageFigures, "stage" | "probability" | "tooOpen">>): Said {
   const open = stages.filter((s) => s.probability !== null && s.tooOpen).map((s) => s.stage);
   if (open.length === 0) return said``;
   return said` For ${andList(open.map((s) => said`${org(s)}`))}, too many of the deals that reached ${open.length === 1 ? said`it` : said`them`} in ${open.length === 1 ? said`its` : said`their`} period are still open to say how often they are won.`;

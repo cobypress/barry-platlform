@@ -140,6 +140,9 @@ describe("every producer of a digest text is one an automatic run knows (DECISIO
     // The six code-checker checks' not measurable reason (lint.ts `cannot`, DECISIONS.md 823): at every call a said sentence
     // with nothing put in, or APEX_POINTER, our own whole sentence the recogniser knows. Never the tool's note or the org's words.
     "src/domains/technical-health/lint.ts: reason",
+    // The stage probabilities' reason when stage history began too lately (DECISIONS.md 886): made again on each load so the
+    // rule and the metric each name its day and lag, and always historyTooRecentSaid, a said sentence of ours (reached.ts).
+    "src/domains/historic-pipeline/probability/index.ts: loaded.again()",
     "src/domains/utilisation/index.ts: title",
     // A metric's label and definition from the file's own table of literals, which the engine-text scan reads
     // (activity's `shared` takes each label as a literal where it is called).
