@@ -102,7 +102,7 @@ describe("every producer of a digest text is one an automatic run knows (DECISIO
     // Evidence exclusions: kept in the run's evidence, never in the digest.
     'src/domains/account-engagement/index.ts: [...(open.truncated ? [`Open synced leads past the first ${open.data.length.toLocaleString("en-GB")}, in order of Salesforce id`] : []), "Converted leads"]',
     'src/domains/configuration/index.ts: [`Not scanned, because their type can\'t be counted: ${scan.data.notScanned.length} fields`, "Packaged and formula fields"]',
-    'src/domains/integrations/index.ts: [ "Accounts calibrated as shared, system, integration or test", noApiOnlyPermission(ctx) ? NO_API_ONLY : apiOnly ? `Accounts ${API_ONLY_ACCOUNT}` : "Who is API only couldn\'t be read, so an account set to API only may be counted as a person\'s", `People with fewer than ${MIN_API_LOGINS} API logins, which is normal for an occasional data load`, ]',
+    'src/domains/integrations/index.ts: [ "Accounts calibrated as shared, system, integration or test", noApiOnlyPermission(ctx) ? NO_API_ONLY : apiOnly ? `Accounts ${API_ONLY_ACCOUNT}` : "Who is API only couldn\'t be read, so an account set to API only may be counted as a person\'s", valued(`People with fewer than ${MIN_API_LOGINS} API logins, which is normal for an occasional data load`, { minApiLogins: MIN_API_LOGINS }), ]',
     // A quarter's point in a series: its reason is the series point's, which the digest doesn't hold.
     "src/domains/historic-pipeline/deep-dive.ts: `${rows.filter((d) => d.Amount === null).length} of ${rows.length} won deals have no amount`",
     // The Metadata API's refusal code and class, kept for us in run.json (702); the raw notes leave it out.
