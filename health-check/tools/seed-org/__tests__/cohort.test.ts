@@ -189,7 +189,7 @@ test("setup is behind the pin: another org id stops it before any read of metada
   assert.deepEqual(fake.stray, []);
 });
 
-test("the real state file, as the first seed wrote it, loads read-only and plans a first tick", { skip: !existsSync(join(REAL_STATE, "state.json")) && "no real state on this machine" }, () => {
+test("the real state file loads read-only, and the first seed's shape plans a tick", { skip: !existsSync(join(REAL_STATE, "state.json")) && "no real state on this machine" }, () => {
   const file = join(REAL_STATE, "state.json");
   const [text, mtime] = [readFileSync(file, "utf8"), statSync(file).mtimeMs];
   const s = loadState(REAL_STATE) as State;
@@ -197,16 +197,18 @@ test("the real state file, as the first seed wrote it, loads read-only and plans
   assert.equal(statSync(file).mtimeMs, mtime);
   assert.equal(s.version, 1);
   assert.ok(s.model && Object.keys(s.ids).length > 0);
-  // The shape written before DECISIONS.md 885 has none of its fields; a first plan still comes from it, on a copy.
+  // The shape written before DECISIONS.md 885 has none of its fields; a plan still comes from it, on a copy. The copy
+  // kept before the first real tick is that shape; without it, the live file is planned on as it stands.
+  const before = join(REAL_STATE, "state.before-885.json");
   const copy = dir();
-  copyFileSync(file, join(copy, "state.json"));
+  copyFileSync(existsSync(before) ? before : file, join(copy, "state.json"));
   const c = loadState(copy) as State;
   const { plan, itineraries } = planTick(c, c.model!, "2026-12-04");
   assert.equal(plan.creates.filter((x) => x.sobject === "Opportunity").length, 40);
   assert.equal(plan.creates.filter((x) => x.sobject === "Lead").length, 30);
   assert.equal(plan.creates.filter((x) => x.sobject === "Case").length, 20);
-  // Every open deal whose stage the state knows is given its close.
-  const open = Object.keys(c.current).filter((k) => c.objects[k] === "Opportunity" && c.model!.stages.open.includes(c.current[k] as string));
+  // Every open deal whose stage the state knows, and that has no planned days yet, is given its close.
+  const open = Object.keys(c.current).filter((k) => c.objects[k] === "Opportunity" && !c.itinerary?.[k] && c.model!.stages.open.includes(c.current[k] as string));
   assert.deepEqual(Object.keys(itineraries).sort(), open.sort());
   for (const it of Object.values(itineraries)) assert.match((it.steps.at(-1) as { value: string }).value, /^Closed (Won|Lost)$/);
 });
