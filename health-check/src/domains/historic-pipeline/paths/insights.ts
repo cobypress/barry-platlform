@@ -5,7 +5,7 @@ import { andList } from "../../../engine/said-forms.ts";
 import type { SegmentCheck } from "../../../schemas/index.ts";
 import { dimensions, groupBy, median, round1 } from "../metrics.ts";
 import { DRIVER_GAP } from "../drivers.ts";
-import { cohortDeals, comparable, daySaid, periodOf, type CohortDeal, type Period } from "../reached.ts";
+import { cohortDeals, comparable, daySaid, historyTooRecentSaid, periodOf, type CohortDeal, type Period } from "../reached.ts";
 import { closingOut, loadPaths, sendBacks, type PathDeal, type Paths } from "./variants.ts";
 
 // The insights read from the paths deals take (DECISIONS.md 703): each a
@@ -401,15 +401,19 @@ const stagesSaid = (stages: string[]): Said => andList(stages.map((s) => said`${
 /** What kept comparisons from being tested, each reason said once with its stages. Empty when nothing was kept back. */
 function untestedSaid(all: Array<{ untested: Untested | null; period: Period }>, others: boolean): Said {
   const stagesWith = (u: Untested): string[] => [...new Set(all.filter((s) => s.untested === u).map((s) => s.period.stage))];
-  const late = stagesWith("no period");
+  // No period only because the stage history began too lately is said as that, never as deals too slow to close (DECISIONS.md 886).
+  const recent = all.filter((s) => s.untested === "no period" && s.period.historyTooRecent);
+  const slow = all.filter((s) => s.untested === "no period" && !s.period.historyTooRecent);
+  const late = [...new Set(slow.map((s) => s.period.stage))];
   const open = stagesWith("too open");
   const few = all.some((s) => s.untested === "too few");
+  const recentSaid = recent.length ? said` ${historyTooRecentSaid(recent[0]!.period.start, Math.min(...recent.map((s) => s.period.lagDays!)))}` : said``;
   const lateSaid = late.length
-    ? said` Deals that reached ${stagesSaid(late)} took so long to close that none made since ${daySaid(all.find((s) => s.untested === "no period")!.period.start)} has had time to, so none could be counted yet.`
+    ? said` Deals that reached ${stagesSaid(late)} took so long to close that none made since ${daySaid(slow[0]!.period.start)} has had time to, so none could be counted yet.`
     : said``;
   const openSaid = open.length ? said` Of the deals made early enough to compare that reached ${stagesSaid(open)}, too many are still open.` : said``;
-  const fewSaid = few ? (late.length || open.length || others ? said` The others had too few won and lost deals on both sides.` : said``) : said``;
-  return said`${lateSaid}${openSaid}${fewSaid}`;
+  const fewSaid = few ? (recent.length || late.length || open.length || others ? said` The others had too few won and lost deals on both sides.` : said``) : said``;
+  return said`${recentSaid}${lateSaid}${openSaid}${fewSaid}`;
 }
 
 export const NOT_A_CAUSE = said` This shows how often they went together, not that ${word("one")} is the reason for the other.`;

@@ -22,6 +22,7 @@ import { buildPulseResult } from "../../pulse/result.ts";
 import { executiveHtml } from "../../render/executive.ts";
 import { fullReportHtml } from "../../render/full-report.ts";
 import { onePagerHtml } from "../../render/one-pager.ts";
+import { plainWords } from "../../render/format.ts";
 import { loadRun } from "../../render/render-run.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { authorise } from "../../salesforce/allowlist.ts";
@@ -835,4 +836,58 @@ describe("the synthetic org keeps the comparison in its files and serves none of
       assert.equal(onePagerHtml(withIt, loaded.pseudonyms), onePagerHtml(without, loaded.pseudonyms));
     }
   });
+});
+
+// ─── Stage history that began too lately (DECISIONS.md 886) ──────────────────
+
+describe("stage history that began too lately is said as such (decision 886)", () => {
+  /**
+   * 20 deals, 2 of them won, whose stage history is the org's only one: each made and entering every stage from
+   * 09:00 UTC (01:00 on the check's own day, so before the run) `daysBefore` days before the run's day, and
+   * closing `hours` later. On the check's day 10 hours: a lag of 1 day; the day before and two days before, 25 hours: 2 days.
+   */
+  const planted = (daysBefore: number, hours: number): Spec[] =>
+    deals(20, USUAL, 2).map((d, i) => {
+      const at = Date.parse(`2026-10-${31 - daysBefore}T${daysBefore === 0 ? "01" : "09"}:00:00Z`) + i * 60_000;
+      return { ...d, at, enter: USUAL.map((_, k) => at + k * 1000), closedAt: at + hours * 3_600_000 };
+    });
+  const PLANTS: Array<[string, Spec[], string | null]> = [
+    ["on the check's own day", planted(0, 10), "Stage history begins on 31 October 2026, so no deal has yet had the 1 day deals here take to close. Later checks will measure deals from that day."],
+    ["the day before", planted(1, 25), "Stage history begins on 30 October 2026, so no deal has yet had the 2 days deals here take to close. Later checks will measure deals from that day."],
+    // Two days before, with a lag of 2: the period is that one day, so the deals in it are counted, and too few were won.
+    ["the lag's 2 days before", planted(2, 25), null],
+  ];
+  const OLD = "No open stage could be tested: none with a probability set had enough deals that reached it and have since closed, with 5 won and 5 lost.";
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const datesIn = (text: string): string[] =>
+    [...text.matchAll(/\b(\d{1,2}) (January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})\b/g)].map(([, d, m, y]) => `${y}-${String(MONTHS.indexOf(m!) + 1).padStart(2, "0")}-${d!.padStart(2, "0")}`);
+
+  for (const [name, specs, said] of PLANTS) {
+    test(`history that begins ${name}: ${said ? "said as such, and nothing else" : "the period is counted, and the old reason is said where it is true"}`, () => {
+      const output = analyseExtracts(extractsOf(specs), { calibration, modules: [historicPipelineModule] });
+      const f = output.insights.find((x) => x.ruleId === PROBABILITY_RULE)!;
+      const metric = output.insightMetrics.find((m) => m.id === PROBABILITY_METRIC)!;
+      assert.equal(f.status, "not_measurable");
+      const reason = f.notMeasurableReason!;
+      assert.equal(metric.status === "not_measurable" ? metric.reason : null, reason);
+      if (said) {
+        assert.equal(reason, said);
+        assert.equal(notMeasurableKind(reason), "too_little_data");
+        assert.equal(f.notMeasurableKind, "too_little_data");
+        // No count of won or lost, and no claim about slowness.
+        assert.ok(!/won|lost|so long/.test(reason), reason);
+        // The day and the lag are named for the strict check, with the sentence that writes them.
+        const lag = Number(/had the (\d+) days? /.exec(said)![1]);
+        const day = datesIn(said)[0]!.replaceAll("-", "");
+        // Named where the reason is first made, the metric's build, which the rule's finding shares (loadProbabilities).
+        assert.deepEqual([output.named?.[PROBABILITY_METRIC]?.["historyStart@date"], output.named?.[PROBABILITY_METRIC]?.["lagDays@day"]], [Number(day), lag]);
+      } else {
+        assert.equal(reason, OLD);
+      }
+      for (const d of datesIn(reason)) assert.ok(d <= "2026-10-31", `${d} in: ${reason}`);
+      // As the documents' pass would print it, were it printed: unchanged (no document carries it, 703, 706).
+      assert.equal(plainWords(reason), reason);
+      console.log(`${name}: ${reason}`);
+    });
+  }
 });

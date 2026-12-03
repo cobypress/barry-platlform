@@ -465,7 +465,7 @@ export const PATH_FIGURES = [
 /** Why no path insight is said, as a code (DECISIONS.md 758); `other` when the engine's reason is one this list doesn't know. */
 export const PATHS_NOT_STATED = [
   "no_gap_found", "nothing_to_compare", "too_few_won_and_lost", "too_many_open", "too_slow_to_close",
-  "deals_not_read", "stages_not_mapped", "history_not_tracked", "too_few_closed", "every_path_different", "no_usual_path", "too_few_won", "other",
+  "deals_not_read", "stages_not_mapped", "history_not_tracked", "too_few_closed", "every_path_different", "no_usual_path", "too_few_won", "history_too_recent", "other",
 ] as const;
 
 /**
@@ -544,7 +544,7 @@ export const PROBABILITY_FIGURES = ["probability", "reachedInPeriod", "open", "w
 /** Why no stage is said, as a code (DECISIONS.md 845); `other` when the engine's reason is one this list doesn't know. */
 export const PROBABILITY_NOT_STATED = [
   "none_out_of_line", "deals_not_read", "settings_not_read", "probability_refused", "stages_not_mapped", "history_not_tracked",
-  "too_few_closed", "no_probability_set", "too_many_open", "too_few_won_and_lost", "other",
+  "too_few_closed", "no_probability_set", "too_many_open", "too_few_won_and_lost", "history_too_recent", "other",
 ] as const;
 
 /**

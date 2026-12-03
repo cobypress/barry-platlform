@@ -95,13 +95,27 @@ export function figuresOf(f: Finding): Figure[] | undefined {
   return own.length === list.length && own.every((n, i) => n === list[i]!.value) ? all : undefined;
 }
 
+/** The engine's sentence for stage history that began too lately (reached.ts historyTooRecentSaid, DECISIONS.md 886), and the day it says. */
+const HISTORY_TOO_RECENT = /Stage history begins on (\d{1,2} (?:January|February|March|April|May|June|July|August|September|October|November|December) \d{4}), so no deal has yet had the \d+ days? deals here take to close\. Later checks will measure deals from that day\./;
+export const HISTORY_TOO_RECENT_START = new RegExp(`^${HISTORY_TOO_RECENT.source}`);
+
+/**
+ * The unlock line for it, with the one figure its reason already says: the day
+ * the history begins, which is never after the check's own (876, 886).
+ */
+export function historyTooRecentUnlock(reason: string): string | undefined {
+  const day = HISTORY_TOO_RECENT.exec(reason)?.[1];
+  return day ? `We need stage history that goes back further than the time deals take to close; it begins on ${day}.` : undefined;
+}
+
 /** Why nothing is said, read from the engine's own sentence (insights.ts and variants.ts): its kind, or `other`. */
 export function notStatedKind(text: string): NotStatedKind {
   if (/^We couldn't tell whether skipping a stage or being sent back went with winning more or less often\./.test(text)) return "no_gap_found";
   if (/^No deal skipped a stage of the usual path or was sent back to an earlier stage/.test(text)) return "nothing_to_compare";
   if (/^No skipped stage or move back had enough won and lost deals on both sides/.test(text)) return "too_few_won_and_lost";
   if (/^We couldn't compare any skipped stage or move back\./.test(text)) {
-    // Each reason said once, the slowest first, as the rule writes them.
+    // Each reason said once, the slowest first, as the rule writes them; history that began too lately before all (886).
+    if (HISTORY_TOO_RECENT.test(text)) return "history_too_recent";
     if (/ took so long to close that none made since .+ has had time to, so none could be counted yet\./.test(text)) return "too_slow_to_close";
     if (/, too many are still open\./.test(text)) return "too_many_open";
     return "too_few_won_and_lost";
@@ -138,6 +152,7 @@ const UNLOCK_LINES: Partial<Record<NotStatedKind, string>> = {
 export function unlockOf(kind: NotStatedKind, reason: string): string | undefined {
   const line = UNLOCK_LINES[kind];
   if (line) return line;
+  if (kind === "history_too_recent") return historyTooRecentUnlock(reason);
   const m = /^(?:(\d+) (?:closed|won) deals with stage history|There are no (?:closed|won) deals with stage history, which) is below (?:the calibrated|our) minimum of (\d+)\./.exec(reason);
   if (!m) return undefined;
   // No digit is "There are no ... deals": a count of 0.

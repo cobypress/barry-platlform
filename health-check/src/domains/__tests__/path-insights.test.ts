@@ -13,6 +13,7 @@ import { buildReport } from "../../narrative/sections.ts";
 import { executiveHtml } from "../../render/executive.ts";
 import { fullReportHtml } from "../../render/full-report.ts";
 import { onePagerHtml } from "../../render/one-pager.ts";
+import { plainWords } from "../../render/format.ts";
 import { loadRun } from "../../render/render-run.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { AS_OF } from "../../testing/synthetic-org.ts";
@@ -733,4 +734,46 @@ describe("a consultant-led run's documents leave the insights out, and are what 
     assert.equal(fullReportHtml(withThem, loaded.pseudonyms), fullReportHtml(without, loaded.pseudonyms));
     assert.equal(onePagerHtml(withThem, loaded.pseudonyms), onePagerHtml(without, loaded.pseudonyms));
   });
+});
+
+// ─── Stage history that began too lately (DECISIONS.md 886) ──────────────────
+
+describe("stage history that began too lately is said as such (decision 886)", () => {
+  /**
+   * 60 deals through the usual path and 8 that skipped Discovery, 34 of them won, the org's only stage history:
+   * each made from `start`, 10 seconds apart, and closed `hours` later. From 01:00 UTC on the check's own day,
+   * 10 hours: a lag of 1 day; from 09:00 the day before or two days before, 25 hours: 2 days.
+   */
+  const planted = (start: string, hours: number): Spec[] =>
+    [...deals(60, USUAL, 30, 60), ...deals(8, SKIPS_DISCOVERY, 4, 60)].map((d, i) => ({ ...d, createdAt: Date.parse(start) + i * 10_000, days: hours / 24 }));
+  const PLANTS: Array<[string, Spec[], string | null]> = [
+    ["on the check's own day", planted("2026-10-31T01:00:00Z", 10), "We couldn't compare any skipped stage or move back. Stage history begins on 31 October 2026, so no deal has yet had the 1 day deals here take to close. Later checks will measure deals from that day."],
+    ["the day before", planted("2026-10-30T09:00:00Z", 25), "We couldn't compare any skipped stage or move back. Stage history begins on 30 October 2026, so no deal has yet had the 2 days deals here take to close. Later checks will measure deals from that day."],
+    // Two days before, with a lag of 2: the period is that one day, so its deals are compared, and too few were won and lost.
+    ["the lag's 2 days before", planted("2026-10-29T09:00:00Z", 25), "No skipped stage or move back had enough won and lost deals on both sides, among deals that reached the same point, to compare."],
+  ];
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const datesIn = (text: string): string[] =>
+    [...text.matchAll(/\b(\d{1,2}) (January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})\b/g)].map(([, d, m, y]) => `${y}-${String(MONTHS.indexOf(m!) + 1).padStart(2, "0")}-${d!.padStart(2, "0")}`);
+
+  for (const [name, specs, said] of PLANTS) {
+    test(`history that begins ${name}: said as it is, and never as deals too slow to close`, () => {
+      const output = analyseExtracts(extractsOf(specs), { calibration, modules: [historicPipelineModule] });
+      const f = output.insights.find((x) => x.ruleId === RULE)!;
+      assert.equal(f.status, "passed");
+      assert.equal(f.summary, said);
+      // No count of won or lost and no claim about slowness, for this cause.
+      assert.ok(!/took so long to close/.test(f.summary), f.summary);
+      if (/^Stage history begins/.test(f.summary.replace(/^We couldn't compare any skipped stage or move back\. /, ""))) {
+        assert.ok(!/won|lost/.test(f.summary), f.summary);
+        // The day and the lag are named for the strict check, by the rule that writes them.
+        const lag = Number(/had the (\d+) days? /.exec(f.summary)![1]);
+        assert.deepEqual([output.named?.[f.id]?.["historyStart@date"], output.named?.[f.id]?.["lagDays@day"]], [Number(datesIn(f.summary)[0]!.replaceAll("-", "")), lag]);
+      }
+      for (const d of datesIn(f.summary)) assert.ok(d <= "2026-10-31", `${d} in: ${f.summary}`);
+      // As the documents' pass would print it, were it printed: unchanged (no document carries it, 703, 706).
+      assert.equal(plainWords(f.summary), f.summary);
+      console.log(`${name}: ${f.summary}`);
+    });
+  }
 });

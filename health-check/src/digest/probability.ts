@@ -2,7 +2,7 @@ import { said, spansIfCurrent, type MarkedSentence } from "../engine/org-words.t
 import type { BuiltReport } from "../narrative/sections.ts";
 import { DigestProbability, NAMED_PEOPLE_SENTENCE, PROBABILITY_NOT_STATED, type DigestProbabilityStage, type PROBABILITY_FIGURES, type SentenceOrgWords } from "../schemas/digest.ts";
 import { checkedByCode, type Finding } from "../schemas/index.ts";
-import { saidNumbers } from "./paths.ts";
+import { HISTORY_TOO_RECENT_START, historyTooRecentUnlock, saidNumbers } from "./paths.ts";
 
 // The digest's `probability` block (DECISIONS.md 845): each stage's probability
 // in Salesforce against how often the deals that reached it were won (706),
@@ -137,6 +137,7 @@ export function notStatedKind(text: string): NotStatedKind {
   if (/^None of the open stages your closed deals reached has a probability set in Salesforce\./.test(text)) return "no_probability_set";
   if (/^No open stage could be tested: too many of the deals that reached /.test(text)) return "too_many_open";
   if (/^No open stage could be tested: none with a probability set had enough deals that reached it and have since closed, with \d+ won and \d+ lost\./.test(text)) return "too_few_won_and_lost";
+  if (HISTORY_TOO_RECENT_START.test(text)) return "history_too_recent";
   return "other";
 }
 
@@ -156,6 +157,7 @@ const UNLOCK_LINES: Partial<Record<NotStatedKind, string>> = {
 export function unlockOf(kind: NotStatedKind, reason: string): string | undefined {
   const line = UNLOCK_LINES[kind];
   if (line) return line;
+  if (kind === "history_too_recent") return historyTooRecentUnlock(reason);
   if (kind !== "too_few_closed") return undefined;
   const m = /^(?:(\d+) closed deals (?:created since your stage history starts|with stage history)|There are no closed deals (?:created since your stage history starts|with stage history), which) is below (?:the calibrated|our) minimum of (\d+)\./.exec(reason);
   if (!m) return undefined;

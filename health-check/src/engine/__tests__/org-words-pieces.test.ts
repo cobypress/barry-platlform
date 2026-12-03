@@ -1518,7 +1518,10 @@ const SIGNED_OFF: string[] = [
   "src/domains/historic-pipeline/paths/insights.ts: within(c)",
   // Decision 712: the period and the deals in it, said first (whoSaid), and what kept comparisons from being tested (untestedSaid).
   "src/domains/historic-pipeline/paths/insights.ts: between",
-  'src/domains/historic-pipeline/paths/insights.ts: daySaid(all.find((s) => s.untested === "no period")!.period.start)',
+  "src/domains/historic-pipeline/paths/insights.ts: daySaid(slow[0]!.period.start)",
+  // Decision 886: stage history that began too lately, said by the helper both rules share (reached.ts historyTooRecentSaid, typed Said).
+  "src/domains/historic-pipeline/paths/insights.ts: historyTooRecentSaid(recent[0]!.period.start, Math.min(...recent.map((s) => s.period.lagDays!)))",
+  "src/domains/historic-pipeline/paths/insights.ts: recentSaid",
   "src/domains/historic-pipeline/paths/insights.ts: fewSaid",
   "src/domains/historic-pipeline/paths/insights.ts: lateSaid",
   "src/domains/historic-pipeline/paths/insights.ts: openSaid",
@@ -1579,6 +1582,9 @@ const SIGNED_OFF: string[] = [
   "src/domains/historic-pipeline/reached.ts: Number(day.slice(8, 10))",
   "src/domains/historic-pipeline/probability/index.ts: daySaid(s.to!)",
   "src/domains/historic-pipeline/reached.ts: monthOf(day)",
+  // Decision 886: the day stage history begins (a day of ours, daySaid) and the lag in days (plural, our noun).
+  "src/domains/historic-pipeline/reached.ts: daySaid(start)",
+  'src/domains/historic-pipeline/reached.ts: plural(lagDays, "day")',
   // Review round 2: the bounds, the parts, the period's days and the reasons a stage wasn't tested.
   "src/domains/historic-pipeline/probability/index.ts: MIN_EACH_OUTCOME",
   "src/domains/historic-pipeline/probability/index.ts: MIN_EACH_OUTCOME",

@@ -4,6 +4,7 @@ import { PROBABILITY_FIELD } from "../../extract/opportunities.ts";
 import type { Sourced } from "../../extract/types.ts";
 import { historicPipelineModule } from "../../domains/historic-pipeline/index.ts";
 import { PROBABILITY_RULE } from "../../domains/historic-pipeline/probability/index.ts";
+import type { NamedValues } from "../../engine/named.ts";
 import type { Calibration, Finding } from "../../schemas/index.ts";
 import { analyseExtracts, clone, loadExtracts, runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers, loadCalibration } from "../../testing/replay.ts";
@@ -81,6 +82,11 @@ function extractsOf(specs: Spec[], options: Options): Map<string, unknown> {
 
 /** The rule's one finding on these deals, as the engine made it, marks and all. */
 export function probabilityFinding(specs: Spec[], options: Options = {}): Finding {
+  return probabilityAnalysis(specs, options).finding;
+}
+
+/** The same, with the values its analysis named for the strict check (DECISIONS.md 768). */
+export function probabilityAnalysis(specs: Spec[], options: Options = {}): { finding: Finding; named: NamedValues } {
   const r = options.rename;
   const named = (n: string): string => (r && n === r[0] ? r[1] : n);
   const c = options.calibration ?? small;
@@ -89,5 +95,5 @@ export function probabilityFinding(specs: Spec[], options: Options = {}): Findin
   const output = analyseExtracts(extractsOf(renamed, options), { calibration, modules: [historicPipelineModule] });
   const ours = output.insights.filter((f) => f.ruleId === PROBABILITY_RULE);
   assert.equal(ours.length, 1);
-  return ours[0]!;
+  return { finding: ours[0]!, named: output.named ?? {} };
 }

@@ -1,5 +1,6 @@
+import { named } from "../../engine/named.ts";
 import { said, type Said } from "../../engine/org-words.ts";
-import type { RuleContext } from "../../engine/rule.ts";
+import { plural, type RuleContext } from "../../engine/rule.ts";
 import { localDay, zoneOf } from "../time-zone.ts";
 import type { Deal, PipelineData } from "./cohort.ts";
 import { hasOpenStage, quantile } from "./metrics.ts";
@@ -85,6 +86,13 @@ export type Period = {
   leftOut: number;
   /** The day the period would start: the window's start, or the stage history's if later. */
   start: string;
+  /**
+   * No period only because the stage history starts after the day it would end:
+   * the window alone would have one, and the history began no later than the
+   * check's own day (DECISIONS.md 886). Said with `historyTooRecentSaid`, never
+   * as deals too slow to close or too few won and lost.
+   */
+  historyTooRecent: boolean;
 };
 
 /**
@@ -110,7 +118,8 @@ export function periodOf(ctx: Ctx, deals: CohortDeal[], stage: string, by: "reac
   const closed = cohort.filter((d) => !d.open);
   const open = cohort.length - closed.length;
   const leftOut = history.before.filter((d) => reached(d, stage) && inside(d)).length;
-  return { stage, lagDays, from, to, cohort, closed, open, tooOpen: cohort.length > 0 && open > OPEN_SHARE * cohort.length, dayOf, leftOut, start };
+  const historyTooRecent = from === null && to !== null && history.start !== null && history.start > to && to >= ctx.window.from && history.start <= localDay(ctx.now, zone);
+  return { stage, lagDays, from, to, cohort, closed, open, tooOpen: cohort.length > 0 && open > OPEN_SHARE * cohort.length, dayOf, leftOut, start, historyTooRecent };
 }
 
 const MONTHS: ReadonlyArray<() => Said> = [
@@ -121,3 +130,11 @@ const monthOf = (day: string): Said => MONTHS[Number(day.slice(5, 7)) - 1]!();
 
 /** A calendar day in full, as "21 September 2026", so the period is one the customer can check. */
 export const daySaid = (day: string): Said => said`${Number(day.slice(8, 10))} ${monthOf(day)} ${Number(day.slice(0, 4))}`;
+
+/**
+ * Why there is no period when the stage history began too lately (DECISIONS.md
+ * 886): the day it begins, never after the check's own, and the lag, the
+ * shortest of the stages it holds back, so it is true of each of them.
+ */
+export const historyTooRecentSaid = (start: string, lagDays: number): Said =>
+  named(said`Stage history begins on ${daySaid(start)}, so no deal has yet had the ${plural(lagDays, "day")} deals here take to close. Later checks will measure deals from that day.`, { historyStart: [start, "date"], lagDays: [lagDays, "day"] });
