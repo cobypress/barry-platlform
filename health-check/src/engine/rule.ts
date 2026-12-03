@@ -182,34 +182,44 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 /**
+ * A sentence of said's with our own words written into its fixed text, as a
+ * template literal holds them, and only numbers put in (DECISIONS.md 882). A
+ * word put in as a value is looked up among the org's words, so an org whose
+ * value is spelled "leads" would have our noun marked as its own; fixed text is
+ * never looked up. Said records it in the open ledger, so a sentence that quotes
+ * it takes its marks from there, none, whatever the org's store holds.
+ */
+function saidFixed(parts: readonly string[], ...numbers: number[]): Said {
+  const strings = Object.assign([...parts], { raw: [...parts] }) as unknown as TemplateStringsArray;
+  return said(strings, ...numbers);
+}
+
+/**
  * "12 leads is below the calibrated minimum of 30", or at 0 "There are no leads,
  * which is below the calibrated minimum of 30" (DECISIONS.md 879). Every reader
  * of the words (the kind, scoring's thin reason, the automatic run's "our
  * minimum", the printed-words pass) matches "is below the calibrated minimum of
- * M", so the zero form keeps that phrase whole. From 1 up the text is what the
- * templates wrote before, byte for byte. `things` is literal nouns, or a sentence
- * said made, whose marks of the org's words come with it. The caller writes
- * what follows, the full stop included.
+ * M", so the zero form keeps that phrase whole. From 1 up the text and its marks
+ * are what the templates wrote before, byte for byte. `things` is literal nouns
+ * only, held to literal types as plural holds them, and written as our own text
+ * (DECISIONS.md 882). The caller writes what follows, the full stop included.
  */
 export function belowMinimum<const T extends string>(count: number, things: T & LiteralText<T>, minimum: number): Said;
-export function belowMinimum(count: number, things: Said, minimum: number): Said;
-export function belowMinimum(count: number, things: Said, minimum: number): Said {
-  return count === 0 ? said`There are no ${things}, which is below the calibrated minimum of ${minimum}` : said`${count} ${things} is below the calibrated minimum of ${minimum}`;
+export function belowMinimum(count: number, things: string, minimum: number): Said {
+  return count === 0 ? saidFixed([`There are no ${things}, which is below the calibrated minimum of `, ""], minimum) : saidFixed(["", ` ${things} is below the calibrated minimum of `, ""], count, minimum);
 }
 
 /** As belowMinimum, for a fixed minimum of ours: "12 reports is below the 20 needed", or at 0 "There are no reports, which is below the 20 needed". */
 export function belowNeeded<const T extends string>(count: number, things: T & LiteralText<T>, needed: number): Said;
-export function belowNeeded(count: number, things: Said, needed: number): Said;
-export function belowNeeded(count: number, things: Said, needed: number): Said {
-  return count === 0 ? said`There are no ${things}, which is below the ${needed} needed` : said`${count} ${things} is below the ${needed} needed`;
+export function belowNeeded(count: number, things: string, needed: number): Said {
+  return count === 0 ? saidFixed([`There are no ${things}, which is below the `, " needed"], needed) : saidFixed(["", ` ${things} is below the `, " needed"], count, needed);
 }
 
-/** "Only 3 cases", or at 0 "No cases" (DECISIONS.md 879), for a sentence that goes on as it would after either. Nouns as plural takes them. */
+/** "Only 3 cases", or at 0 "No cases" (DECISIONS.md 879), for a sentence that goes on as it would after either. Literal nouns as plural takes them, written as our own text (882). */
 export function onlyCount<const O extends string>(n: number, one: O & LiteralText<O>): Said;
 export function onlyCount<const O extends string, const M extends string>(n: number, one: O & LiteralText<O>, many: M & LiteralText<M>): Said;
-export function onlyCount(n: number, one: string, many = `${one}s`): string {
-  // Literal nouns only, as plural's overloads hold them: the only words here are ours.
-  return eng(n === 0 ? `No ${many}` : `Only ${n} ${n === 1 ? one : many}`);
+export function onlyCount(n: number, one: string, many = `${one}s`): Said {
+  return n === 0 ? saidFixed([`No ${many}`]) : saidFixed(["Only ", ` ${n === 1 ? one : many}`], n);
 }
 
 /** A pct with one decimal place, for text. The exact figure stays in `facts`. */

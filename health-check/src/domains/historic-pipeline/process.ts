@@ -171,7 +171,7 @@ function backwards(ctx: Ctx, data: Ready, p: Process): Metric {
 function commonPath(ctx: Ctx, data: Ready, p: Process, deals: Deal[], d: Definition, noun: "won deals" | "lost and no decision deals"): Metric {
   const definition = base(ctx, data, d);
   const { minSample } = ctx.calibration;
-  if (deals.length < minSample) return notMeasurable(definition, named(said`${belowMinimum(deals.length, said`${noun} with stage history`, minSample)}.`, { deals: deals.length, minSample }));
+  if (deals.length < minSample) return notMeasurable(definition, named(said`${belowMinimum(deals.length, `${noun} with stage history`, minSample)}.`, { deals: deals.length, minSample }));
   const counts = new Map<string, number>();
   for (const deal of deals) {
     const key = p.paths.get(deal.Id)!.join(" > ");

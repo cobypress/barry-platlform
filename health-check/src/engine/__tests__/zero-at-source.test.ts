@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { belowMinimum, belowNeeded, onlyCount, plural } from "../rule.ts";
-import { org, orgWordsOf, said, withOrgWords, type Said } from "../org-words.ts";
+import { org, orgWordsOf, orgWordsStore, said, withOrgWords, withRunOrgWords, type Said } from "../org-words.ts";
+import { daySaid } from "../../domains/historic-pipeline/reached.ts";
+import { thinBoth } from "../../domains/activity/index.ts";
 import { notMeasurableKind } from "../not-measurable.ts";
 import { rewordText } from "../automatic-words.ts";
 import { THIN_REASON } from "../../domains/scoring.ts";
@@ -24,13 +26,23 @@ const DAY = "1 March 2026";
 const ROOT = join(import.meta.dirname, "../../..");
 
 /** Each call site, by file, the things as the source writes them, and what follows as the source writes it (a day put in shown as <day>). */
-type Site = { file: string; things: string; tail: string; values: Record<string, string>; digest?: "probability" | "paths" };
+type Site = {
+  file: string;
+  things: string;
+  tail: string;
+  values: Record<string, string>;
+  digest?: "probability" | "paths";
+  /** Where the template before 879 put part of the things in as a value, not fixed text: that part, for a thing. */
+  oldPiece?: (things: string) => string;
+  /** The template before 879 was a plain string, not a sentence said made (a series point's reason). */
+  oldPlain?: true;
+};
 
 // `values`: each thing the site can count, and the whole sentence at 0 with a minimum of 30, read aloud.
 const SITES: Site[] = [
   { file: "activity/index.ts", things: '"events in the comparison months"', tail: ".", values: { "events in the comparison months": "There are no events in the comparison months, which is below the calibrated minimum of 30." } },
   { file: "activity/index.ts", things: '"events"', tail: "", values: { events: "There are no events, which is below the calibrated minimum of 30" } },
-  { file: "activity/index.ts", things: "said`${category} deals`", tail: ".", values: { "won deals": "There are no won deals, which is below the calibrated minimum of 30.", "lost deals": "There are no lost deals, which is below the calibrated minimum of 30." } },
+  { file: "activity/index.ts", things: "`${category} deals`", tail: ".", oldPiece: (t) => t.split(" ")[0]!, values: { "won deals": "There are no won deals, which is below the calibrated minimum of 30.", "lost deals": "There are no lost deals, which is below the calibrated minimum of 30." } },
   { file: "current-pipeline/index.ts", things: '"open deals with stage history"', tail: ".", values: { "open deals with stage history": "There are no open deals with stage history, which is below the calibrated minimum of 30." } },
   { file: "current-pipeline/outlook.ts", things: '"open deals"', tail: ".", values: { "open deals": "There are no open deals, which is below the calibrated minimum of 30." } },
   { file: "current-pipeline/outlook.ts", things: '"won deals with stage history"', tail: ", so we can't say how late close dates run.", values: { "won deals with stage history": "There are no won deals with stage history, which is below the calibrated minimum of 30, so we can't say how late close dates run." } },
@@ -38,6 +50,7 @@ const SITES: Site[] = [
     file: "historic-pipeline/deep-dive.ts",
     things: "noun",
     tail: ".",
+    oldPiece: (t) => t,
     values: {
       "closed deals with stage history": "There are no closed deals with stage history, which is below the calibrated minimum of 30.",
       "won deals": "There are no won deals, which is below the calibrated minimum of 30.",
@@ -49,6 +62,7 @@ const SITES: Site[] = [
     file: "historic-pipeline/deep-dive.ts",
     things: "noun",
     tail: "",
+    oldPlain: true,
     values: {
       "won and lost deals": "There are no won and lost deals, which is below the calibrated minimum of 30",
       "won deals with an amount": "There are no won deals with an amount, which is below the calibrated minimum of 30",
@@ -59,7 +73,7 @@ const SITES: Site[] = [
   { file: "historic-pipeline/drivers.ts", things: '"won and lost deals with stage history"', tail: ".", values: { "won and lost deals with stage history": "There are no won and lost deals with stage history, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/metrics.ts", things: '"closed deals"', tail: ".", values: { "closed deals": "There are no closed deals, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/metrics.ts", things: '"closed deals with stage history"', tail: ".", values: { "closed deals with stage history": "There are no closed deals with stage history, which is below the calibrated minimum of 30." } },
-  { file: "historic-pipeline/metrics.ts", things: "said`${outcome} deals`", tail: ".", values: { "won deals": "There are no won deals, which is below the calibrated minimum of 30.", "lost deals": "There are no lost deals, which is below the calibrated minimum of 30." } },
+  { file: "historic-pipeline/metrics.ts", things: "`${outcome} deals`", tail: ".", oldPiece: (t) => t.split(" ")[0]!, values: { "won deals": "There are no won deals, which is below the calibrated minimum of 30.", "lost deals": "There are no lost deals, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/metrics.ts", things: '"closed deals with history"', tail: ".", values: { "closed deals with history": "There are no closed deals with history, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/metrics.ts", things: '"slipped deals"', tail: ".", values: { "slipped deals": "There are no slipped deals, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/paths/variants.ts", things: '"closed deals with stage history"', tail: ".", values: { "closed deals with stage history": "There are no closed deals with stage history, which is below the calibrated minimum of 30." }, digest: "paths" },
@@ -69,7 +83,7 @@ const SITES: Site[] = [
   { file: "historic-pipeline/process.ts", things: '"closed deals with stage history"', tail: ".", values: { "closed deals with stage history": "There are no closed deals with stage history, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/process.ts", things: '"won deals with stage history"', tail: ".", values: { "won deals with stage history": "There are no won deals with stage history, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/process.ts", things: '"won deals with stage history"', tail: ".", values: { "won deals with stage history": "There are no won deals with stage history, which is below the calibrated minimum of 30." } },
-  { file: "historic-pipeline/process.ts", things: "said`${noun} with stage history`", tail: ".", values: { "won deals with stage history": "There are no won deals with stage history, which is below the calibrated minimum of 30.", "lost and no decision deals with stage history": "There are no lost and no decision deals with stage history, which is below the calibrated minimum of 30." } },
+  { file: "historic-pipeline/process.ts", things: "`${noun} with stage history`", tail: ".", oldPiece: (t) => t.replace(" with stage history", ""), values: { "won deals with stage history": "There are no won deals with stage history, which is below the calibrated minimum of 30.", "lost and no decision deals with stage history": "There are no lost and no decision deals with stage history, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/process.ts", things: '"lost and no decision deals with stage history"', tail: ".", values: { "lost and no decision deals with stage history": "There are no lost and no decision deals with stage history, which is below the calibrated minimum of 30." } },
   { file: "lead-funnel/index.ts", things: '"leads old enough to judge"', tail: ".", values: { "leads old enough to judge": "There are no leads old enough to judge, which is below the calibrated minimum of 30." } },
   { file: "lead-funnel/index.ts", things: '"leads with a response"', tail: ". The earliest lead status change we found is on <day>, so leads made before then are left out.", values: { "leads with a response": "There are no leads with a response, which is below the calibrated minimum of 30. The earliest lead status change we found is on 1 March 2026, so leads made before then are left out." } },
@@ -81,20 +95,54 @@ const SITES: Site[] = [
   { file: "lead-funnel/journey.ts", things: '"leads made early enough to judge"', tail: ".", values: { "leads made early enough to judge": "There are no leads made early enough to judge, which is below the calibrated minimum of 30." } },
   { file: "lead-funnel/journey.ts", things: '"won deals from leads"', tail: ".", values: { "won deals from leads": "There are no won deals from leads, which is below the calibrated minimum of 30." } },
   { file: "revenue-opportunities/index.ts", things: '"won deals with amounts"', tail: ", so there's no typical deal to size this from.", values: { "won deals with amounts": "There are no won deals with amounts, which is below the calibrated minimum of 30, so there's no typical deal to size this from." } },
-  { file: "service/paths.ts", things: "said`closed cases made since ${daySaid(start)}`", tail: ".", values: { "closed cases made since 1 March 2026": "There are no closed cases made since 1 March 2026, which is below the calibrated minimum of 30." } },
 ];
 
 /** The templates' own words before 879, for any count. */
 const before = (n: number, things: string, tail: string): string => `${n} ${things} is below the calibrated minimum of ${MIN}${tail}`;
 const concrete = (tail: string): string => tail.replace("<day>", DAY);
 
+type Made = { text: string; marks: ReturnType<typeof orgWordsOf> };
+
 /** Text and marks, each made in an analysis of its own, as a rule makes them. */
-function made(make: () => string): { text: string; marks: ReturnType<typeof orgWordsOf> } {
+function made(make: () => string): Made {
   return withOrgWords(() => {
     const text = make();
     return { text, marks: orgWordsOf(text) };
   });
 }
+
+/**
+ * The same, in a health check of its own whose org has a value spelled exactly
+ * `taint`, made in the same analysis first (DECISIONS.md 882): what the review
+ * did to show a noun of ours read as the org's.
+ */
+function madeTainted(taint: string, make: () => string): Made {
+  return withRunOrgWords(() =>
+    withOrgWords(() => {
+      said`${org(taint)}`;
+      const text = make();
+      return { text, marks: orgWordsOf(text) };
+    }),
+  );
+}
+
+/** said as a template literal with these fixed parts calls it: what the source's templates compile to. */
+function fixed(parts: readonly string[], ...pieces: Array<number | Said>): Said {
+  return said(Object.assign([...parts], { raw: [...parts] }) as unknown as TemplateStringsArray, ...pieces);
+}
+
+/** A site's sentence before 879, made as its template made it: the noun fixed text, or the part it put in as a value. */
+function oldOf(site: Site, things: string, n: number, tail: string): string {
+  if (site.oldPlain) return before(n, things, tail);
+  if (site.oldPiece) {
+    const piece = site.oldPiece(things);
+    return fixed(["", " ", `${things.slice(piece.length)} is below the calibrated minimum of `, tail], n, piece as Said, MIN);
+  }
+  return fixed(["", ` ${things} is below the calibrated minimum of `, tail], n, MIN);
+}
+
+/** A site's sentence now, as its template makes it: the helper's clause, then what follows as fixed text. */
+const nowOf = (things: string, n: number, tail: string): string => (tail === "" ? belowMinimum(n, things as "leads", MIN) : fixed(["", tail], belowMinimum(n, things as "leads", MIN)));
 
 /** Every call of the helpers in the rules, by file, things and what follows, read from the source so a new or changed site must be listed above. */
 function sourceSites(name: "belowMinimum" | "belowNeeded"): string[] {
@@ -103,7 +151,7 @@ function sourceSites(name: "belowMinimum" | "belowNeeded"): string[] {
   const out: string[] = [];
   for (const path of files(dir)) {
     const text = readFileSync(path, "utf8");
-    for (const m of text.matchAll(new RegExp(String.raw`\b${name}\(([^,]+), ((?:"[^"]*"|said\`[^\`]*\`|\w+)), ([^)]+)\)(\}?)`, "g"))) {
+    for (const m of text.matchAll(new RegExp(String.raw`\b${name}\(([^,]+), ((?:"[^"]*"|\`[^\`]*\`|\w+)), ([^)]+)\)(\}?)`, "g"))) {
       // What follows inside the same template, up to its end; a call outside a template has none.
       const tail = m[4] === "}" ? text.slice(m.index + m[0].length, text.indexOf("`", m.index + m[0].length)).replace(/\$\{daySaid\([^)]*\)\}/g, "<day>") : "";
       out.push(`${relative(dir, path)} | ${m[2]} | ${tail}`);
@@ -122,11 +170,12 @@ test("from 1 up every changed template gives the bytes and marks it gave before"
     for (const [things, zero] of Object.entries(site.values)) {
       for (const n of [1, 2, 20]) {
         const tail = concrete(site.tail);
-        const old = made(() => said`${n} ${things as Said} is below the calibrated minimum of ${MIN}${tail as Said}`);
-        const now = made(() => said`${belowMinimum(n, things as Said, MIN)}${tail as Said}`);
+        const old = made(() => oldOf(site, things, n, tail));
+        const now = made(() => nowOf(things, n, tail));
         assert.equal(now.text, before(n, things, tail), `${site.file} ${things} ${n}`);
         assert.equal(now.text, old.text);
-        assert.deepEqual(now.marks, old.marks, `${site.file} ${things} ${n} marks`);
+        // A series point's reason was a plain string, never vouched for; said's now, and ours whole.
+        assert.deepEqual(now.marks, site.oldPlain ? [] : old.marks, `${site.file} ${things} ${n} marks`);
       }
       void zero;
     }
@@ -137,7 +186,7 @@ test("at 0 each says there are none, with the kind, the thin reason and the auto
   for (const site of SITES) {
     for (const [things, zero] of Object.entries(site.values)) {
       const tail = concrete(site.tail);
-      const now = made(() => said`${belowMinimum(0, things as Said, MIN)}${tail as Said}`);
+      const now = made(() => nowOf(things, 0, tail));
       const old = before(0, things, tail);
       assert.equal(now.text, zero, `${site.file} ${things}`);
       assert.deepEqual(now.marks, [], "ours whole");
@@ -184,14 +233,17 @@ test("the probability and paths digests read a 0 as they read it before: the sam
   assert.equal(paths.notStatedKind("There are no closed deals with stage history is below the calibrated minimum of 30."), "other");
 });
 
-test("belowMinimum keeps the org's words marked inside the things, at 0 as at any count", () => {
-  for (const n of [0, 1, 2, 20]) {
-    const now = made(() => said`${belowMinimum(n, said`deals in ${org("Stage X")}`, MIN)}.`);
-    const at = now.text.indexOf("Stage X");
-    assert.deepEqual(now.marks, [{ start: at, end: at + "Stage X".length }]);
-    if (n > 0) assert.deepEqual(now, made(() => said`${n} deals in ${org("Stage X")} is below the calibrated minimum of ${MIN}.`));
-    else assert.equal(now.text, "There are no deals in Stage X, which is below the calibrated minimum of 30.");
-  }
+test("the case paths' day, the one sentence put in the things, is written by its own two templates", () => {
+  // No helper takes a sentence any more (DECISIONS.md 882): the one site whose things hold one, the case paths' day, writes both templates itself.
+  const source = readFileSync(join(ROOT, "src/domains/service/paths.ts"), "utf8");
+  assert.ok(source.includes("const few = closedCount === 0 ? said`There are no closed cases made since ${daySaid(start)}, which is below the calibrated minimum of ${minSample}.` : said`${closedCount} closed cases made since ${daySaid(start)} is below the calibrated minimum of ${minSample}.`"));
+  const day = "2026-03-01";
+  const site = (n: number): string => (n === 0 ? said`There are no closed cases made since ${daySaid(day)}, which is below the calibrated minimum of ${MIN}.` : said`${n} closed cases made since ${daySaid(day)} is below the calibrated minimum of ${MIN}.`);
+  for (const n of [1, 2, 20]) assert.deepEqual(made(() => site(n)), { text: `${n} closed cases made since 1 March 2026 is below the calibrated minimum of 30.`, marks: [] });
+  const zero = made(() => site(0));
+  assert.deepEqual(zero, { text: "There are no closed cases made since 1 March 2026, which is below the calibrated minimum of 30.", marks: [] });
+  assert.equal(notMeasurableKind(zero.text), notMeasurableKind("0 closed cases made since 1 March 2026 is below the calibrated minimum of 30."));
+  assert.ok(THIN_REASON.test(zero.text));
 });
 
 test("belowNeeded: the reports' fixed minimum, the same at 1 up and none at 0", () => {
@@ -268,4 +320,101 @@ test("the Only templates: the old bytes and marks from 1 up, and No at 0 with th
   // The one Only pattern takes "No" for a count of 0, and nothing it didn't take before besides.
   assert.equal(notMeasurableKind("No deals in the window have a quote, and we need 30 to compare."), "too_little_data");
   assert.equal(notMeasurableKind("No deals in the window have a quote."), "unreadable");
+});
+
+// DECISIONS.md 882: the noun is our own text. With the org's store and the open ledger holding a value spelled exactly as
+// a site's noun, the marks from 1 up are the old template's under the same store: none, since the noun was fixed text.
+test("a noun the org also has as a value stays ours, at every count, as the templates had it", () => {
+  for (const site of SITES) {
+    for (const things of Object.keys(site.values)) {
+      const tail = concrete(site.tail);
+      for (const n of [1, 2, 20]) {
+        const old = madeTainted(things, () => oldOf(site, things, n, tail));
+        const now = madeTainted(things, () => nowOf(things, n, tail));
+        assert.equal(now.text, old.text);
+        assert.deepEqual(now.marks, [], `${site.file} ${things} ${n}`);
+        // Equal to before, but where the old template put the whole noun in as a value (deep-dive's thinReason), which
+        // marked our noun as the org's, the fault 882 names, or was a plain string, never vouched for.
+        if (!site.oldPlain && !(site.oldPiece && site.oldPiece(things) === things)) assert.deepEqual(now.marks, old.marks, `${site.file} ${things} ${n}`);
+      }
+      assert.deepEqual(madeTainted(things, () => nowOf(things, 0, tail)).marks, []);
+    }
+  }
+  for (const n of [0, 1, 2, 20]) assert.deepEqual(madeTainted("reports", () => belowNeeded(n, "reports", 20)).marks, []);
+  for (const o of ONLY) {
+    for (const n of [1, 2, 20]) {
+      const noun = /^Only \d+ (.+?) (?:came|are|is|in)\b/.exec(o.now(n))![1]!;
+      const [old, now] = [madeTainted(noun, () => o.old(n)), madeTainted(noun, () => o.now(n))];
+      assert.equal(now.text, old.text);
+      assert.deepEqual(now.marks, old.marks, `${o.file} ${n}`);
+    }
+    const noun = /^Only 2 (.+?) (?:came|are|in)\b/.exec(o.now(2))![1]!;
+    assert.deepEqual(madeTainted(noun, () => o.now(0)).marks, []);
+    // An org value spelled as the whole put-in part ("No cases" now, "0 cases" before, plural's): before, our words were
+    // marked as the org's; now the sentence is unknown and held for a person, the safe side.
+    assert.notDeepEqual(madeTainted(`0 ${noun}`, () => o.old(0)).marks, []);
+    assert.equal(madeTainted(`No ${noun}`, () => o.now(0)).marks, null);
+  }
+});
+
+test("with the org's store full, a sentence known before is known now, with the same marks", () => {
+  withRunOrgWords(() => {
+    for (let i = 0; i <= orgWordsStore().limit; i++) said`${org(`value ${i}`)}`;
+    assert.equal(orgWordsStore().full, true);
+    for (const site of SITES) {
+      for (const things of Object.keys(site.values)) {
+        const tail = concrete(site.tail);
+        for (const n of [0, 1, 2, 20]) {
+          const now = made(() => nowOf(things, n, tail));
+          assert.deepEqual(now.marks, [], `full: ${site.file} ${things} ${n}`);
+          if (n > 0 && !site.oldPlain) {
+            const old = made(() => oldOf(site, things, n, tail));
+            if (old.marks) assert.deepEqual(now.marks, old.marks);
+          }
+        }
+      }
+    }
+    // The Only templates: known wherever they were known, and the two whose only value put in was plural's text, unknown
+    // before, are known now. The other three put in a verb ("is", "were", "have") and stay unknown, as before.
+    let known = 0;
+    for (const o of ONLY) {
+      for (const n of [1, 2, 20]) {
+        const [old, now] = [made(() => o.old(n)), made(() => o.now(n))];
+        if (old.marks) assert.deepEqual(now.marks, old.marks);
+        if (now.marks) known++;
+        assert.equal(old.marks, null);
+      }
+    }
+    assert.equal(known, 6);
+  });
+});
+
+// DECISIONS.md 882: activity/index.ts's two counts, a side that is 0 read as "no".
+test("won against lost: from 1 up as before, and a side that is 0 says no", () => {
+  const source = readFileSync(join(ROOT, "src/domains/activity/index.ts"), "utf8");
+  assert.ok(source.includes("reason: named(thinBoth(won.length, lost.length, minSample), { won: won.length, lost: lost.length, minSample })"));
+  const old = (won: number, lost: number): string => said`${won} won and ${lost} lost deals is below the calibrated minimum of ${20} each.`;
+  for (const [won, lost] of [[1, 1], [2, 25], [25, 2], [20, 19], [1, 20]] as const) {
+    const [was, now] = [made(() => old(won, lost)), made(() => thinBoth(won, lost, 20))];
+    assert.equal(now.text, was.text);
+    assert.deepEqual(now.marks, was.marks);
+    assert.deepEqual(madeTainted("won", () => thinBoth(won, lost, 20)), madeTainted("won", () => old(won, lost)));
+  }
+  const zeros: Array<[number, number, string, string]> = [
+    [0, 12, "No won and 12 lost deals is below the calibrated minimum of 20 each.", "No won and 12 lost deals is fewer than the 20 we need for a reliable figure each."],
+    [12, 0, "12 won and no lost deals is below the calibrated minimum of 20 each.", "12 won and no lost deals is fewer than the 20 we need for a reliable figure each."],
+    [0, 0, "No won and no lost deals is below the calibrated minimum of 20 each.", "No won and no lost deals is fewer than the 20 we need for a reliable figure each."],
+  ];
+  for (const [won, lost, text, printed] of zeros) {
+    const now = made(() => thinBoth(won, lost, 20));
+    assert.deepEqual(now, { text, marks: [] });
+    assert.deepEqual(madeTainted("No", () => thinBoth(won, lost, 20)).marks, []);
+    const was = `${won} won and ${lost} lost deals is below the calibrated minimum of 20 each.`;
+    assert.equal(notMeasurableKind(text), notMeasurableKind(was));
+    assert.equal(notMeasurableKind(text), "too_little_data");
+    assert.ok(THIN_REASON.test(text));
+    assert.equal(rewordText(text), text.replace("the calibrated minimum", "our minimum"));
+    assert.ok(THIN_REASON.test(rewordText(text)));
+    assert.equal(plainWords(text), printed);
+  }
 });

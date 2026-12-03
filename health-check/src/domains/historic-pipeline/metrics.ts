@@ -272,7 +272,7 @@ function salesCycle(ctx: Ctx, data: Ready): Metric[] {
     const deals = inWindow.filter((d) => (d.history.length === 0 || hasOpenStage(d, data)) && rawDays(d) >= -1);
     const unusable = inWindow.length - deals.length;
     const exclusions = [...definition.exclusions, ...(unusable ? [named(said`${unusable} deals created already closed, or closed before they were created`, { unusable })] : [])];
-    if (deals.length < minSample) return notMeasurable({ ...definition, exclusions }, named(said`${belowMinimum(deals.length, said`${outcome} deals`, minSample)}.`, { deals: deals.length, minSample }));
+    if (deals.length < minSample) return notMeasurable({ ...definition, exclusions }, named(said`${belowMinimum(deals.length, `${outcome} deals`, minSample)}.`, { deals: deals.length, minSample }));
     const days = (d: Deal): number => Math.max(0, rawDays(d));
     const all = deals.map(days);
     const fallback = deals.filter((d) => d.closedAtSource === "close_date").length;
