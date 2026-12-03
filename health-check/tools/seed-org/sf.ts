@@ -14,11 +14,12 @@ export const API_VERSION = "66.0";
 
 export type SfResult = { code: number; stdout: string; stderr: string };
 /** Runs `sf` with these arguments. Tests pass a fake. */
-export type SfRunner = (args: string[], input?: string) => SfResult;
+export type SfRunner = (args: string[], input?: string, cwd?: string) => SfResult;
 
-export const realRunner: SfRunner = (args, input) => {
+export const realRunner: SfRunner = (args, input, cwd) => {
   const r = spawnSync("sf", args, {
     input,
+    cwd,
     encoding: "utf8",
     timeout: 10 * 60_000,
     maxBuffer: 512 * 1024 * 1024,
@@ -107,12 +108,12 @@ export class Sf {
     return typeof username === "string" && username.toLowerCase() === this.org.toLowerCase();
   }
 
-  private send(args: string[], input?: string): SfResult {
+  private send(args: string[], input?: string, cwd?: string): SfResult {
     // Belt and braces: every call names the username resolved once for this command.
     const at = args.indexOf("--target-org");
     if (at < 0 || !this.username || args[at + 1] !== this.username) throw new SfCallError("internal: an sf call without the pinned --target-org");
     this.calls++;
-    return this.run(args, input);
+    return this.run(args, input, cwd);
   }
 
   private json(args: string[]): unknown {
@@ -135,6 +136,36 @@ export class Sf {
       row = undefined;
     }
     assertOrgRow(row);
+  }
+
+  /**
+   * Metadata calls run inside a project folder of our own making (`project`).
+   * A failed one throws with the org's own words: each component's problem.
+   */
+  private project(project: string, args: string[]): unknown {
+    const r = this.send([...args, "--json"], undefined, project);
+    const body = parse(r.stdout) as { status?: number; result?: { details?: { componentFailures?: unknown }; success?: boolean }; name?: string; message?: string };
+    const failures = body && typeof body === "object" ? body.result?.details?.componentFailures : undefined;
+    const problems = (Array.isArray(failures) ? failures : failures ? [failures] : []).map((f) => {
+      const x = f as { fullName?: string; problem?: string; problemType?: string };
+      return `${x.fullName ?? "?"}: ${x.problemType ?? "Error"}: ${x.problem ?? ""}`;
+    });
+    if (r.code !== 0 || !body || typeof body !== "object" || body.status !== 0 || body.result?.success === false || problems.length) {
+      throw new SfCallError(this.scrub(`sf ${args.slice(0, 3).join(" ")} failed: ${[errorText(body), ...problems].filter(Boolean).join(" | ") || r.stderr.slice(0, 300)}`));
+    }
+    return body.result;
+  }
+
+  /** Reads metadata into `project` in source format. A read, but behind the pin like everything else. */
+  retrieve(project: string, metadata: string[]): unknown {
+    this.pin();
+    return this.project(project, ["project", "retrieve", "start", ...metadata.flatMap((m) => ["--metadata", m]), "--target-org", this.org, "--wait", "10"]);
+  }
+
+  /** Deploys exactly the files under `sourceDir` in `project`; `dryRun` validates without saving. */
+  deploy(project: string, sourceDir: string, dryRun: boolean): unknown {
+    this.pin();
+    return this.project(project, ["project", "deploy", "start", "--source-dir", sourceDir, ...(dryRun ? ["--dry-run"] : []), "--target-org", this.org, "--wait", "10"]);
   }
 
   /** `allRows` also returns archived and deleted rows (`--all-rows`). */

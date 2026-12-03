@@ -154,9 +154,10 @@ test("tick is decided by the state and the date, and a date runs once", () => {
   const rb = run(b, ["tick", "--state", db, "--date", "2026-12-04"]);
   assert.equal(ra.code, 0, ra.out);
   assert.deepEqual(readState(da).ticks, readState(db).ticks);
-  const plan = readState(da).ticks["2026-12-04"]?.plan;
-  assert.ok(plan && plan.updates.length > 0 && plan.creates.length === 16);
-  assert.ok(plan.updates.some((u) => u.sobject === "Opportunity"));
+  assert.deepEqual(readState(da).itinerary, readState(db).itinerary);
+  const did = readState(da).ticks["2026-12-04"]?.did;
+  // A cohort of 40 deals, 30 leads and 20 cases, and 16 activities; the seed's open deals start closing.
+  assert.ok(did && did.updates > 0 && did.creates === 106, JSON.stringify(did));
   const size = a.records.size;
   const history = a.history.length;
   assert.match(run(a, ["tick", "--state", da, "--date", "2026-12-04"]).out, /already been ticked/);

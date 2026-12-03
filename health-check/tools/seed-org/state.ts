@@ -9,8 +9,13 @@ import { checkId } from "./ids.ts";
 import type { OrgModel } from "./org-model.ts";
 
 export type TickUpdate = { key: string; sobject: string; field: string; value: string; extra?: Record<string, unknown> };
-export type TickCreate = { key: string; sobject: string; fields: Record<string, unknown> };
-export type TickPlan = { updates: TickUpdate[]; creates: TickCreate[] };
+/** One planned change to a record on a day: a field set to a value, or (`field` "convert") a lead converted. */
+export type Step = { on: string; field: string; value: string; extra?: Record<string, unknown> };
+/** A record's planned days (DECISIONS.md 885): `next` is the first step not yet applied; `deal` is what a converted lead's deal then does. */
+export type Itinerary = { sobject: string; steps: Step[]; next: number; deal?: Step[] };
+export type TickCreate = { key: string; sobject: string; fields: Record<string, unknown>; steps?: Step[]; deal?: Step[] };
+/** `updates` are the first seed's leads' and cases' single changes; everything else a tick does is in the itineraries. */
+export type TickPlan = { updates: TickUpdate[]; creates: TickCreate[]; itineraries?: Record<string, Itinerary> };
 
 export type State = {
   version: 1;
@@ -32,8 +37,17 @@ export type State = {
   inactive: Record<string, true>;
   /** Keys sent in a create whose answer never came back. */
   inFlight?: { sobject: string; keys: string[] };
-  ticks: Record<string, { plan: TickPlan; done: boolean }>;
+  /** A finished tick keeps only what it did, so the file stays small over months of days. */
+  ticks: Record<string, { plan?: TickPlan; done: boolean; did?: Record<string, number> }>;
   calls: number;
+  /** Added by DECISIONS.md 885, so a state written before it loads unchanged. */
+  itinerary?: Record<string, Itinerary>;
+  /** The owner of each record a tick made, for the day's activities. */
+  owners?: Record<string, string>;
+  /** Campaigns whose actual cost `seed` has set. */
+  costed?: Record<string, true>;
+  /** When `setup` switched on Lead Status history, and what it deployed. */
+  setup?: { leadStatusHistory: string };
 };
 
 /** The folder must be outside the repo that holds this tool. */
