@@ -74,7 +74,7 @@ describe("the kind of a reason", () => {
     ["12 slipped deals is below the calibrated minimum of 20.", "too_little_data"],
     ["Only 3 cases came in by email in the last year, fewer than the 20 we need.", "too_little_data"],
     // 876: history read, but begun on the check's own day.
-    ["Case status history begins on 3 December 2026, so no case has a full day of history yet. Later runs will measure from the day after.", "too_little_data"],
+    ["Case status history begins on 3 December 2026, so no case has a full day of history yet. Later checks will count cases made from the day after.", "too_little_data"],
     // Unreadable.
     ["We can't yet see how often your team opens dashboards. Salesforce only tells us when the person running the check last opened each one, which says nothing about anyone else.", "unreadable"],
     ["Users couldn't be read: INSUFFICIENT_ACCESS", "unreadable"],

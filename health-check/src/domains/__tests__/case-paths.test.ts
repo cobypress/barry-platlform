@@ -189,11 +189,11 @@ describe("who is counted", () => {
     for (const id of NEW_RULES) {
       const f = one(a, id);
       assert.equal(f.status, "not_measurable");
-      assert.equal(f.notMeasurableReason, "Case status history begins on 31 October 2026, so no case has a full day of history yet. Later runs will measure from the day after.");
+      assert.equal(f.notMeasurableReason, "Case status history begins on 31 October 2026, so no case has a full day of history yet. Later checks will count cases made from the day after.");
       assert.equal(f.notMeasurableKind, "too_little_data");
     }
     const m = metric(a);
-    assert.equal(m.status === "not_measurable" ? m.reason : null, "Case status history begins on 31 October 2026, so no case has a full day of history yet. Later runs will measure from the day after.");
+    assert.equal(m.status === "not_measurable" ? m.reason : null, "Case status history begins on 31 October 2026, so no case has a full day of history yet. Later checks will count cases made from the day after.");
     for (const s of sentences(a)) for (const d of datesIn(s)) assert.ok(d <= "2026-10-31", `${d} in: ${s}`);
   });
 
