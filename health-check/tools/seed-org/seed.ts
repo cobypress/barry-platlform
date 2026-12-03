@@ -65,6 +65,7 @@ function createBatch(sf: Sf, dir: string, state: State, model: OrgModel, sobject
       state.objects[p.key] = sobject;
       state.walked[p.key] = 0;
       if (p.walk) state.current[p.key] = String(resolveValue(p.fields[p.walk.field] ?? null, model, state.ids));
+      if (sobject === "Campaign" && p.fields.ActualCost !== undefined) (state.costed ??= {})[p.key] = true;
       made[sobject] = (made[sobject] ?? 0) + 1;
     } else {
       note(refusals, sobject, r?.errors ?? [{ message: "no result for this record" }]);
@@ -74,7 +75,7 @@ function createBatch(sf: Sf, dir: string, state: State, model: OrgModel, sobject
   saveState(dir, state);
 }
 
-export type SeedResult = { made: Record<string, number>; updates: number; converted: number; refusals: Refusals; calls: number };
+export type SeedResult = { made: Record<string, number>; updates: number; converted: number; costed: number; refusals: Refusals; calls: number };
 
 export function seed(sf: Sf, dir: string, today: string, log: Log): SeedResult {
   sf.pin();
@@ -145,11 +146,33 @@ export function seed(sf: Sf, dir: string, today: string, log: Log): SeedResult {
 
     const converted = convertLeads(sf, dir, state, model, plan.records, refusals);
     if (converted) log(`Converted ${converted} leads.`);
-    return { made, updates, converted, refusals, calls: sf.calls - callsAtStart };
+    const costed = costCampaigns(sf, dir, state, plan.records, refusals);
+    if (costed) log(`Set the actual cost on ${costed} campaigns.`);
+    return { made, updates, converted, costed, refusals, calls: sf.calls - callsAtStart };
   } finally {
     state.calls += sf.calls - callsAtStart;
     saveState(dir, state);
   }
+}
+
+/**
+ * Campaigns made before the plan carried an actual cost (the first seed, 3
+ * December 2026) get it by one update (DECISIONS.md 885). Only campaigns in the
+ * state, only the one field.
+ */
+function costCampaigns(sf: Sf, dir: string, state: State, records: Planned[], refusals: Refusals): number {
+  const due = records.filter((p) => p.sobject === "Campaign" && p.fields.ActualCost !== undefined && state.ids[p.key] && !state.costed?.[p.key]);
+  if (!due.length) return 0;
+  const res = sf.update(due.map((p) => ({ sobject: "Campaign", id: state.ids[p.key] as string, fields: { ActualCost: p.fields.ActualCost } })));
+  let n = 0;
+  due.forEach((p, i) => {
+    if (res[i]?.success) {
+      (state.costed ??= {})[p.key] = true;
+      n++;
+    } else note(refusals, "Campaign", res[i]?.errors ?? []);
+  });
+  saveState(dir, state);
+  return n;
 }
 
 /** The marker in every username this tool makes (plan.ts). */

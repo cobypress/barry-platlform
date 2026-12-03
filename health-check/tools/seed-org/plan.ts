@@ -62,6 +62,9 @@ const ref = (key: string): Ref => ({ ref: key });
 const tok = (token: string): Token => ({ token });
 const stage = (s: number | "won" | "lost"): Token => tok(`stage:${s}`);
 
+/** What each campaign actually cost (DECISIONS.md 885), a little off its budget so cost per lead has something to read. */
+export const CAMPAIGN_COSTS = [4200, 8800, 16350];
+
 export const COUNTS = { users: 12, accounts: 120, contacts: 300, opportunities: 400, leads: 300, converted: 60, cases: 200, campaigns: 3, membersPerCampaign: 40, tasks: 800, events: 300 };
 
 /** The opportunity paths, as open-stage indexes ending in won or lost. */
@@ -195,7 +198,7 @@ export function buildPlan(anchor: string, openStages = 8): Plan {
   ["Spring Webinar Series", "Autumn Trade Show", "Winter Renewal Mailing"].slice(0, COUNTS.campaigns).forEach((name, i) => {
     const key = `camp-${pad(i + 1, 2)}`;
     campaignKeys.push(key);
-    out.push({ key, sobject: "Campaign", fields: { Name: name, IsActive: true, Status: tok(`pick:Campaign.Status:${i + 1}`), Type: tok(`pick:Campaign.Type:${i}`), StartDate: dateFrom(anchor, -300 + i * 100), EndDate: dateFrom(anchor, -270 + i * 100), BudgetedCost: 5000 * (i + 1) } });
+    out.push({ key, sobject: "Campaign", fields: { Name: name, IsActive: true, Status: tok(`pick:Campaign.Status:${i + 1}`), Type: tok(`pick:Campaign.Type:${i}`), StartDate: dateFrom(anchor, -300 + i * 100), EndDate: dateFrom(anchor, -270 + i * 100), BudgetedCost: 5000 * (i + 1), ActualCost: CAMPAIGN_COSTS[i] as number } });
   });
 
   // Opportunities. Closed: equal won and lost, each over five path kinds;
