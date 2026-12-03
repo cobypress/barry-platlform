@@ -7,6 +7,7 @@ import { PinRefused, assertAlias } from "./pin.ts";
 import { realRunner, Sf, type SfRunner } from "./sf.ts";
 import { seed, Stop, type Refusals } from "./seed.ts";
 import { stateDir } from "./state.ts";
+import { UnsafeId } from "./ids.ts";
 import { status, wipe } from "./status.ts";
 import { tick } from "./tick.ts";
 
@@ -20,7 +21,10 @@ function printRefusals(log: (s: string) => void, refusals: Refusals): void {
 }
 
 /** Returns the exit code. `runner` is the fake `sf` in tests. */
-export function main(argv: string[], runner: SfRunner = realRunner, log: (s: string) => void = console.log): number {
+export function main(argv: string[], runner: SfRunner = realRunner, print: (s: string) => void = console.log): number {
+  // Everything printed passes through the client's scrub, so the signed-in username never appears.
+  let sf: Sf | undefined;
+  const log = (s: string) => print(sf ? sf.scrub(s) : s);
   let parsed;
   try {
     parsed = parseArgs({ args: argv, allowPositionals: true, options: { org: { type: "string" }, state: { type: "string" }, date: { type: "string" }, yes: { type: "boolean" } } });
@@ -50,7 +54,7 @@ export function main(argv: string[], runner: SfRunner = realRunner, log: (s: str
     }
     assertAlias(org);
     const dir = stateDir(parsed.values.state);
-    const sf = new Sf(runner, org);
+    sf = new Sf(runner, org);
     if (command === "seed") {
       const r = seed(sf, dir, date ?? today(), log);
       log(`Made this run: ${JSON.stringify(r.made)}; updates ${r.updates}; leads converted ${r.converted}.`);
@@ -78,7 +82,7 @@ export function main(argv: string[], runner: SfRunner = realRunner, log: (s: str
     log(`sf calls made: ${r.calls}`);
     return r.refusals.size ? 1 : 0;
   } catch (e) {
-    if (e instanceof PinRefused || e instanceof Stop) {
+    if (e instanceof PinRefused || e instanceof Stop || e instanceof UnsafeId) {
       log(e.message);
       return 3;
     }

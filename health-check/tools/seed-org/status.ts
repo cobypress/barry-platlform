@@ -1,11 +1,12 @@
 // `status` reads counts back from the org and the state and says where they
-// differ. `wipe` deletes only ids in the state, never the result of a query.
+// differ. `wipe` sends a delete only for ids in the state, never for the result of
+// a query; what Salesforce removes along with a deleted record goes with it.
 
-import { CREATE_ORDER, Stop, type Log, type Refusals } from "./seed.ts";
+import { assertOurUsers, CREATE_ORDER, Stop, type Log, type Refusals } from "./seed.ts";
 import { keysOf, loadState, saveState, type State } from "./state.ts";
 import type { Sf } from "./sf.ts";
+import { checkId, inList } from "./ids.ts";
 
-const inList = (ids: string[]) => `('${ids.join("','")}')`;
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 const ours = (state: State, sobject: string) => keysOf(state, sobject).filter((k) => !(sobject === "User" && state.inactive[k]));
 
@@ -20,8 +21,8 @@ export type StatusReport = {
 };
 
 export function status(sf: Sf, dir: string, log: Log): StatusReport {
-  sf.pin();
   const start = sf.calls;
+  sf.pin();
   const state = loadState(dir);
   if (!state) throw new Stop(`no state in ${dir}`);
   const objects: StatusReport["objects"] = [];
@@ -30,7 +31,7 @@ export function status(sf: Sf, dir: string, log: Log): StatusReport {
     const keys = ours(state, sobject);
     const org = sf.count(`SELECT COUNT() FROM ${sobject}${sobject === "User" ? " WHERE UserType = 'Standard' AND IsActive = true" : ""}`);
     let found = 0;
-    for (const batch of chunks(keys.map((k) => state.ids[k] as string), 300)) found += sf.count(`SELECT COUNT() FROM ${sobject} WHERE Id IN ${inList(batch)}`);
+    for (const batch of chunks(keys.map((k) => state.ids[k] as string), 300)) found += sf.count(`SELECT COUNT() FROM ${sobject} WHERE Id IN ${inList(batch, sobject)}`);
     objects.push({ sobject, org, state: keys.length, found });
     if (found < keys.length) differences.push(`${sobject}: ${keys.length - found} ids in the state are not in the org`);
     if (org > found) differences.push(`${sobject}: the org has ${org - found} records the state does not hold${sobject === "User" ? " (the org's own users)" : ""}`);
@@ -74,14 +75,45 @@ export function status(sf: Sf, dir: string, log: Log): StatusReport {
   return report;
 }
 
-/** Children first, so deleting a parent never cascades into records we did not make. */
+/** Children first, so a parent's delete finds as little as possible to take with it. */
 const WIPE_ORDER = ["CampaignMember", "Task", "Event", "Case", "Opportunity", "Contact", "Lead", "Account", "Campaign"];
 
-export function wipe(sf: Sf, dir: string, log: Log): { deleted: Record<string, number>; deactivated: number; refusals: Refusals; calls: number } {
-  sf.pin();
+/**
+ * Parents whose delete would take a record the state does not hold: an account
+ * with anyone else's contact, deal, case, task or event, a campaign with anyone
+ * else's member. Read before anything is deleted, so the answer does not depend
+ * on how far the wipe got.
+ */
+function heldParents(sf: Sf, state: State): Set<string> {
+  const ours = new Set(Object.values(state.ids));
+  const held = new Set<string>();
+  const check = (parents: string[], parentObject: string, soql: (list: string) => string, parentOf: (row: Record<string, unknown>) => unknown[], allRows = false) => {
+    for (const batch of chunks(parents, 200)) {
+      for (const row of sf.query(soql(inList(batch, parentObject)), allRows)) {
+        if (ours.has(String(row.Id))) continue;
+        for (const p of parentOf(row)) if (batch.includes(String(p))) held.add(String(p));
+      }
+    }
+  };
+  const accounts = keysOf(state, "Account").map((k) => checkId(state.ids[k], "Account"));
+  for (const child of ["Contact", "Opportunity", "Case"]) check(accounts, "Account", (l) => `SELECT Id, AccountId FROM ${child} WHERE AccountId IN ${l}`, (r) => [r.AccountId]);
+  // Archived activities go with the account too, so these are read with --all-rows.
+  for (const child of ["Task", "Event"]) check(accounts, "Account", (l) => `SELECT Id, AccountId, WhatId FROM ${child} WHERE (AccountId IN ${l} OR WhatId IN ${l}) AND IsDeleted = false`, (r) => [r.AccountId, r.WhatId], true);
+  const campaigns = keysOf(state, "Campaign").map((k) => checkId(state.ids[k], "Campaign"));
+  check(campaigns, "Campaign", (l) => `SELECT Id, CampaignId FROM CampaignMember WHERE CampaignId IN ${l}`, (r) => [r.CampaignId]);
+  return held;
+}
+
+export function wipe(sf: Sf, dir: string, log: Log): { deleted: Record<string, number>; deactivated: number; kept: number; refusals: Refusals; calls: number } {
   const start = sf.calls;
+  sf.pin();
+  // loadState checks every id's shape and prefix; a bad one stops here.
   const state = loadState(dir);
   if (!state) throw new Stop(`no state in ${dir}`);
+  const users = keysOf(state, "User").filter((k) => !state.inactive[k]);
+  // Every user must be ours, read from the org now, before anything is deleted.
+  if (users.length) assertOurUsers(sf, state, users);
+  const held = heldParents(sf, state);
   const refusals: Refusals = new Map();
   const deleted: Record<string, number> = {};
   const forget = (k: string) => {
@@ -89,21 +121,11 @@ export function wipe(sf: Sf, dir: string, log: Log): { deleted: Record<string, n
   };
   try {
     for (const sobject of WIPE_ORDER) {
-      let keys = keysOf(state, sobject);
-      if (sobject === "Account" && keys.length) {
-        // An account still holding someone else's contact, deal or case would take it with it.
-        const held = new Set<string>();
-        for (const child of ["Contact", "Opportunity", "Case"]) {
-          for (const batch of chunks(keys.map((k) => state.ids[k] as string), 300)) {
-            for (const row of sf.query(`SELECT AccountId FROM ${child} WHERE AccountId IN ${inList(batch)}`)) held.add(String(row.AccountId));
-          }
-        }
-        const kept = keys.filter((k) => held.has(state.ids[k] as string));
-        if (kept.length) refusals.set(`Account: KEPT: ${kept.length} accounts still have records the state does not hold`, kept.length);
-        keys = keys.filter((k) => !held.has(state.ids[k] as string));
-      }
+      const all = keysOf(state, sobject);
+      const keys = all.filter((k) => !held.has(state.ids[k] as string));
+      if (keys.length < all.length) refusals.set(`${sobject}: KEPT: ${all.length - keys.length} still hold records the state does not hold, which a delete would take with them`, all.length - keys.length);
       for (const batch of chunks(keys, 200)) {
-        const res = sf.remove(batch.map((k) => state.ids[k] as string));
+        const res = sf.remove(sobject, batch.map((k) => state.ids[k] as string));
         batch.forEach((k, i) => {
           const r = res[i];
           const gone = r?.success || r?.errors.some((e) => e.statusCode === "ENTITY_IS_DELETED");
@@ -119,11 +141,10 @@ export function wipe(sf: Sf, dir: string, log: Log): { deleted: Record<string, n
         });
         saveState(dir, state);
       }
-      if (keys.length) log(`${sobject}: ${deleted[sobject] ?? 0} of ${keys.length} deleted.`);
+      if (all.length) log(`${sobject}: ${deleted[sobject] ?? 0} of ${all.length} deleted.`);
     }
     // Salesforce never deletes a user; ours are deactivated, which frees their licences.
     let deactivated = 0;
-    const users = keysOf(state, "User").filter((k) => !state.inactive[k]);
     for (const batch of chunks(users, 200)) {
       const res = sf.update(batch.map((k) => ({ sobject: "User", id: state.ids[k] as string, fields: { IsActive: false } })));
       batch.forEach((k, i) => {
@@ -137,7 +158,7 @@ export function wipe(sf: Sf, dir: string, log: Log): { deleted: Record<string, n
       saveState(dir, state);
     }
     if (users.length) log(`User: ${deactivated} of ${users.length} deactivated.`);
-    return { deleted, deactivated, refusals, calls: sf.calls - start };
+    return { deleted, deactivated, kept: held.size, refusals, calls: sf.calls - start };
   } finally {
     state.calls += sf.calls - start;
     saveState(dir, state);

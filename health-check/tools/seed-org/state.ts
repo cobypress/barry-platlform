@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, isAbsolute } from "node:path";
 import { PINNED_ORG_ID } from "./pin.ts";
+import { checkId } from "./ids.ts";
 import type { OrgModel } from "./org-model.ts";
 
 export type TickUpdate = { key: string; sobject: string; field: string; value: string; extra?: Record<string, unknown> };
@@ -51,6 +52,8 @@ export function loadState(dir: string): State | undefined {
   if (!existsSync(file(dir))) return undefined;
   const s = JSON.parse(readFileSync(file(dir), "utf8")) as State;
   if (s.orgId !== PINNED_ORG_ID) throw new Error(`the state in ${dir} belongs to org ${s.orgId}, not the pinned org`);
+  // Every id must be a Salesforce id with its own object's prefix before any of them is used.
+  for (const [key, id] of Object.entries(s.ids ?? {})) checkId(id, s.objects?.[key] ?? "unknown object");
   return s;
 }
 

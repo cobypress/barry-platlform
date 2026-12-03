@@ -7,6 +7,7 @@ import { buildPlan, type Planned } from "./plan.ts";
 import { readOrgModel, resolveFields, resolveValue, Unresolved, type OrgModel } from "./org-model.ts";
 import { keysOf, loadState, newState, saveState, type State } from "./state.ts";
 import { SfCallError, type Sf } from "./sf.ts";
+import { checkId, inList } from "./ids.ts";
 
 export type Log = (line: string) => void;
 
@@ -87,6 +88,7 @@ export function seed(sf: Sf, dir: string, today: string, log: Log): SeedResult {
   try {
     // Users a wipe deactivated come back before anything is assigned to them.
     const asleep = keysOf(state, "User").filter((k) => state.inactive[k]);
+    if (asleep.length) assertOurUsers(sf, state, asleep);
     for (const batch of chunks(asleep, BATCH)) {
       const res = sf.update(batch.map((k) => ({ sobject: "User", id: state.ids[k] as string, fields: { IsActive: true } })));
       batch.forEach((k, i) => (res[i]?.success ? delete state.inactive[k] : note(refusals, "User", res[i]?.errors ?? [])));
@@ -150,7 +152,24 @@ export function seed(sf: Sf, dir: string, today: string, log: Log): SeedResult {
   }
 }
 
-const APEX_ID = /^[a-zA-Z0-9]{15,18}$/;
+/** The marker in every username this tool makes (plan.ts). */
+export const OUR_USERNAME = /\.hcseed871@example\.com$/i;
+
+/**
+ * Stops unless every one of these users is, as the org shows it now, one of ours:
+ * email at example.com, our marker in the username, and not the user `sf` signs
+ * in as (DECISIONS.md 872).
+ */
+export function assertOurUsers(sf: Sf, state: State, keys: string[]): void {
+  const ids = keys.map((k) => checkId(state.ids[k], "User"));
+  const rows = new Map<string, Record<string, unknown>>();
+  for (const batch of chunks(ids, 300)) for (const row of sf.query(`SELECT Id, Username, Email FROM User WHERE Id IN ${inList(batch, "User")}`)) rows.set(String(row.Id), row);
+  keys.forEach((key, i) => {
+    const row = rows.get(ids[i] as string);
+    const ours = row !== undefined && /@example\.com$/i.test(String(row.Email)) && OUR_USERNAME.test(String(row.Username)) && !sf.isSignedInAs(row.Username);
+    if (!ours) throw new Stop(`Stopped before writing anything: the user under key ${key} in the state is not one of the users this tool made`);
+  });
+}
 
 /** Converts leads whose walk is finished. Already-converted ones are found by a read first. */
 function convertLeads(sf: Sf, dir: string, state: State, model: OrgModel, records: Planned[], refusals: Refusals): number {
@@ -177,7 +196,7 @@ function convertLeads(sf: Sf, dir: string, state: State, model: OrgModel, record
     saveState(dir, state);
     return n;
   };
-  const read = (ids: string[]) => sf.query(`SELECT Id, IsConverted, ConvertedAccountId, ConvertedContactId, ConvertedOpportunityId FROM Lead WHERE Id IN ('${ids.join("','")}')`);
+  const read = (ids: string[]) => sf.query(`SELECT Id, IsConverted, ConvertedAccountId, ConvertedContactId, ConvertedOpportunityId FROM Lead WHERE Id IN ${inList(ids, "Lead")}`);
 
   let n = 0;
   for (const batch of chunks(due, 100)) {
@@ -185,9 +204,8 @@ function convertLeads(sf: Sf, dir: string, state: State, model: OrgModel, record
     const left = batch.filter((p) => !state.converted[p.key]);
     if (!left.length) continue;
     const lines = left.map((p) => {
-      const lead = idOf(p);
-      const account = p.convert?.account ? state.ids[p.convert.account.ref] : undefined;
-      if (!APEX_ID.test(lead) || (account && !APEX_ID.test(account))) throw new Error("an id in the state is not a Salesforce id");
+      const lead = checkId(idOf(p), "Lead");
+      const account = p.convert?.account ? checkId(state.ids[p.convert.account.ref], "Account") : undefined;
       return `lc = new Database.LeadConvert(); lc.setLeadId('${lead}'); lc.setConvertedStatus(status); lc.setDoNotCreateOpportunity(${!p.convert?.createOpportunity});${account ? ` lc.setAccountId('${account}');` : ""} cs.add(lc);`;
     });
     const status = model.lead.converted.replace(/\\/g, "\\\\").replace(/'/g, "\\'");

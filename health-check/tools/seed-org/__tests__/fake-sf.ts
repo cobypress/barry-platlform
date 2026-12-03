@@ -8,6 +8,13 @@ import { PINNED_ORG_ID } from "../pin.ts";
 
 type Rec = { sobject: string; fields: Record<string, unknown> };
 
+/**
+ * The username behind hc-seed in the fake. It carries our own username marker on
+ * purpose, so the "never the signed-in user" rule is tested on its own.
+ */
+export const HOME = "seed.admin.hcseed871@example.com";
+export const OTHER = "someone@production.example.org";
+
 const PREFIX: Record<string, string> = { User: "005", Account: "001", Contact: "003", Opportunity: "006", Lead: "00Q", Case: "500", Campaign: "701", CampaignMember: "00v", Task: "00T", Event: "00U" };
 const ok = (result: unknown): SfResult => ({ code: 0, stdout: JSON.stringify({ status: 0, result }), stderr: "" });
 const arg = (args: string[], flag: string): string | undefined => {
@@ -26,6 +33,16 @@ export class FakeOrg {
   failAt?: number;
   /** A user insert answers with this error, as an org without licences would. */
   refuseUsers?: string;
+  /** What `sf alias list` answers; tests re-point hc-seed to stage the race. */
+  aliases: Record<string, string> = { "hc-seed": HOME, prod: OTHER };
+  /** Calls that named any username but the pinned org's. */
+  stray: string[][] = [];
+  onCall?: (args: string[]) => void;
+  /** The org's own users, which the tool did not make. */
+  orgUsers = [
+    { Id: "005000000000901AAA", Username: HOME, Email: "admin@example.com" },
+    { Id: "005000000000902AAA", Username: "owner@black-cloud.example.org", Email: "owner@black-cloud.example.org" },
+  ];
   private seq = 0;
 
   add(sobject: string, fields: Record<string, unknown>): string {
@@ -44,10 +61,20 @@ export class FakeOrg {
 
   runner: SfRunner = (args, input) => {
     this.calls.push(args);
+    this.onCall?.(args);
+    if (args[0] === "alias" && args[1] === "list") return ok(Object.entries(this.aliases).map(([alias, value]) => ({ alias, value })));
     if (this.failAt !== undefined && this.calls.length === this.failAt) {
+      // Like the real sf, an error text may echo the username it ran as.
       return args[0] === "api"
-        ? { code: 1, stdout: JSON.stringify([{ errorCode: "SERVER_UNAVAILABLE", message: "fake failure" }]), stderr: "" }
-        : { code: 1, stdout: JSON.stringify({ status: 1, name: "FakeFailure", message: "fake failure" }), stderr: "" };
+        ? { code: 1, stdout: JSON.stringify([{ errorCode: "SERVER_UNAVAILABLE", message: `fake failure for ${HOME}` }]), stderr: "" }
+        : { code: 1, stdout: JSON.stringify({ status: 1, name: "FakeFailure", message: `fake failure for ${HOME.toUpperCase()}` }), stderr: "" };
+    }
+    // A call naming any other user reaches another org: its reads show that org, its writes are recorded and refused.
+    const target = arg(args, "--target-org");
+    if (target !== HOME) {
+      if (args[0] === "data" && /FROM Organization/.test(arg(args, "--query") ?? "")) return ok({ records: [{ Id: "00D00000000PRODAAA", OrganizationType: "Enterprise Edition", IsSandbox: false }], totalSize: 1 });
+      this.stray.push(args);
+      return { code: 1, stdout: JSON.stringify([{ errorCode: "WRONG_ORG", message: `reached the org of ${target}` }]), stderr: "" };
     }
     if (args[0] === "data" && args[1] === "query") return this.query(arg(args, "--query") as string);
     if (args[0] === "sobject" && args[1] === "describe") return ok(this.describe(arg(args, "--sobject") as string));
@@ -83,10 +110,16 @@ export class FakeOrg {
     }
     const lead = soql.match(/FROM Lead WHERE Id IN/);
     if (lead) return rows(idsIn(soql).filter((id) => this.records.has(id)).map((id) => ({ Id: id, ...this.records.get(id)?.fields })));
-    const child = soql.match(/SELECT AccountId FROM (\w+) WHERE AccountId IN/);
+    if (/^SELECT Id, Username, Email FROM User WHERE Id IN/.test(soql)) {
+      const ids = idsIn(soql);
+      const ours = [...this.records].filter(([id, r]) => r.sobject === "User" && ids.includes(id)).map(([id, r]) => ({ Id: id, Username: r.fields.Username, Email: r.fields.Email }));
+      return rows([...ours, ...this.orgUsers.filter((u) => ids.includes(u.Id))]);
+    }
+    const child = soql.match(/^SELECT Id, (AccountId|AccountId, WhatId|CampaignId) FROM (\w+) WHERE \(?(AccountId|CampaignId) IN/);
     if (child) {
       const ids = idsIn(soql);
-      return rows([...this.records.values()].filter((r) => r.sobject === child[1] && ids.includes(String(r.fields.AccountId))).map((r) => ({ AccountId: r.fields.AccountId })));
+      const parentFields = (child[1] as string).split(", ");
+      return rows([...this.records].filter(([, r]) => r.sobject === child[2] && parentFields.some((f) => ids.includes(String(r.fields[f])))).map(([id, r]) => ({ Id: id, ...Object.fromEntries(parentFields.map((f) => [f, r.fields[f] ?? null])) })));
     }
     throw new Error(`fake sf: unexpected query ${soql}`);
   }

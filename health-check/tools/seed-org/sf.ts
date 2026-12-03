@@ -7,7 +7,8 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assertAlias, assertOrgRow, PINNED_ALIAS, type OrgRow } from "./pin.ts";
+import { assertAlias, assertOrgRow, PinRefused, PINNED_ALIAS, type OrgRow } from "./pin.ts";
+import { checkId } from "./ids.ts";
 
 export const API_VERSION = "66.0";
 
@@ -62,15 +63,19 @@ function parse(out: string): unknown {
 }
 
 /**
- * One client per command run, bound to the pinned alias. Every write re-reads the
- * Organization row first, so a write can never go anywhere the pin has not just
- * confirmed.
+ * One client per command run, bound to the pinned alias. The username behind the
+ * alias is looked up once, and every call names that username, not the alias: a
+ * username belongs to one org, so another session re-pointing the alias between
+ * the pin read and a write cannot send the write elsewhere (DECISIONS.md 872).
+ * Every write re-reads the Organization row first. The username is never printed
+ * or stored; `scrub` takes it out of anything we print.
  */
 export class Sf {
   readonly alias: string;
   /** `sf` invocations made, each at least one API request. */
   calls = 0;
   private readonly run: SfRunner;
+  private username?: string;
 
   constructor(run: SfRunner, alias: unknown) {
     assertAlias(alias);
@@ -78,10 +83,34 @@ export class Sf {
     this.run = run;
   }
 
+  /** The username behind the alias, read once with `sf alias list`. */
+  private get org(): string {
+    if (this.username) return this.username;
+    this.calls++;
+    const r = this.run(["alias", "list", "--json"]);
+    const body = parse(r.stdout) as { status?: number; result?: { alias?: unknown; value?: unknown }[] };
+    const hits = Array.isArray(body?.result) ? body.result.filter((e) => e?.alias === PINNED_ALIAS) : [];
+    const value = hits[0]?.value;
+    if (r.code !== 0 || hits.length !== 1 || typeof value !== "string" || !/^[^\s@]+@[^\s@]+$/.test(value)) throw new PinRefused(`the alias ${PINNED_ALIAS} does not name exactly one signed-in user`);
+    this.username = value;
+    return value;
+  }
+
+  /** Takes the signed-in username out of text before it is printed. */
+  scrub(text: string): string {
+    if (!this.username) return text;
+    return text.split(this.username).join("[hc-seed user]").replace(new RegExp(this.username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[hc-seed user]");
+  }
+
+  /** True when this username is the one `sf` signs in to the org as. */
+  isSignedInAs(username: unknown): boolean {
+    return typeof username === "string" && username.toLowerCase() === this.org.toLowerCase();
+  }
+
   private send(args: string[], input?: string): SfResult {
-    // Belt and braces: the alias in every argument list is the pinned constant.
+    // Belt and braces: every call names the username resolved once for this command.
     const at = args.indexOf("--target-org");
-    if (at < 0 || args[at + 1] !== PINNED_ALIAS) throw new SfCallError("internal: an sf call without the pinned --target-org");
+    if (at < 0 || !this.username || args[at + 1] !== this.username) throw new SfCallError("internal: an sf call without the pinned --target-org");
     this.calls++;
     return this.run(args, input);
   }
@@ -90,16 +119,17 @@ export class Sf {
     const r = this.send([...args, "--json"]);
     const body = parse(r.stdout) as { status?: number; result?: unknown; name?: string; message?: string };
     if (r.code !== 0 || !body || typeof body !== "object" || body.status !== 0) {
-      throw new SfCallError(`sf ${args.slice(0, 3).join(" ")} failed: ${errorText(body) || r.stderr.slice(0, 300)}`);
+      throw new SfCallError(this.scrub(`sf ${args.slice(0, 3).join(" ")} failed: ${errorText(body) || r.stderr.slice(0, 300)}`));
     }
     return body.result;
   }
 
-  /** Reads Organization through the alias and throws unless it is the pinned org. */
+  /** Reads Organization through the resolved username and throws unless it is the pinned org. */
   pin(): void {
     let row: OrgRow | undefined;
+    const target = this.org; // a missing or ambiguous alias refuses here, with its own reason
     try {
-      const result = this.json(["data", "query", "--target-org", this.alias, "--query", "SELECT Id, OrganizationType, IsSandbox FROM Organization"]) as { records?: OrgRow[] };
+      const result = this.json(["data", "query", "--target-org", target, "--query", "SELECT Id, OrganizationType, IsSandbox FROM Organization"]) as { records?: OrgRow[] };
       row = result?.records?.[0];
     } catch {
       row = undefined;
@@ -107,8 +137,9 @@ export class Sf {
     assertOrgRow(row);
   }
 
-  query(soql: string): Row[] {
-    const result = this.json(["data", "query", "--target-org", this.alias, "--query", soql]) as { records?: Row[] };
+  /** `allRows` also returns archived and deleted rows (`--all-rows`). */
+  query(soql: string, allRows = false): Row[] {
+    const result = this.json(["data", "query", "--target-org", this.org, "--query", soql, ...(allRows ? ["--all-rows"] : [])]) as { records?: Row[] };
     return (result?.records ?? []).map((r) => {
       const { attributes: _a, ...rest } = r as Row;
       return rest;
@@ -116,28 +147,28 @@ export class Sf {
   }
 
   count(soql: string): number {
-    const result = this.json(["data", "query", "--target-org", this.alias, "--query", soql]) as { totalSize?: number };
+    const result = this.json(["data", "query", "--target-org", this.org, "--query", soql]) as { totalSize?: number };
     return result?.totalSize ?? 0;
   }
 
   describe(sobject: string): { fields: { name: string; picklistValues?: { value: string; active: boolean; defaultValue: boolean }[] }[] } {
-    return this.json(["sobject", "describe", "--sobject", sobject, "--target-org", this.alias]) as never;
+    return this.json(["sobject", "describe", "--sobject", sobject, "--target-org", this.org]) as never;
   }
 
   limits(): { name: string; max: number; remaining: number }[] {
-    return this.json(["org", "list", "limits", "--target-org", this.alias]) as never;
+    return this.json(["org", "list", "limits", "--target-org", this.org]) as never;
   }
 
   private rest(method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown): unknown {
-    const args = ["api", "request", "rest", path, "--method", method, "--target-org", this.alias, "--header", NO_ASSIGN];
+    const args = ["api", "request", "rest", path, "--method", method, "--target-org", this.org, "--header", NO_ASSIGN];
     if (body !== undefined) args.push("--body", "-");
     const r = this.send(args, body === undefined ? undefined : JSON.stringify(body));
     const parsed = parse(r.stdout);
     const where = `${method} ${path.split("?")[0]}`;
     // An error list from Salesforce means the call was refused and nothing was written.
-    if (r.code !== 0 && Array.isArray(parsed)) throw new SfCallError(`${where} failed: ${errorText(parsed)}`);
+    if (r.code !== 0 && Array.isArray(parsed)) throw new SfCallError(this.scrub(`${where} failed: ${errorText(parsed)}`));
     // Anything else may or may not have reached Salesforce.
-    if (r.code !== 0 || !Array.isArray(parsed)) throw new SfCallError(`${where} got no answer: ${r.stderr.replace(/.*update available.*\n?/gi, "").slice(0, 300)}`);
+    if (r.code !== 0 || !Array.isArray(parsed)) throw new SfCallError(this.scrub(`${where} got no answer: ${r.stderr.replace(/.*update available.*\n?/gi, "").slice(0, 300)}`));
     return parsed;
   }
 
@@ -150,13 +181,15 @@ export class Sf {
 
   /** Up to 200 updates in one call, each record at most once. */
   update(records: RecordUpdate[]): RecordResult[] {
+    for (const r of records) checkId(r.id, r.sobject);
     this.pin();
     const body = { allOrNone: false, records: records.map((r) => ({ attributes: { type: r.sobject }, id: r.id, ...r.fields })) };
     return this.rest("PATCH", COLLECTIONS, body) as RecordResult[];
   }
 
   /** Deletes exactly these ids (up to 200). Never takes a query. */
-  remove(ids: string[]): RecordResult[] {
+  remove(sobject: string, ids: string[]): RecordResult[] {
+    for (const id of ids) checkId(id, sobject);
     this.pin();
     return this.rest("DELETE", `${COLLECTIONS}?allOrNone=false&ids=${ids.join(",")}`) as RecordResult[];
   }
@@ -171,9 +204,9 @@ export class Sf {
     try {
       const file = join(dir, "run.apex");
       writeFileSync(file, code);
-      const r = this.send(["apex", "run", "--file", file, "--target-org", this.alias, "--json"]);
+      const r = this.send(["apex", "run", "--file", file, "--target-org", this.org, "--json"]);
       const body = parse(r.stdout) as { status?: number; result?: { success: boolean; compiled: boolean; compileProblem?: string; exceptionMessage?: string; logs?: string }; message?: string };
-      if (!body || typeof body !== "object" || !body.result) throw new SfCallError(`sf apex run failed: ${errorText(body) || r.stderr.slice(0, 300)}`);
+      if (!body || typeof body !== "object" || !body.result) throw new SfCallError(this.scrub(`sf apex run failed: ${errorText(body) || r.stderr.slice(0, 300)}`));
       return body.result;
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -38,16 +38,17 @@ for (const [name, change] of refusals) {
       assert.equal(main([command, "--org", "hc-seed", "--state", dir(), "--yes"], fake.runner, (l) => lines.push(l)), 3, command);
       assert.match(lines.join("\n"), /Refused/);
       assert.deepEqual(writes(fake), []);
-      // The only call was the read of Organization.
-      assert.equal(fake.calls.length, 1);
-      assert.match(fake.calls[0]?.join(" ") ?? "", /FROM Organization/);
+      // The only calls were the alias lookup and the read of Organization.
+      assert.equal(fake.calls.length, 2);
+      assert.deepEqual(fake.calls[0], ["alias", "list", "--json"]);
+      assert.match(fake.calls[1]?.join(" ") ?? "", /FROM Organization/);
     }
   });
 }
 
 test("refuses when the Organization row cannot be read", () => {
   const fake = new FakeOrg();
-  fake.failAt = 1;
+  fake.failAt = 2; // call 1 is the alias lookup, call 2 the Organization read
   const lines: string[] = [];
   assert.equal(main(["seed", "--org", "hc-seed", "--state", dir()], fake.runner, (l) => lines.push(l)), 3);
   assert.deepEqual(writes(fake), []);
@@ -57,11 +58,11 @@ test("re-reads the org before every write, and stops when it changes mid-run", (
   const fake = new FakeOrg();
   const sf = new Sf(fake.runner, "hc-seed");
   sf.create([{ sobject: "Account", fields: { Name: "Example" } }]);
-  assert.match(fake.calls[0]?.join(" ") ?? "", /FROM Organization/);
-  assert.equal(fake.calls[1]?.[0], "api");
+  assert.match(fake.calls[1]?.join(" ") ?? "", /FROM Organization/);
+  assert.equal(fake.calls[2]?.[0], "api");
   fake.org.Id = "00D000000000009AAA";
   assert.throws(() => sf.update([{ sobject: "Account", id: "001000000000001AAA", fields: { Name: "x" } }]), PinRefused);
-  assert.throws(() => sf.remove(["001000000000001AAA"]), PinRefused);
+  assert.throws(() => sf.remove("Account", ["001000000000001AAA"]), PinRefused);
   assert.throws(() => sf.apex("System.debug(1);"), PinRefused);
   assert.equal(writes(fake).length, 1);
 });

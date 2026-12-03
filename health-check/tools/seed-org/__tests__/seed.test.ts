@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { main } from "../cli.ts";
 import { buildPlan, COUNTS, summarise } from "../plan.ts";
 import { PINNED_ALIAS } from "../pin.ts";
-import { FakeOrg } from "./fake-sf.ts";
+import { FakeOrg, HOME } from "./fake-sf.ts";
 import type { State } from "../state.ts";
 
 const ANCHOR = "2026-12-03";
@@ -68,8 +68,10 @@ test("seed creates each planned count, walks the history, and a second run creat
   assert.match(first.out, /sf calls made: \d+/);
   const calls = Number(first.out.match(/sf calls made: (\d+)/)?.[1]);
   assert.ok(calls < 5000, `calls ${calls}`);
-  // Every call named the pinned alias.
-  for (const args of fake.calls) assert.equal(args[args.indexOf("--target-org") + 1], PINNED_ALIAS);
+  // One alias lookup, then every call named the username behind the pinned alias.
+  assert.deepEqual(fake.calls[0], ["alias", "list", "--json"]);
+  assert.equal(fake.aliases[PINNED_ALIAS], HOME);
+  for (const args of fake.calls.slice(1)) assert.equal(args[args.indexOf("--target-org") + 1], HOME);
 
   const before = fake.records.size;
   const postsBefore = posts(fake);
@@ -133,7 +135,7 @@ test("wipe deletes only ids in the state", () => {
   assert.ok(fake.records.has(foreignAccount));
   assert.ok(fake.records.has(foreignContact));
   assert.ok(fake.records.has(ourAccount), "an account holding someone else's contact is kept");
-  assert.match(r.out, /accounts still have records the state does not hold/);
+  assert.match(r.out, /Account: KEPT: 1 still hold records the state does not hold/);
   // Users are deactivated, never deleted.
   assert.equal(fake.count("User"), 12);
   assert.equal([...fake.records.values()].filter((x) => x.sobject === "User" && x.fields.IsActive === false).length, 12);
