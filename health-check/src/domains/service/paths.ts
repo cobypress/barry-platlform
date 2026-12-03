@@ -294,6 +294,8 @@ export function caseCohortOf(ctx: Ctx): CaseCohort {
   // History found to start later than the year read: tracking began then, so only cases made after that day show every status.
   const lateHistory = historyDay > firstFull ? dayPlus(historyDay, 1) : null;
   const start = lateHistory ?? firstFull;
+  // History that begins on the check's own day would start the count tomorrow: a date after the check's (876).
+  if (start > range.to) return { status: "not_measurable", reason: named(said`Case status history begins on ${daySaid(historyDay)}, so no case has a full day of history yet. Later checks will count cases made from the day after.`, { historyDay: [historyDay, "date"] }), evidence };
 
   const changes = groupBy(statusChanges.data, (c) => c.CaseId);
   const openRows = data.open.data;

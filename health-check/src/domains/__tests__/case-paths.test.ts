@@ -171,6 +171,38 @@ describe("who is counted", () => {
     assert.match(textOf(f), /^Of the \d+ cases made between (\d+) (\w+) 2026 and/);
   });
 
+  // DECISIONS.md 876: no sentence of the four or the metric holds a date after the check's own (31 October 2026).
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const datesIn = (text: string): string[] => [
+    ...[...text.matchAll(/\b(\d{1,2}) (January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})\b/g)].map(([, d, m, y]) => `${y}-${String(MONTHS.indexOf(m!) + 1).padStart(2, "0")}-${d!.padStart(2, "0")}`),
+    ...[...text.matchAll(/\b(\d{4}-\d{2}-\d{2})\b/g)].map(([, iso]) => iso!),
+  ];
+  const sentences = (a: AnalysisOutput): string[] => {
+    const m = metric(a);
+    return [...NEW_RULES.map((id) => one(a, id)).flatMap((f) => [textOf(f), ...f.evidence.flatMap((e) => e.exclusions ?? [])]), m.status === "not_measurable" ? m.reason : JSON.stringify(m)];
+  };
+  // Every case but one has no history; that one changes Status at 09:00 UTC on the day `historyBefore` days before the run.
+  const historyFrom = (historyBefore: number): CaseSpec[] => [...richCases().map((s) => ({ ...s, noHistory: true })), { made: historyBefore, at: "08:00", steps: [["Working", 1 / 24]] }];
+
+  test("history that begins on the check's own day: not measurable, said, and no date after the check's", () => {
+    const a = on(historyFrom(0));
+    for (const id of NEW_RULES) {
+      const f = one(a, id);
+      assert.equal(f.status, "not_measurable");
+      assert.equal(f.notMeasurableReason, "Case status history begins on 31 October 2026, so no case has a full day of history yet. Later checks will count cases made from the day after.");
+      assert.equal(f.notMeasurableKind, "too_little_data");
+    }
+    const m = metric(a);
+    assert.equal(m.status === "not_measurable" ? m.reason : null, "Case status history begins on 31 October 2026, so no case has a full day of history yet. Later checks will count cases made from the day after.");
+    for (const s of sentences(a)) for (const d of datesIn(s)) assert.ok(d <= "2026-10-31", `${d} in: ${s}`);
+  });
+
+  test("history that begins the day before the check measures from the check's day, and no date after it", () => {
+    const a = on(historyFrom(1));
+    for (const id of NEW_RULES) assert.match(textOf(one(a, id)), /since 31 October 2026\b/);
+    for (const s of sentences(a)) for (const d of datesIn(s)) assert.ok(d <= "2026-10-31", `${d} in: ${s}`);
+  });
+
   test("an empty priority, origin or status is read as none, and no run stops on it", () => {
     const specs: CaseSpec[] = [...richCases().map((s, i) => (i % 7 === 0 ? { ...s, priority: "", origin: "" } : s)), { made: 4, steps: [], statusNow: "" }];
     const a = on(specs);
