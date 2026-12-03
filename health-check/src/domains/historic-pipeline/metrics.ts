@@ -147,18 +147,20 @@ function winRate(ctx: Ctx, data: Ready): Metric[] {
   const won = decided.filter((d) => d.category === "won");
   const rate = (group: Deal[]): number => pct(group.filter((d) => d.category === "won").length, group.length);
   const thin = (n: number): Said => named(said`${belowMinimum(n, "closed deals", minSample)}.`, { n, minSample });
+  // The win rates leave no decision out, so their count is of won and lost alone (DECISIONS.md 898).
+  const thinDecided = (n: number): Said => named(said`${belowMinimum(n, "won and lost deals", minSample)}.`, { n, minSample });
   const dims = dimensions(ctx);
   const metrics: Metric[] = [];
 
   if (unsplit) metrics.push(notMeasurable(definitions.count, unsplit));
-  else if (decided.length < minSample) metrics.push(notMeasurable(definitions.count, thin(decided.length)));
+  else if (decided.length < minSample) metrics.push(notMeasurable(definitions.count, thinDecided(decided.length)));
   else metrics.push(measured(definitions.count, { value: rate(decided), n: decided.length, dateRange: ctx.window, segments: segment(decided, dims, minSample, rate), stats: { won: won.length, lost: decided.length - won.length } }));
 
   const missingAmount = decided.filter((d) => d.Amount === null).length;
   const missingAmountPct = pct(missingAmount, decided.length);
   if (unsplit) metrics.push(notMeasurable(definitions.value, unsplit));
   else if (data.multiCurrency) metrics.push(notMeasurable(definitions.value, "The org is multi-currency, and amounts can't be added until historic rates are supplied."));
-  else if (decided.length < minSample) metrics.push(notMeasurable(definitions.value, thin(decided.length)));
+  else if (decided.length < minSample) metrics.push(notMeasurable(definitions.value, thinDecided(decided.length)));
   else if (missingAmountPct > MAX_MISSING_AMOUNT_PCT) metrics.push(notMeasurable(definitions.value, named(said`${missingAmountPct}% of closed deals have no amount, so a value-weighted rate would mislead.`, { missingAmountPct: [missingAmountPct, "percent"] })));
   else {
     const valueRate = (group: Deal[]): number | null => {
@@ -272,7 +274,7 @@ function salesCycle(ctx: Ctx, data: Ready): Metric[] {
     const deals = inWindow.filter((d) => (d.history.length === 0 || hasOpenStage(d, data)) && rawDays(d) >= -1);
     const unusable = inWindow.length - deals.length;
     const exclusions = [...definition.exclusions, ...(unusable ? [named(said`${unusable} deals created already closed, or closed before they were created`, { unusable })] : [])];
-    if (deals.length < minSample) return notMeasurable({ ...definition, exclusions }, named(said`${belowMinimum(deals.length, `${outcome} deals`, minSample)}.`, { deals: deals.length, minSample }));
+    if (deals.length < minSample) return notMeasurable({ ...definition, exclusions }, named(said`${belowMinimum(deals.length, `${outcome} deals with a sales cycle we can measure`, minSample)}.`, { deals: deals.length, minSample }));
     const days = (d: Deal): number => Math.max(0, rawDays(d));
     const all = deals.map(days);
     const fallback = deals.filter((d) => d.closedAtSource === "close_date").length;

@@ -194,8 +194,8 @@ function enclosingNamed(n: ts.Node, l: Locals): ts.CallExpression[] {
   return out;
 }
 
-/** The said forms that write the numbers they are given (src/engine/said-forms.ts, src/engine/rule.ts). */
-const PRINTERS = new Set(["plural", "grouped", "belowNeeded", "moneySaid", "seatsSaid"]);
+/** The said forms that write the numbers they are given (src/engine/said-forms.ts, src/engine/rule.ts): belowMinimum's noun among them, which may hold a constant (DECISIONS.md 898). */
+const PRINTERS = new Set(["plural", "grouped", "belowNeeded", "belowMinimum", "moneySaid", "seatsSaid"]);
 
 /** Whether an expression is made of constants and literals alone. */
 function onlyConstants(n: ts.Node, checker: ts.TypeChecker): boolean {

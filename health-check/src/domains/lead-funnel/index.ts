@@ -6,7 +6,7 @@ import { leadsExtractor } from "../../extract/leads.ts";
 import { opportunitiesExtractor, stagesExtractor } from "../../extract/opportunities.ts";
 import { daysBefore } from "../../extract/types.ts";
 import { usersExtractor } from "../../extract/users.ts";
-import { belowMinimum, notSized, pct, plural, segmentRate, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
+import { belowMinimum, notSized, windowUnderYear, pct, plural, segmentRate, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { meanStat } from "../average.ts";
 import { loadPipeline } from "../historic-pipeline/cohort.ts";
 import { groupBy, median } from "../historic-pipeline/metrics.ts";
@@ -79,12 +79,12 @@ const conversionBySource: Rule = {
     const sources = groupsOf(leads, (l) => l.source);
     const low = sources.filter(([, group]) => group.length >= minSample && rate(group) < overall * CONVERSION_FLOOR).sort(([a, x], [b, y]) => rate(x) - rate(y) || a.localeCompare(b));
     const segments = [{ dimension: "source", segments: sources.length }];
-    if (low.length === 0) return { outcome: "pass", summary: named(said`${overall}% of leads convert, and no source with ${minSample} or more leads is under half of that.`, { overall: [overall, "percent"], minSample, floorPct: CONVERSION_FLOOR_PCT }), evidence, segmentsChecked: segments, facts: { overall } };
+    if (low.length === 0) return { outcome: "pass", summary: named(said`${overall}% of leads old enough to judge convert, and no source with ${minSample} or more of them is under half of that.`, { overall: [overall, "percent"], minSample, floorPct: CONVERSION_FLOOR_PCT }), evidence, segmentsChecked: segments, facts: { overall } };
     const [name, group] = low[0]!;
     return {
       outcome: "issue",
       title: said`Some lead sources barely convert`,
-      summary: named(said`${overall}% of leads convert overall, but ${org(name)} converts ${rate(group)}% of ${group.length} leads.`, { overall: [overall, "percent"] }),
+      summary: named(said`${overall}% of leads old enough to judge convert overall, but ${org(name)} converts ${rate(group)}% of ${group.length} such leads.`, { overall: [overall, "percent"] }),
       recommendation: said`Find out whether these leads are poor or just poorly handled before changing what you spend on the source.`,
       recommendationType: "investigate",
       severity: "medium",
@@ -120,15 +120,33 @@ function untrackedReason(data: Ready): Said | null {
 const historyExclusions = (data: Ready): string[] => (data.statusHistory.kind === "from" ? [said`Leads created before ${daySaid(data.statusHistory.day)}, the day of the earliest lead status change we found`] : []);
 /** A thin sample's reason, saying why when the changes found start late: a count alone wouldn't say the history cut it. */
 // Named only where the history's start says it: otherwise the reason says only the count.
-const thinReason = (data: Ready, n: number, minSample: number, what: "response" | "leads"): Said => (data.statusHistory.kind === "from" ? named(thinSaid(data, n, minSample, what), { n, minSample }) : thinSaid(data, n, minSample, what));
-const thinSaid = (data: Ready, n: number, minSample: number, what: "response" | "leads"): Said =>
+const thinReason = (ctx: Ctx, data: Ready, n: number, minSample: number, what: "response" | "leads"): Said => {
+  const months = windowUnderYear(ctx.calibration);
+  return data.statusHistory.kind === "from" ? named(thinSaid(data, n, minSample, what, months), { n, minSample, graceDays: RESPONSE_GRACE_DAYS, windowMonths: months }) : thinSaid(data, n, minSample, what, months);
+};
+/**
+ * The set judgeable() counts, the readable year and the grace days both (DECISIONS.md 898). The leads read start
+ * at the run window, so a window shorter than a year bounds them first: then the noun says its months.
+ */
+const judgedClause = (n: number, minSample: number, months: number | null, what: "response" | "leads"): Said =>
+  what === "response"
+    ? months === null
+      ? named(said`${belowMinimum(n, `leads with a response, made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`, minSample)}`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS })
+      : n === 0
+        ? named(said`There are no leads with a response, made in the last ${months} months and more than ${RESPONSE_GRACE_DAYS} days ago, which is below the calibrated minimum of ${minSample}`, { windowMonths: months, graceDays: RESPONSE_GRACE_DAYS, minSample })
+        : named(said`${n} leads with a response, made in the last ${months} months and more than ${RESPONSE_GRACE_DAYS} days ago is below the calibrated minimum of ${minSample}`, { n, windowMonths: months, graceDays: RESPONSE_GRACE_DAYS, minSample })
+    : months === null
+      ? named(said`${belowMinimum(n, `leads made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`, minSample)}`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS })
+      : n === 0
+        ? named(said`There are no leads made in the last ${months} months and more than ${RESPONSE_GRACE_DAYS} days ago, which is below the calibrated minimum of ${minSample}`, { windowMonths: months, graceDays: RESPONSE_GRACE_DAYS, minSample })
+        : named(said`${n} leads made in the last ${months} months and more than ${RESPONSE_GRACE_DAYS} days ago is below the calibrated minimum of ${minSample}`, { n, windowMonths: months, graceDays: RESPONSE_GRACE_DAYS, minSample });
+/** The same set as a sentence's subject, for the share over it (898's second part). */
+const judgedLeads = (months: number | null): Said =>
+  months === null ? named(said`Leads made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`, { graceDays: RESPONSE_GRACE_DAYS }) : named(said`Leads made in the last ${months} months and more than ${RESPONSE_GRACE_DAYS} days ago`, { windowMonths: months, graceDays: RESPONSE_GRACE_DAYS });
+const thinSaid = (data: Ready, n: number, minSample: number, what: "response" | "leads", months: number | null): Said =>
   data.statusHistory.kind === "from"
-    ? what === "response"
-      ? named(said`${belowMinimum(n, "leads with a response", minSample)}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample })
-      : named(said`${belowMinimum(n, "leads", minSample)}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample })
-    : what === "response"
-      ? named(said`${belowMinimum(n, "leads with a response", minSample)}.`, { n, minSample })
-      : named(said`${belowMinimum(n, "leads", minSample)}.`, { n, minSample });
+    ? named(said`${judgedClause(n, minSample, months, what)}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS, windowMonths: months })
+    : named(said`${judgedClause(n, minSample, months, what)}.`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS, windowMonths: months });
 
 const responseTime: Rule = {
   id: "lead.response-time",
@@ -145,7 +163,7 @@ const responseTime: Rule = {
     const { minSample } = ctx.calibration;
     const exclusions = [...data.exclusions, "Leads with no response at all, which the next check covers", named(`Leads created before the readable year or in the last ${RESPONSE_GRACE_DAYS} days`, { graceDays: RESPONSE_GRACE_DAYS }), ...historyExclusions(data)];
     const evidence = [{ ...data.evidence[0]!, count: touched.length, exclusions, note: "First response is the earliest task, event or status change after creation, on the lead or its converted contact" }];
-    if (touched.length < minSample) return { outcome: "not_measurable", reason: thinReason(data, touched.length, minSample, "response"), evidence };
+    if (touched.length < minSample) return { outcome: "not_measurable", reason: thinReason(ctx, data, touched.length, minSample, "response"), evidence };
     const overall = round1(median(touched.map(hoursToTouch)));
     const dims = dimensions(ctx);
     const hotspots = Object.entries(dims).flatMap(([dimension, keyOf]) =>
@@ -192,15 +210,16 @@ const noResponse: Rule = {
     if (untracked) return { outcome: "not_measurable", reason: untracked, evidence: data.evidence };
     const leads = judgeable(ctx, data);
     const evidence = [{ ...data.evidence[0]!, count: leads.length, exclusions: [...data.exclusions, named(`Leads created before the readable year or in the last ${RESPONSE_GRACE_DAYS} days`, { graceDays: RESPONSE_GRACE_DAYS }), ...historyExclusions(data)] }];
-    if (leads.length < ctx.calibration.minSample) return { outcome: "not_measurable", reason: thinReason(data, leads.length, ctx.calibration.minSample, "leads"), evidence };
+    if (leads.length < ctx.calibration.minSample) return { outcome: "not_measurable", reason: thinReason(ctx, data, leads.length, ctx.calibration.minSample, "leads"), evidence };
     const result = segmentRate(leads, (l) => l.firstTouch === null, dimensions(ctx), { segmentLimit: NO_TOUCH_SEGMENT_LIMIT, minSegment: MIN_SEGMENT });
+    const months = windowUnderYear(ctx.calibration);
     const facts = { hits: result.hits, n: result.n, rate: result.rate };
-    if (result.rate <= NO_TOUCH_LIMIT && result.hotspots.length === 0) return { outcome: "pass", summary: named(said`Leads with no logged response: ${result.hits} of ${result.n} (${result.rate}%), with no segment above ${NO_TOUCH_SEGMENT_LIMIT}%.`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"], noTouchSegmentLimit: [NO_TOUCH_SEGMENT_LIMIT, "percent"] }), evidence, segmentsChecked: result.segmentsChecked, facts };
+    if (result.rate <= NO_TOUCH_LIMIT && result.hotspots.length === 0) return { outcome: "pass", summary: named(said`${judgedLeads(months)} with no logged response: ${result.hits} of ${result.n} (${result.rate}%), with no segment above ${NO_TOUCH_SEGMENT_LIMIT}%.`, { windowMonths: months, graceDays: RESPONSE_GRACE_DAYS, hits: result.hits, n: result.n, rate: [result.rate, "percent"], noTouchSegmentLimit: [NO_TOUCH_SEGMENT_LIMIT, "percent"] }), evidence, segmentsChecked: result.segmentsChecked, facts };
     const worst = result.hotspots[0];
     return {
       outcome: "issue",
       title: said`Leads are going unanswered`,
-      summary: named(said`Leads with no logged response after ${RESPONSE_GRACE_DAYS} days: ${result.hits} of ${result.n} (${result.rate}%).${worst ? said` Worst by ${dimensionWord(worst.dimension)}: ${org(worst.key)}, at ${worst.rate}%.` : ""}`, { graceDays: RESPONSE_GRACE_DAYS, worstPct: worst?.rate }),
+      summary: named(said`${judgedLeads(months)} with no logged response: ${result.hits} of ${result.n} (${result.rate}%).${worst ? said` Worst by ${dimensionWord(worst.dimension)}: ${org(worst.key)}, at ${worst.rate}%.` : ""}`, { windowMonths: months, graceDays: RESPONSE_GRACE_DAYS, worstPct: worst?.rate }),
       recommendation: said`Check routing first: unassigned or queue-held leads are the usual cause.`,
       recommendationType: "change",
       severity: "medium",
@@ -393,14 +412,14 @@ const funnelMetrics = (ctx: Ctx): Metric[] => {
     );
   const rate = (group: Lead[]): number => pct(group.filter((l) => l.IsConverted).length, group.length);
   const leads = settled(ctx, data);
-  if (leads.length < minSample) metrics.push({ ...definitions.conversion, evidence, status: "not_measurable", reason: named(said`${belowMinimum(leads.length, "leads", minSample)}.`, { leads: leads.length, minSample }) });
+  if (leads.length < minSample) metrics.push({ ...definitions.conversion, evidence, status: "not_measurable", reason: named(said`${belowMinimum(leads.length, "leads old enough to judge", minSample)}.`, { leads: leads.length, minSample }) });
   else metrics.push({ ...definitions.conversion, evidence, status: "measured", value: rate(leads), n: leads.length, segments: cuts(leads, rate), ...rest });
 
   const touched = judgeable(ctx, data).filter((l) => l.firstTouch);
   const untracked = untrackedReason(data);
   if (!data.activityReadable) metrics.push({ ...definitions.response, evidence, status: "not_measurable", reason: "Activities couldn't be read in full." });
   else if (untracked) metrics.push({ ...definitions.response, evidence, status: "not_measurable", reason: untracked });
-  else if (touched.length < minSample) metrics.push({ ...definitions.response, evidence, status: "not_measurable", reason: thinReason(data, touched.length, minSample, "response") });
+  else if (touched.length < minSample) metrics.push({ ...definitions.response, evidence, status: "not_measurable", reason: thinReason(ctx, data, touched.length, minSample, "response") });
   else {
     const hours = (group: Lead[]): number => round1(median(group.map(hoursToTouch)));
     // In hours, with the average of the same leads beside the median (DECISIONS.md 709, 853).

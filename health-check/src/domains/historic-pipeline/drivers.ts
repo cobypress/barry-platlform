@@ -116,7 +116,7 @@ export function driverMetrics(ctx: Ctx): Metric[] {
     pushed: { has: (d) => pushesOf(d, fiscal).length >= REPEAT_PUSHES },
     skipped: p.expected.length ? { has: skippedPast } : { reason: named(said`No open stage was passed through by more than half of won deals, and the calibration marks none as required, so no stage is expected.`, { usualShare: [USUAL_SHARE, "percent"] }) },
     backwards: { has: (d) => backwardMoves(p.paths.get(d.Id)!, orderOf) > 0 },
-    long: line === null ? { reason: named(said`${belowMinimum(won.length, "won deals", minSample)}, too few to say how long a won deal usually takes.`, { won: won.length, minSample }) } : { has: (d) => cycle(d) > line },
+    long: line === null ? { reason: named(said`${belowMinimum(won.length, "won deals with stage history", minSample)}, too few to say how long a won deal usually takes.`, { won: won.length, minSample }) } : { has: (d) => cycle(d) > line },
   };
 
   const assumptions = [

@@ -109,7 +109,7 @@ function quarterlyTrends(ctx: Ctx, data: Ready): Metric[] {
       segmentExemptReason: "Shown by quarter. Team, rep and record type cuts are in the win rate and sales cycle metrics.",
     });
   };
-  const thin = (n: number, noun: "won and lost deals" | "won deals with an amount" | "won deals"): Point => ({ value: null, n, reason: belowMinimum(n, noun, minSample) });
+  const thin = (n: number, noun: "won and lost deals" | "won deals with an amount" | "won deals with a sales cycle we can measure"): Point => ({ value: null, n, reason: belowMinimum(n, noun, minSample) });
   const [created, wonCount, wonValue, winRate, size, cycle] = all as [Base, Base, Base, Base, Base, Base];
   const unmapped = mapped ? null : unmappedReason("stages", data.unmapped.finalStages);
   return [
@@ -133,7 +133,7 @@ function quarterlyTrends(ctx: Ctx, data: Ready): Metric[] {
     }, unmapped ?? (data.multiCurrency ? MULTI_CURRENCY : null)),
     build(cycle, (q) => {
       const rows = won(q).filter(usableCycle);
-      if (rows.length < minSample) return thin(rows.length, "won deals");
+      if (rows.length < minSample) return thin(rows.length, "won deals with a sales cycle we can measure");
       // The quarter's average beside its median, from the same deals, where the table shows it (DECISIONS.md 844, 847).
       const value = round1(median(rows.map(cycleDays)));
       return { value, n: rows.length, reason: null, ...partMean(cycle.id, "series", value, rows.map(cycleDays)) };

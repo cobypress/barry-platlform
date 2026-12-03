@@ -85,10 +85,10 @@ type ShareRule = {
   segmentLimit: number;
   severity: "high" | "medium" | "low";
   scope: (ctx: RuleContext, data: Ready, open: Deal[]) => Scoped;
-  /** Our own words, for the summary and the evidence's note. */
-  scopeLabel: Said;
+  /** Our own words, for the summary and the evidence's note; made from the run where its words depend on it (DECISIONS.md 898). */
+  scopeLabel: Said | ((ctx: RuleContext) => Said);
   issueTitle: Said;
-  sentence: (hits: number, n: number, rate: number) => Said;
+  sentence: (hits: number, n: number, rate: number, ctx: RuleContext) => Said;
   recommendation: Said;
   owner: string;
   /** True sizes the raw exposure. A situation sizes potential revenue at how often comparable deals still won. */
@@ -110,15 +110,16 @@ export function shareRule(options: ShareRule): Rule {
       if ("outcome" in loaded) return loaded;
       const { data } = loaded;
       const scoped = options.scope(ctx, data, loaded.deals);
+      const scopeLabel = typeof options.scopeLabel === "function" ? options.scopeLabel(ctx) : options.scopeLabel;
       const base = { ...data.evidence[0]!, dateRange: { from: ctx.window.to, to: ctx.window.to } };
       if ("reason" in scoped) return { outcome: "not_measurable", reason: scoped.reason, evidence: [{ ...base, count: null }, ...(scoped.evidence ?? [])] };
-      const evidence: Evidence[] = [{ ...base, count: scoped.deals.length, exclusions: [...data.exclusions, ...(scoped.exclusions ?? [])], note: options.scopeLabel }, ...(scoped.evidence ?? [])];
-      if (scoped.deals.length === 0) return { outcome: "pass", summary: said`There are no ${options.scopeLabel} to check.`, evidence, segmentExemptReason: "There are no deals to segment." };
+      const evidence: Evidence[] = [{ ...base, count: scoped.deals.length, exclusions: [...data.exclusions, ...(scoped.exclusions ?? [])], note: scopeLabel }, ...(scoped.evidence ?? [])];
+      if (scoped.deals.length === 0) return { outcome: "pass", summary: said`There are no ${scopeLabel} to check.`, evidence, segmentExemptReason: "There are no deals to segment." };
       const result = segmentRate(scoped.deals, scoped.isHit, dimensions(ctx), { segmentLimit: options.segmentLimit, minSegment: MIN_SEGMENT });
       const overLimit = result.rate > options.totalLimit;
       const leftOut = scoped.leftOut ? said` ${scoped.leftOut}` : said``;
       if (!overLimit && result.hotspots.length === 0) {
-        return { outcome: "pass", summary: named(said`Affected: ${result.hits} of ${result.n} ${options.scopeLabel} (${result.rate}%), with no segment above ${options.segmentLimit}%.${leftOut}`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"], segmentLimit: [options.segmentLimit, "percent"] }), evidence, segmentsChecked: result.segmentsChecked, facts: { hits: result.hits, n: result.n, rate: result.rate } };
+        return { outcome: "pass", summary: named(said`Affected: ${result.hits} of ${result.n} ${scopeLabel} (${result.rate}%), with no segment above ${options.segmentLimit}%.${leftOut}`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"], segmentLimit: [options.segmentLimit, "percent"] }), evidence, segmentsChecked: result.segmentsChecked, facts: { hits: result.hits, n: result.n, rate: result.rate } };
       }
       const worst = result.hotspots[0];
       // A segment's key is the org's: a stage, a record type, a team or a person's token.
@@ -127,7 +128,7 @@ export function shareRule(options: ShareRule): Rule {
         outcome: "issue",
         // Made once when the rule is declared, so said again here, in the analysis, whose ledger vouches for it.
         title: said`${options.issueTitle}`,
-        summary: said`${options.sentence(result.hits, result.n, result.rate)}${leftOut}${hidden}`,
+        summary: said`${options.sentence(result.hits, result.n, result.rate, ctx)}${leftOut}${hidden}`,
         recommendation: said`${options.recommendation}`,
         recommendationType: "change",
         severity: options.severity,

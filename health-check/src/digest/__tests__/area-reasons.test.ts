@@ -323,12 +323,13 @@ describe("a check's reason the name or id guard would change, and checks marking
 
 // Two short reasons both too few to measure: the first and the pointer, never both (DECISIONS.md 796). Our own org's
 // run of 1 December 2026 said "10 closed deals with stage history is below our minimum of 20. 10 closed deals is below
-// our minimum of 20.": two checks short of data in their own populations, with counts that happen to be equal.
+// our minimum of 20.": two checks short of data in their own populations, with counts that happen to be equal. The
+// second is the win rate's, which since decision 898 names the set it counts, won and lost deals.
 describe("two thin-data reasons are not said side by side (DECISIONS.md 796)", () => {
   const STAGED = "10 closed deals with stage history is below the calibrated minimum of 20.";
-  const CLOSED = "10 closed deals is below the calibrated minimum of 20.";
+  const CLOSED = "10 won and lost deals is below the calibrated minimum of 20.";
   const STAGED_AUTO = "10 closed deals with stage history is below our minimum of 20.";
-  const CLOSED_AUTO = "10 closed deals is below our minimum of 20.";
+  const CLOSED_AUTO = "10 won and lost deals is below our minimum of 20.";
   const cases: Array<[string, Finding[], string]> = [
     ["the owner's run: two checks, the same count, different nouns: the first and the other check pointed to", [check("a", "not_measurable", STAGED), check("b", "not_measurable", CLOSED)], `${STAGED} ${ANOTHER}`],
     ["the same, as an automatic run says it", [check("a", "not_measurable", STAGED_AUTO), check("b", "not_measurable", CLOSED_AUTO)], `${STAGED_AUTO} ${ANOTHER}`],

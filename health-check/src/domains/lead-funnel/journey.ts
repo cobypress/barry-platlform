@@ -200,7 +200,7 @@ export function journeyMetrics(ctx: Ctx): Metric[] {
 
   const won = c.deals.filter((d) => d.won);
   const wonCount = won.length;
-  if (wonCount < minSample) metrics.push({ ...definitions.days, evidence, status: "not_measurable", reason: named(said`${belowMinimum(wonCount, "won deals from leads", minSample)}.`, { wonCount, minSample }) });
+  if (wonCount < minSample) metrics.push({ ...definitions.days, evidence, status: "not_measurable", reason: named(said`${belowMinimum(wonCount, "won deals from leads made early enough to judge", minSample)}.`, { wonCount, minSample }) });
   else {
     const days = (group: JourneyDeal[]): number => round1(median(group.map((d) => d.days!)));
     const segments: MetricSegment[] = [...groupBy(won, (d) => d.lead.source)].sort(([a], [b]) => a.localeCompare(b)).map(([key, group]) => ({ dimension: "source", key, n: group.length, value: group.length < minSample ? null : days(group), notMeasurableReason: group.length < minSample ? thin(group.length, minSample) : null }));
