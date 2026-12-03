@@ -56,7 +56,7 @@ const stalledDeals: Rule = {
     const day = localDay(cutoff, zoneOf(ctx));
     const open = data.deals.filter((d) => d.category === "open");
     const stalled = open.filter((d) => (enteredCurrentStage(d) ?? new Date(d.CreatedDate)) < cutoff && (d.LastActivityDate === null || d.LastActivityDate < day));
-    const evidence: Evidence[] = [{ ...data.evidence[0]!, count: stalled.length, dateRange: { from: ctx.window.to, to: ctx.window.to }, exclusions: data.exclusions, note: `Open deals with no stage change and no activity in ${STALLED_DAYS} days` }];
+    const evidence: Evidence[] = [{ ...data.evidence[0]!, count: stalled.length, dateRange: { from: ctx.window.to, to: ctx.window.to }, exclusions: data.exclusions, note: named(`Open deals with no stage change and no activity in ${STALLED_DAYS} days`, { stalledDays: STALLED_DAYS }) }];
     if (open.length === 0) return { outcome: "pass", summary: said`There are no open deals to check.`, evidence, segmentExemptReason: "There are no deals to segment." };
     const segmentsChecked = dealSegments(ctx, open);
     if (stalled.length < MIN_DEALS) return { outcome: "pass", summary: named(said`${plural(stalled.length, "open deal")} of ${open.length} ${stalled.length === 1 ? "has" : "have"} stalled for ${STALLED_DAYS} days, under the ${MIN_DEALS} we'd call a pattern.`, { stalledDays: STALLED_DAYS, minDeals: MIN_DEALS }), evidence, segmentsChecked, facts: { stalled: stalled.length, open: open.length } };
@@ -102,7 +102,7 @@ const winBacks: Rule = {
     const noAccount = closed.filter((d) => !d.AccountId).length;
     const candidates = closed.filter((d) => d.AccountId && d.closedAt >= oldest && d.closedAt < newest && !active.has(d.AccountId));
     const exclusions = [...data.exclusions, "Accounts with an open deal, or a win since the deal was lost", ...(noAccount ? [named(said`${plural(noAccount, "deal")} with no account`, { noAccount })] : [])];
-    const evidence: Evidence[] = [{ ...data.evidence[0]!, count: candidates.length, dateRange: { from: oldest.toISOString().slice(0, 10), to: newest.toISOString().slice(0, 10) }, exclusions, note: `Lost or no decision between ${WIN_BACK_MIN_MONTHS} and ${WIN_BACK_MAX_MONTHS} months ago` }];
+    const evidence: Evidence[] = [{ ...data.evidence[0]!, count: candidates.length, dateRange: { from: oldest.toISOString().slice(0, 10), to: newest.toISOString().slice(0, 10) }, exclusions, note: named(`Lost or no decision between ${WIN_BACK_MIN_MONTHS} and ${WIN_BACK_MAX_MONTHS} months ago`, { winBackMinMonths: WIN_BACK_MIN_MONTHS, winBackMaxMonths: WIN_BACK_MAX_MONTHS }) }];
     const segmentsChecked = [...dealSegments(ctx, closed), { dimension: "outcome", segments: distinct(closed.map((d) => d.category ?? "Unknown")) }];
     if (closed.length === 0) return { outcome: "pass", summary: said`No deals have been lost in the window.`, evidence, segmentExemptReason: "There are no lost deals to segment." };
     if (candidates.length < MIN_DEALS) return { outcome: "pass", summary: named(said`${plural(candidates.length, "lost deal")} from ${WIN_BACK_MIN_MONTHS} to ${WIN_BACK_MAX_MONTHS} months ago could be revisited, under the ${MIN_DEALS} we'd call a pattern.`, { candidates: candidates.length, winBackMinMonths: WIN_BACK_MIN_MONTHS, winBackMaxMonths: [WIN_BACK_MAX_MONTHS, "month"], minDeals: MIN_DEALS }), evidence, segmentsChecked, facts: { candidates: candidates.length } };

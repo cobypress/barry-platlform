@@ -183,3 +183,45 @@ describe("the sixteen untraced figures of the seeded org's strict shadow (DECISI
     assert.equal(c.named.minEachOutcome, 5);
   });
 });
+
+// The same sixteen read from the seeded org's own kept run folder (DECISIONS.md 895), beside the rebuild above: its
+// checkpoints analysed again by this code, in a copy, and the digest checked as the worker checks it. Made-up data, kept
+// outside the repo, so run only where HC_KEPT_RUN names the folder.
+describe("the sixteen from the seeded org's kept run folder", { skip: !process.env.HC_KEPT_RUN }, () => {
+  test("each sentence the code still makes there is traced or set aside: the shadow is 0", async () => {
+    const { cpSync, mkdtempSync, readFileSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { analyse, allFindings, allMetrics } = await import("../../engine/evaluate.ts");
+    const { modulesForRun } = await import("../../domains/index.ts");
+    const { Run, Calibration, checkedByCode } = await import("../../schemas/index.ts");
+    const { Pseudonymiser } = await import("../../privacy/pseudonymiser.ts");
+    const { usersExtractor } = await import("../../extract/users.ts");
+    const { loadRun } = await import("../../render/render-run.ts");
+    const { checkedDigest } = await import("../checked.ts");
+    const { NAMED_VALUES_FILE, NOT_FIGURES_FILE } = await import("../../engine/named.ts");
+    const dir = join(mkdtempSync(join(tmpdir(), "hc-kept-")), "run");
+    cpSync(process.env.HC_KEPT_RUN!, dir, { recursive: true });
+    const read = (f: string) => JSON.parse(readFileSync(join(dir, f), "utf8"));
+    const run = Run.parse(read("run.json"));
+    const extracts = loadExtracts(dir);
+    const users = extracts.get(usersExtractor.id) as { data?: Array<{ Id: string; Name: string; Username: string; Email: string }> } | undefined;
+    const directory = new Map((users?.data ?? []).map((u) => [u.Id, { name: u.Name, aliases: [u.Username, u.Email] }]));
+    const pseudonyms = new Pseudonymiser();
+    for (const [id, e] of [...directory].sort(([a], [b]) => a.localeCompare(b))) pseudonyms.label("user", id, e.name, e.aliases);
+    const output = analyse({ modules: modulesForRun(run.modules), extracts, calibration: Calibration.parse(read("calibration.json")), now: new Date(run.asOf), window: run.analysisWindow, answers: [], pseudonyms, userDirectory: directory, scope: run.scope, unanswered: "skip", markPeriods: checkedByCode(run) });
+    const write = (f: string, v: unknown) => writeFileSync(join(dir, f), JSON.stringify(v));
+    write("findings.json", allFindings(output));
+    write("metrics.json", allMetrics(output));
+    write(NAMED_VALUES_FILE, output.named ?? {});
+    write(NOT_FIGURES_FILE, output.notFigures ?? {});
+    const loaded = loadRun(dir);
+    const c = checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: "2026-12-03T13:14:27.187Z", named: read(NAMED_VALUES_FILE), notFigures: read(NOT_FIGURES_FILE) });
+    assert.ok(c.strictShadow?.ok);
+    if (process.env.STRICT_SIXTEEN_PRINT === "1") console.log(`kept run: ${c.strictShadow.shadow.untraced} of ${c.strictShadow.shadow.checked}`);
+    assert.deepEqual(c.strictShadow.shadow.figures, []);
+    // The fourteen sentences 886 and 890 left as they were are still made there; the stage probabilities' now say the history is too recent.
+    const served = JSON.stringify(c.digest);
+    for (const s of ["an unused one can be given", "at least one other", "falling by half", "a trend needs 4", "No rep logs under 25%", "More than one trigger on an object", "10,000 records of one object", "Cases routed one way, not two", "Setup changes rest on one person", "none made in the last 12 months", "no source above 50%", "don't belong to one object", "each of the last twelve months"]) assert.ok(served.includes(s), s);
+  });
+});

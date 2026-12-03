@@ -5,7 +5,7 @@ import { loadPipeline, unorderedReason, unsplitLostReason, type Deal, type Pipel
 import { daysByStage, stageLeftFrom } from "./deep-dive.ts";
 import { base, dimensions, groupBy, measured, median, notMeasurable, quantile, round1, segment, unmappedReason, type Base } from "./metrics.ts";
 import { closedFromOpen } from "./outcomes.ts";
-import { joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
+import { joinSaid, org, said, type Said } from "../../engine/org-words.ts";
 
 // Roadmap 3.2: the sales process as deals really run it, read from stage
 // history. Every deal here closed in the window after being open, so a deal
@@ -35,6 +35,8 @@ export const WAIT_PERCENTILE = 0.75;
 /** The same line as a percentage, the value "three quarters" is named with (DECISIONS.md 768). */
 const WAIT_PCT = WAIT_PERCENTILE * 100;
 const TOP_PATHS = 5;
+/** Moves back that make a deal's "twice or more" (DECISIONS.md 895). */
+const REPEAT_BACKS = 2;
 
 const DEF = {
   transitions: { id: "historic.stage_transitions", label: "How deals move between stages", unit: "count", definition: aside("Each move from one stage to the next in the stage history of deals that closed in the window, counted from stage to stage. Repeated rows in the same stage, such as a close date change, aren't moves.", "one") },
@@ -164,7 +166,7 @@ function backwards(ctx: Ctx, data: Ready, p: Process): Metric {
     n: p.closed.length,
     dateRange: ctx.window,
     segments: segment(p.closed, { outcome, ...dimensions(ctx) }, ctx.calibration.minSample, rate),
-    stats: { wentBack: p.closed.filter((d) => back(d) > 0).length, twiceOrMore: p.closed.filter((d) => back(d) >= 2).length },
+    stats: { wentBack: p.closed.filter((d) => back(d) > 0).length, twiceOrMore: p.closed.filter((d) => back(d) >= REPEAT_BACKS).length },
   });
 }
 
@@ -259,11 +261,11 @@ const goingBackwards: Rule = {
     if (result.rate <= BACK_LIMIT && result.hotspots.length === 0) {
       return { outcome: "pass", summary: named(said`${result.hits} of ${result.n} closed deals (${result.rate}%) went back a stage, within our limit of ${BACK_LIMIT}%, and no segment is over ${BACK_SEGMENT_LIMIT}%.`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"], backLimit: [BACK_LIMIT, "percent"], backSegmentLimit: [BACK_SEGMENT_LIMIT, "percent"] }), evidence: data.evidence, segmentsChecked: result.segmentsChecked, facts: { hits: result.hits, n: result.n, rate: result.rate } };
     }
-    const twice = p.closed.filter((d) => back(d) >= 2).length;
+    const twice = p.closed.filter((d) => back(d) >= REPEAT_BACKS).length;
     return {
       outcome: "issue",
       title: said`Deals often go back a stage`,
-      summary: named(said`${result.hits} of ${result.n} deals that closed in the window (${result.rate}%) went back to an earlier stage at least once${twice ? said`, and ${plural(twice, "deal")} ${word("twice")} or more` : ""}.${worst(result)} A deal moved forward too early makes the open pipeline look further on than it is.`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"] }),
+      summary: named(said`${result.hits} of ${result.n} deals that closed in the window (${result.rate}%) went back to an earlier stage at least once${twice ? said`, and ${plural(twice, "deal")} twice or more` : ""}.${worst(result)} A deal moved forward too early makes the open pipeline look further on than it is.`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"], repeatBacks: [REPEAT_BACKS, "ratio"] }),
       recommendation: said`Agree what has to be true for a deal to leave each stage, and check new moves against it in pipeline reviews.`,
       recommendationType: "investigate",
       severity: "medium",

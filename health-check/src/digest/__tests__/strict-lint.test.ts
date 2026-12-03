@@ -18,6 +18,8 @@ import { deals, open, orgWith, REWORK, SKIPS, USUAL } from "./paths-orgs.ts";
 import { journeyOrg, journeyRecords, richSpecs } from "../../testing/lead-journey-org.ts";
 import { caseOrg, caseRecords, richCases, straightCases, stuckCases } from "../../testing/case-paths-org.ts";
 import { ALL_MODULES } from "../../domains/index.ts";
+import { loadAnswers } from "../../testing/replay.ts";
+import { buildScaleOrg, FIVE_HUNDRED_USERS, scaled } from "../../testing/scale-org.ts";
 
 // Step 1 of the strict check, held from here on (DECISIONS.md 768, KAN-102):
 // every rule's figures on the synthetic org's runs and the constructed
@@ -50,6 +52,11 @@ async function runs(): Promise<Record<string, StrictShadow>> {
     consultant: {},
     setup: { scope: "essentials" },
     automatic: { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator() },
+    // Every module, on the recorded org with its answers and as an automatic run, and on the generated org (DECISIONS.md 895):
+    // CPQ and Account Engagement are read only here.
+    "recorded/all-modules": { answers: loadAnswers(), modules: ALL_MODULES },
+    "automatic/all-modules": { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator(), modules: ALL_MODULES },
+    generated: { answers: loadAnswers(), modules: ALL_MODULES, transport: new Simulator({ records: buildScaleOrg(scaled(FIVE_HUNDRED_USERS, 0.005)), pageSize: 2000 }) },
     readOnly: { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator({ readOnly: true }) },
     professional: { calibration: auto, answers: [], reviewMode: "automatic", transport: new Simulator({ organizationType: PE }) },
     gatedPulse: { calibration: auto, answers: [], product: "pulse", transport: new Simulator() },

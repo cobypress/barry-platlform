@@ -1,5 +1,5 @@
 import { fieldDescribeExtractor } from "../../extract/fields.ts";
-import { named } from "../../engine/named.ts";
+import { aside, named } from "../../engine/named.ts";
 import { userKinds } from "../user-kinds.ts";
 import { loginsExtractor, usersExtractor, type UserRow } from "../../extract/users.ts";
 import { customObjectsExtractor, orgExtractor, recordCountsExtractor, type SharingDefaults } from "../../extract/configuration.ts";
@@ -45,7 +45,7 @@ const healthScore: Rule = {
     const raw = score.data[0]?.Score;
     const value = raw === null || raw === undefined || raw.trim() === "" ? NaN : Number(raw);
     if (!Number.isFinite(value)) return { outcome: "not_measurable", reason: said`Salesforce returned no Health Check score for this org.`, evidence: [ctx.ev(score.source, { count: score.data.length })] };
-    const evidence = [ctx.ev(score.source, { count: 1, note: "Scored by Salesforce against its own baseline, unless the org has imported a custom one" })];
+    const evidence = [ctx.ev(score.source, { count: 1, note: aside("Scored by Salesforce against its own baseline, unless the org has imported a custom one", "one") })];
     if (value >= HEALTH_SCORE_TARGET) {
       // A good score can sit on a high risk the weighting hides, so it needs the settings behind it.
       if (risks.status !== "ok") return { outcome: "not_measurable", reason: named(said`The score is ${value}, but the settings behind it couldn't be read: ${passedOn(risks.reason)}`, { value }), evidence };

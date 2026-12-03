@@ -121,7 +121,7 @@ export function driverMetrics(ctx: Ctx): Metric[] {
 
   const assumptions = [
     said`${eng(FACTOR_NOTE)}`,
-    "Logged activity means the deal has a last activity date: at least one task or event was logged against it",
+    aside("Logged activity means the deal has a last activity date: at least one task or event was logged against it", "one"),
     ...(p.expected.length ? [expectedNote(p)] : []),
     ...(line === null ? [] : [named(said`A long cycle is longer than ${line} days from creation to close, the time ${LONG_PCT}% of won deals closed within`, { line: [line, "day"], longPct: [LONG_PCT, "percent"] })]),
   ];

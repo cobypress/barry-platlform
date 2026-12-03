@@ -264,7 +264,7 @@ const repActivity: Rule = {
     const cutoff = daysBefore(ctx.now, RECENT_DAYS).toISOString();
     const openByRep = new Map<string, number>();
     for (const deal of pipeline.deals) if (deal.category === "open" && active.has(deal.OwnerId)) openByRep.set(deal.OwnerId, (openByRep.get(deal.OwnerId) ?? 0) + 1);
-    const evidence = [stamped(ctx, data, openByRep.size, `Logged in the last ${RECENT_DAYS} days, per open deal`)];
+    const evidence = [stamped(ctx, data, openByRep.size, named(`Logged in the last ${RECENT_DAYS} days, per open deal`, { recentDays: RECENT_DAYS }))];
     if (openByRep.size < MIN_REPS) return { outcome: "not_measurable", reason: named(said`${plural(openByRep.size, "rep")} with open deals is too few to compare.`, { size: openByRep.size }), evidence };
     // Each rep's recent touches, counted in one pass over them all.
     const recentByRep = new Map<string, number>();

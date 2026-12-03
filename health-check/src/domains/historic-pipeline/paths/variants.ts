@@ -259,7 +259,7 @@ const HOW = [
   "A run of rows in the same stage counts once, and a return to an earlier stage is kept",
   "Win rate is won deals as a share of every closed deal on a path, so no decision counts as not won",
   "Time is the median days from creation to close, not the mean",
-  "The five most common paths are listed, with the usual path if it isn't among them, and every other path in one row",
+  aside(named("The five most common paths are listed, with the usual path if it isn't among them, and every other path in one row", { topVariants: TOP_VARIANTS }), "one"),
 ];
 
 const DEF = { id: DOMAIN_METRIC, label: "The paths your deals take", unit: "percent" as const, definition: DEFINITION };

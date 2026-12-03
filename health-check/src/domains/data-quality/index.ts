@@ -638,7 +638,7 @@ const recordTypeUse: Rule = {
         {
           count: judged.length ? noneRecent.length : null,
           dateRange: { from: use.recentFrom.slice(0, 10), to: ctx.window.to },
-          note: `Records made in the 12 months to the run's date, by record type. With records, but none made in them: ${noneRecent.map((t) => `${t.SobjectType}.${t.DeveloperName}`).join(", ") || "none"}`,
+          note: named(`Records made in the ${RECENT_MONTHS} months to the run's date, by record type. With records, but none made in them: ${noneRecent.map((t) => `${t.SobjectType}.${t.DeveloperName}`).join(", ") || "none"}`, { recentMonths: RECENT_MONTHS }),
         },
       ),
       accessEvidence,

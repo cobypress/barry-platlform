@@ -1,7 +1,7 @@
 import { notSized, pct, plural, segmentRate, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
-import { named } from "../../engine/named.ts";
+import { aside, named } from "../../engine/named.ts";
 import { schemaExtractor } from "../../extract/configuration.ts";
-import { pardotLeadsExtractor, pardotSetupExtractor, UNWORKED_DAYS, unworkedBefore, type SyncedLeadRow } from "../../extract/pardot.ts";
+import { NO_SCORE, pardotLeadsExtractor, pardotSetupExtractor, UNWORKED_DAYS, unworkedBefore, type SyncedLeadRow } from "../../extract/pardot.ts";
 import { daysBefore } from "../../extract/types.ts";
 import { licencesExtractor, usersExtractor } from "../../extract/users.ts";
 import type { DomainModule } from "../types.ts";
@@ -53,7 +53,7 @@ const scoringGrading: Rule = {
     const { counts } = ctx.data(pardotLeadsExtractor);
     for (const c of Object.values(counts)) if (c.status !== "ok") return { outcome: "not_measurable", reason: `Synced leads couldn't be counted: ${c.reason}`, evidence: [ctx.ev(c.source, { count: null })] };
     const [synced, ungraded, unscored] = [counts.synced, counts.ungraded, counts.unscored].map((c) => (c.status === "ok" ? c.data : 0)) as [number, number, number];
-    const evidence = [ctx.ev(counts.synced.source, { count: synced, dateRange: ctx.window, note: "Leads with an Account Engagement prospect (pi__url__c), created in the window" }), ctx.ev(counts.ungraded.source, { count: ungraded }), ctx.ev(counts.unscored.source, { count: unscored, note: "A score of 0 counts as no score" })];
+    const evidence = [ctx.ev(counts.synced.source, { count: synced, dateRange: ctx.window, note: "Leads with an Account Engagement prospect (pi__url__c), created in the window" }), ctx.ev(counts.ungraded.source, { count: ungraded }), ctx.ev(counts.unscored.source, { count: unscored, note: named("A score of 0 counts as no score", { noScore: NO_SCORE }) })];
     const facts = { synced, ungraded, unscored, ungradedRate: pct(ungraded, synced), unscoredRate: pct(unscored, synced) };
     if (synced === 0) return { outcome: "pass", summary: said`No lead synced from Account Engagement was created in the window.`, evidence, segmentExemptReason: "There are no synced leads to segment.", facts };
     const segments = [{ dimension: "rating", segments: 2 }];
@@ -122,7 +122,7 @@ const unworkedHandovers: Rule = {
     return {
       outcome: "issue",
       title: said`Leads marketing hands over aren't being followed up`,
-      summary: named(said`Of ${plural(handed.length, "open lead")} synced from Account Engagement and owned by a salesperson, ${read.truncated ? "at least " : ""}${unworked.length} (${rate}%) made ${UNWORKED_DAYS} to ${STALE_DAYS} days ago have no activity logged: marketing handed them over, and nobody followed up while they were warm.${worst ? said` Worst by lead source: ${org(worst.key)}, at ${worst.rate}% of ${worst.n}.` : ""}`, { handed: handed.length, unworked: unworked.length, rate: [rate, "percent"], unworkedDays: UNWORKED_DAYS, staleDays: [STALE_DAYS, "day"] }),
+      summary: named(said`Of ${plural(handed.length, "open lead")} synced from Account Engagement and owned by a salesperson, ${read.truncated ? "at least " : ""}${unworked.length} (${rate}%) made ${UNWORKED_DAYS} to ${STALE_DAYS} days ago have no activity logged: marketing handed them over, and nobody followed up while they were warm.${worst ? named(said` Worst by lead source: ${org(worst.key)}, at ${worst.rate}% of ${worst.n}.`, { worstRate: [worst.rate, "percent"], worstN: worst.n }) : ""}`, { handed: handed.length, unworked: unworked.length, rate: [rate, "percent"], unworkedDays: UNWORKED_DAYS, staleDays: [STALE_DAYS, "day"] }),
       recommendation: said`Agree how fast sales follows up a marketing lead, make it part of pipeline reviews, and send leads nobody will work back to marketing to nurture.`,
       recommendationType: "change",
       severity: rate >= 50 ? "high" : "medium",
@@ -200,7 +200,7 @@ const campaignInfluence: Rule = {
     const { customizable, fromAccountEngagement } = influence.data;
     const evidence = [ctx.ev(influence.source, { count: 1, note: "CampaignSettings: enableCampaignInfluence2 and enableB2bmaCampaignInfluence2" })];
     if (customizable === null) return { outcome: "not_measurable", reason: said`Salesforce didn't return whether Customizable Campaign Influence is on.`, evidence };
-    const exempt = "Campaign influence is one setting for the whole org.";
+    const exempt = aside("Campaign influence is one setting for the whole org.", "one");
     if (customizable && fromAccountEngagement !== false) return { outcome: "pass", summary: said`Customizable Campaign Influence is on${fromAccountEngagement ? ", and Account Engagement's influence models can be used in Salesforce" : ""}.`, evidence, segmentExemptReason: exempt };
     return {
       outcome: "issue",

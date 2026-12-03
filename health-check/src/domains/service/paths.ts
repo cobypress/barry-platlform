@@ -72,6 +72,9 @@ export const STUCK_BAR: { quantile: number; points: number; z: number; relative:
 /** Cases closed straight from where they started, overall and in any one segment. */
 const STRAIGHT_LIMIT = 25;
 const STRAIGHT_SEGMENT_LIMIT = 50;
+/** Most reopened cases: more than this share of them, as the rule compares and its sentences say "half" (DECISIONS.md 895). */
+const MOST_SHARE = 0.5;
+const MOST_PCT = MOST_SHARE * 100;
 /** The paths listed by name in the stored metric, with every other path in one row. */
 const TOP_PATHS = 5;
 const OTHER_PATHS = "All other paths";
@@ -880,7 +883,7 @@ export const reopenedTime: Rule = {
         : named(said` Before their first close they took ${daysSaid(reopened.map(before))}. The ${closedAgain.length} closed again took ${daysSaid(closedAgain.map(after))} from their first close to their final close.`, { closedAgain: closedAgain.length })
       : said` Before their first close they took ${daysSaid(reopened.map(before))}. None has been closed again yet.`;
     const facts = { reopened: n, longer, open, unknown, closedAgain: closedAgain.length };
-    if (longer * 2 > n) {
+    if (longer > n * MOST_SHARE) {
       return {
         outcome: "issue",
         title: said`Reopened cases spend longer after their first close than before it`,
@@ -897,12 +900,12 @@ export const reopenedTime: Rule = {
         facts,
       };
     }
-    if ((longer + unknown) * 2 > n) {
-      return { outcome: "not_measurable", reason: named(said`${who}, so far ${longer} of them spent longer after their first close than before it, and ${unknown} still open could take that past ${word("half")}, so we can't say yet whether most of them did.`, { longer, unknown }), evidence: c.evidence };
+    if (longer + unknown > n * MOST_SHARE) {
+      return { outcome: "not_measurable", reason: named(said`${who}, so far ${longer} of them spent longer after their first close than before it, and ${unknown} still open could take that past half, so we can't say yet whether most of them did.`, { longer, unknown, mostPct: MOST_PCT }), evidence: c.evidence };
     }
     return {
       outcome: "pass",
-      summary: named(said`${who}, ${longer} spent longer from their first close to their final close, or to today, than they had taken to be closed the first time, which isn't more than ${word("half")} of them.${openSaid}${timesSaid} Days are calendar days.`, { longer }),
+      summary: named(said`${who}, ${longer} spent longer from their first close to their final close, or to today, than they had taken to be closed the first time, which isn't more than half of them.${openSaid}${timesSaid} Days are calendar days.`, { longer, mostPct: MOST_PCT }),
       evidence: c.evidence,
       segmentsChecked: segments,
       facts,
