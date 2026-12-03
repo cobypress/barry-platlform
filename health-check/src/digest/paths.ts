@@ -95,17 +95,21 @@ export function figuresOf(f: Finding): Figure[] | undefined {
   return own.length === list.length && own.every((n, i) => n === list[i]!.value) ? all : undefined;
 }
 
-/** The engine's sentence for stage history that began too lately (reached.ts historyTooRecentSaid, DECISIONS.md 886), and the day it says. */
-const HISTORY_TOO_RECENT = /Stage history begins on (\d{1,2} (?:January|February|March|April|May|June|July|August|September|October|November|December) \d{4}), so no deal has yet had the \d+ days? deals here take to close\. Later checks will measure deals from that day\./;
-export const HISTORY_TOO_RECENT_START = new RegExp(`^${HISTORY_TOO_RECENT.source}`);
+/**
+ * The engine's words for stage history that began too lately (reached.ts, DECISIONS.md 886, 890): the whole
+ * sentence, or a summary's "were left out: stage history begins ...", and how it begins, a day or our words.
+ */
+const BEGINS = /[Ss]tage history begins (on \d{1,2} (?:January|February|March|April|May|June|July|August|September|October|November|December) \d{4}|on the day of this check|after the day of this check)/;
+const HISTORY_TOO_RECENT = new RegExp(`${BEGINS.source}(?:\\. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known\\.|, and how long those deals take to close is not yet known\\.)`);
+export const HISTORY_TOO_RECENT_START = new RegExp(`^${BEGINS.source}\\. That is not yet long enough to compare stages: `);
 
 /**
  * The unlock line for it, with the one figure its reason already says: the day
- * the history begins, which is never after the check's own (876, 886).
+ * the history begins, which is never after the check's own (876, 886, 890).
  */
 export function historyTooRecentUnlock(reason: string): string | undefined {
-  const day = HISTORY_TOO_RECENT.exec(reason)?.[1];
-  return day ? `We need stage history that goes back further than the time deals take to close; it begins on ${day}.` : undefined;
+  const begins = HISTORY_TOO_RECENT.exec(reason)?.[1];
+  return begins ? `We need stage history that goes back further than the time deals take to close; it begins ${begins}.` : undefined;
 }
 
 /** Why nothing is said, read from the engine's own sentence (insights.ts and variants.ts): its kind, or `other`. */

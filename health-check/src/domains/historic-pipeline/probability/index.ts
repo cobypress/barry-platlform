@@ -233,6 +233,23 @@ export function loadProbabilities(ctx: Ctx): Loaded {
 }
 
 
+/**
+ * Nothing tested, and at least one stage held back because the stage history
+ * began too lately (890): the history sentence, then the stages too many of
+ * whose deals are still open, then those that truly had too few: reached by a
+ * deal, with a period or no closed deal at all, and not enough closed, won and
+ * lost in it.
+ */
+function recentReason(ctx: Ctx, start: string, counted: Array<Pick<StageFigures, "stage" | "probability" | "tooOpen" | "lagDays" | "from"> & { historyTooRecent: boolean }>, deals: CohortDeal[]): string {
+  // A stage no deal reached is listed from the settings only, and says nothing here.
+  const few = counted.filter((s) => s.probability !== null && !s.historyTooRecent && !s.tooOpen && (s.lagDays === null || s.from !== null) && deals.some((d) => reached(d, s.stage))).map((s) => s.stage);
+  const { minSample } = ctx.calibration;
+  const fewSaid = few.length
+    ? valued(said` ${andList(few.map((s) => said`${org(s)}`))} didn't have enough deals that reached ${few.length === 1 ? said`it` : said`them`} and have since closed to be tested: a stage needs ${minSample} or more, with ${MIN_EACH_OUTCOME} won and ${MIN_EACH_OUTCOME} lost.`, { minSample, minEachOutcome: MIN_EACH_OUTCOME, minEachOutcome2: MIN_EACH_OUTCOME })
+    : said``;
+  return said`${historyTooRecentSaid(ctx, start)}${tooOpenSaid(counted)}${fewSaid}`;
+}
+
 /** One stage's deals in its period, and its figures but for the bars that count every stage tested. */
 function stageOf(ctx: Ctx, s: { stage: string; probability: number | null }, deals: CohortDeal[], history: { start: string | null; before: CohortDeal[] }) {
   const { lagDays, from, to, cohort, closed, open, tooOpen, dayOf, leftOut, start, historyTooRecent } = periodOf(ctx, deals, s.stage, "reached", history);
@@ -241,7 +258,8 @@ function stageOf(ctx: Ctx, s: { stage: string; probability: number | null }, dea
   const untested =
     s.probability === null ? "No probability is set on this stage"
     : lagDays === null ? "No closed deal has reached this stage, so how long its deals take to close isn't known"
-    : !from ? "No deal could have reached this stage early enough in the window to have closed by now"
+    // Held back only because the stage history began too lately: said as that (DECISIONS.md 890).
+    : !from ? (historyTooRecent ? historyTooRecentSaid(ctx, start) : "No deal could have reached this stage early enough in the window to have closed by now")
     : tooOpen ? `Too many of the deals that reached ${s.stage} in this period are still open to say how often they are won`
     : !enough(minSample, closed.length, won) ? `${SEGMENT_NOTE}, or fewer than ${MIN_EACH_OUTCOME} won and ${MIN_EACH_OUTCOME} lost`
     : null;
@@ -297,13 +315,12 @@ function build(ctx: Ctx, data: PipelineData): Loaded {
   // Nothing to test: not measurable, with what stood in the way.
   if (tested === 0) {
     const open = counted.filter((s) => s.probability !== null && s.tooOpen).map((s) => s.stage);
-    // No period for any stage with a probability and a lag, only because the stage history began too lately:
-    // said as that, never as too few won and lost (DECISIONS.md 886). Every period starts on the same day.
+    // A stage held back only because the stage history began too lately (DECISIONS.md 886, 890): the history is said
+    // first, then only what is true of the others, each by name, never a blanket "none had enough" over every stage.
     const recent = counted.filter((s) => s.probability !== null && s.historyTooRecent);
-    const other = counted.filter((s) => s.probability !== null && s.lagDays !== null && !s.historyTooRecent);
-    if (open.length === 0 && recent.length > 0 && other.length === 0) {
-      const said = (): string => historyTooRecentSaid(recent[0]!.start, Math.min(...recent.map((s) => s.lagDays!)));
-      // Made again on each load (loadProbabilities), so the finding's own sentence names the day and the lag for the strict check, as the metric's does.
+    if (recent.length > 0) {
+      const said = (): string => recentReason(ctx, recent[0]!.start, counted, deals);
+      // Made again on each load (loadProbabilities), so the finding's own sentence names the day for the strict check, as the metric's does.
       return nm(said(), said);
     }
     return nm(
@@ -461,7 +478,7 @@ const segmentsChecked = (ctx: Ctx, deals: CohortDeal[]): SegmentCheck[] =>
     .map(([dimension, keyOf]) => ({ dimension, segments: new Set(deals.map((d) => keyOf(d.deal))).size }));
 
 /** What kept stages with a probability from being tested because too many of their deals are still open, said beside a pass. */
-function tooOpenSaid(stages: StageFigures[]): Said {
+function tooOpenSaid(stages: Array<Pick<StageFigures, "stage" | "probability" | "tooOpen">>): Said {
   const open = stages.filter((s) => s.probability !== null && s.tooOpen).map((s) => s.stage);
   if (open.length === 0) return said``;
   return said` For ${andList(open.map((s) => said`${org(s)}`))}, too many of the deals that reached ${open.length === 1 ? said`it` : said`them`} in ${open.length === 1 ? said`its` : said`their`} period are still open to say how often they are won.`;

@@ -217,10 +217,21 @@ const CASES: Case[] = [
   { name: "too many still open", specs: [...through(), ...deals(30, SKIPS, 25, 60), ...open(6, SKIPS)], notStated: "too_many_open", unlock: CLOSE_UNLOCK },
   { name: "too slow to close for the period", specs: [...through(), ...deals(30, SKIPS, 25, 60)].map((d, i) => ({ ...d, days: 900, createdAt: SLOW + i * 3_600_000 })), notStated: "too_slow_to_close", unlock: CLOSE_UNLOCK },
   // History that began on the check's own day (a lag of 1 day) or the day before (2 days): no period, said as such (886).
-  { name: "stage history begins on the check's own day", specs: planted("2026-10-31T01:00:00Z", 10), notStated: "history_too_recent", unlock: recentUnlock("31 October 2026"), reason: "We couldn't compare any skipped stage or move back. Stage history begins on 31 October 2026, so no deal has yet had the 1 day deals here take to close. Later checks will measure deals from that day." },
-  { name: "stage history begins the day before", specs: planted("2026-10-30T09:00:00Z", 25), notStated: "history_too_recent", unlock: recentUnlock("30 October 2026"), reason: "We couldn't compare any skipped stage or move back. Stage history begins on 30 October 2026, so no deal has yet had the 2 days deals here take to close. Later checks will measure deals from that day." },
+  { name: "stage history begins on the check's own day", specs: planted("2026-10-31T01:00:00Z", 10), notStated: "history_too_recent", unlock: recentUnlock("31 October 2026"), reason: "We couldn't compare any skipped stage or move back. Stage history begins on 31 October 2026. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day." },
+  { name: "stage history begins the day before", specs: planted("2026-10-30T09:00:00Z", 25), notStated: "history_too_recent", unlock: recentUnlock("30 October 2026"), reason: "We couldn't compare any skipped stage or move back. Stage history begins on 30 October 2026. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day." },
   // The lag's 2 days before: the period is that one day, its deals are compared, and too few were won and lost, which is true.
   { name: "stage history begins the lag's days before", specs: planted("2026-10-29T09:00:00Z", 25), notStated: "too_few_won_and_lost", unlock: FEW_UNLOCK, reason: "No skipped stage or move back had enough won and lost deals on both sides, among deals that reached the same point, to compare." },
+  // Case A of 890's review: young history, 100 still open. No figure for how long deals take.
+  { name: "stage history begins two days before, most deals still open", specs: [...planted("2026-10-29T09:00:00Z", 50), ...deals(100, USUAL, 0, 1).map((d, i) => ({ ...d, open: true, createdAt: Date.parse("2026-10-29T10:00:00Z") + i * 10_000 }))], notStated: "history_too_recent", unlock: recentUnlock("29 October 2026"), reason: "We couldn't compare any skipped stage or move back. Stage history begins on 29 October 2026. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day." },
+  // One comparison measured, one left out for young history: no gap found, and the summary says which was left out (890).
+  {
+    name: "a comparison measured and one left out for young history",
+    specs: [
+      ...[...deals(60, USUAL, 30, 60), ...deals(30, SKIPS, 15, 60)].map((d, i) => ({ ...d, createdAt: Date.parse("2026-10-29T09:00:00Z") + i * 10_000, days: 2 / 24 })),
+      ...deals(30, ["Prospecting", "Discovery", "Negotiation"], 15, 60).map((d, i) => ({ ...d, createdAt: Date.parse("2026-10-29T09:30:00Z") + i * 10_000, days: 50 / 24 })),
+    ],
+    notStated: "no_gap_found",
+  },
   { name: "the stage history couldn't be read", specs: deals(40, USUAL, 20, 60), org: { history: "unavailable" }, notStated: "deals_not_read" },
   { name: "a stage with no meaning", specs: [...deals(40, USUAL, 20, 60), ...deals(5, ["Prospecting", "Mystery"], 0, 5)], notStated: "stages_not_mapped", unlock: MAP_UNLOCK },
   { name: "stage history isn't tracked", specs: deals(40, USUAL, 20, 60), org: { history: "none" }, notStated: "history_not_tracked" },
@@ -308,8 +319,11 @@ describe("constructed orgs, through the real analysis (DECISIONS.md 758)", () =>
     { kind: "too_slow_to_close", reason: "We couldn't compare any skipped stage or move back. Deals that reached Proposal took so long to close that none made since 31 October 2024 has had time to, so none could be counted yet.", unlock: CLOSE_UNLOCK },
     { kind: "too_slow_to_close", reason: "We couldn't compare any skipped stage or move back. Deals that reached Proposal took so long to close that none made since 31 October 2024 has had time to, so none could be counted yet. Of the deals made early enough to compare that reached Discovery, too many are still open. The others had too few won and lost deals on both sides.", unlock: CLOSE_UNLOCK },
     { kind: "too_many_open", reason: "We couldn't compare any skipped stage or move back. Of the deals made early enough to compare that reached Proposal, too many are still open.", unlock: CLOSE_UNLOCK },
-    { kind: "history_too_recent", reason: "We couldn't compare any skipped stage or move back. Stage history begins on 31 October 2026, so no deal has yet had the 1 day deals here take to close. Later checks will measure deals from that day.", unlock: recentUnlock("31 October 2026") },
-    { kind: "history_too_recent", reason: "We couldn't compare any skipped stage or move back. Stage history begins on 30 October 2026, so no deal has yet had the 2 days deals here take to close. Later checks will measure deals from that day. Of the deals made early enough to compare that reached Discovery, too many are still open. The others had too few won and lost deals on both sides.", unlock: recentUnlock("30 October 2026") },
+    { kind: "history_too_recent", reason: "We couldn't compare any skipped stage or move back. Comparisons of deals that reached Negotiation were left out: stage history begins on 29 October 2026, and how long those deals take to close is not yet known. Of the deals made early enough to compare that reached Discovery, too many are still open.", unlock: recentUnlock("29 October 2026") },
+    { kind: "history_too_recent", reason: "We couldn't compare any skipped stage or move back. Stage history begins on the day of this check. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day.", unlock: "We need stage history that goes back further than the time deals take to close; it begins on the day of this check." },
+    { kind: "no_gap_found", reason: "We couldn't tell whether skipping a stage or being sent back went with winning more or less often. In the 1 comparison we could make, between deals that reached the same point, a gap in win rate would have had to be about 25 points or more to tell it from chance, and none was, so a smaller difference may be there unseen. Comparisons of deals that reached Negotiation were left out: stage history begins on 29 October 2026, and how long those deals take to close is not yet known.", unlock: undefined },
+    { kind: "history_too_recent", reason: "We couldn't compare any skipped stage or move back. Stage history begins on 31 October 2026. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day.", unlock: recentUnlock("31 October 2026") },
+    { kind: "history_too_recent", reason: "We couldn't compare any skipped stage or move back. Stage history begins on 30 October 2026. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day. Of the deals made early enough to compare that reached Discovery, too many are still open. The others had too few won and lost deals on both sides.", unlock: recentUnlock("30 October 2026") },
     { kind: "too_many_open", reason: "We couldn't compare any skipped stage or move back. Of the deals made early enough to compare that reached Proposal, too many are still open. The others had too few won and lost deals on both sides.", unlock: CLOSE_UNLOCK },
     { kind: "deals_not_read", reason: "OpportunityHistory couldn't be read: the read was refused", unlock: undefined },
     { kind: "deals_not_read", reason: "Opportunities couldn't be read: the read was refused", unlock: undefined },
@@ -332,7 +346,7 @@ describe("constructed orgs, through the real analysis (DECISIONS.md 758)", () =>
     for (const line of [FEW_UNLOCK, CLOSE_UNLOCK, MAP_UNLOCK]) assert.ok(!/\d/.test(line), line);
   });
 
-  test("stage history too recent: the strict shadow traces the day and the lag, in the reason and the unlock line (886)", async () => {
+  test("stage history too recent: the strict shadow traces the day, in the reason and the unlock line (886, 890)", async () => {
     for (const name of ["stage history begins on the check's own day", "stage history begins the day before"]) {
       const made = await orgWith(CASES.find((c) => c.name === name)!.specs);
       const read = (file: string) => (existsSync(join(made.dir, file)) ? JSON.parse(readFileSync(join(made.dir, file), "utf8")) : {});
@@ -344,8 +358,8 @@ describe("constructed orgs, through the real analysis (DECISIONS.md 758)", () =>
       // And the rule names the day and the lag with the sentence it writes, under its finding, for when the block is scoped.
       const f = made.input.findings.find((x) => x.ruleId === PATH_INSIGHTS_RULE)!;
       const day = /begins on (\d+) October 2026/.exec(f.summary)![1]!;
-      const lag = Number(/had the (\d+) days? /.exec(f.summary)![1]);
-      assert.deepEqual([read(NAMED_VALUES_FILE)[f.id]?.["historyStart@date"], read(NAMED_VALUES_FILE)[f.id]?.["lagDays@day"]], [Number(`202610${day.padStart(2, "0")}`), lag], name);
+      assert.equal(read(NAMED_VALUES_FILE)[f.id]?.["historyStart@date"], Number(`202610${day.padStart(2, "0")}`), name);
+      assert.ok(!Object.keys(read(NAMED_VALUES_FILE)[f.id] ?? {}).some((k) => /lag/i.test(k)), name);
     }
   });
 });

@@ -13,6 +13,7 @@ import { SalesforceError } from "../../salesforce/client.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 import { historicPipelineModule } from "../historic-pipeline/index.ts";
 import { PROBABILITY_METRIC, PROBABILITY_RULE, reached } from "../historic-pipeline/probability/index.ts";
+import { historyDayOf, historyTooRecentSaid } from "../historic-pipeline/reached.ts";
 import { outside, wilson } from "../historic-pipeline/probability/wilson.ts";
 import { checkedDigest } from "../../digest/checked.ts";
 import { strictShadow, type StrictShadow } from "../../digest/strict.ts";
@@ -838,56 +839,147 @@ describe("the synthetic org keeps the comparison in its files and serves none of
   });
 });
 
-// ─── Stage history that began too lately (DECISIONS.md 886) ──────────────────
+// ─── Stage history that began too lately (DECISIONS.md 886, 890) ─────────────
 
-describe("stage history that began too lately is said as such (decision 886)", () => {
-  /**
-   * 20 deals, 2 of them won, whose stage history is the org's only one: each made and entering every stage from
-   * 09:00 UTC (01:00 on the check's own day, so before the run) `daysBefore` days before the run's day, and
-   * closing `hours` later. On the check's day 10 hours: a lag of 1 day; the day before and two days before, 25 hours: 2 days.
-   */
-  const planted = (daysBefore: number, hours: number): Spec[] =>
-    deals(20, USUAL, 2).map((d, i) => {
-      const at = Date.parse(`2026-10-${31 - daysBefore}T${daysBefore === 0 ? "01" : "09"}:00:00Z`) + i * 60_000;
-      return { ...d, at, enter: USUAL.map((_, k) => at + k * 1000), closedAt: at + hours * 3_600_000 };
-    });
-  const PLANTS: Array<[string, Spec[], string | null]> = [
-    ["on the check's own day", planted(0, 10), "Stage history begins on 31 October 2026, so no deal has yet had the 1 day deals here take to close. Later checks will measure deals from that day."],
-    ["the day before", planted(1, 25), "Stage history begins on 30 October 2026, so no deal has yet had the 2 days deals here take to close. Later checks will measure deals from that day."],
-    // Two days before, with a lag of 2: the period is that one day, so the deals in it are counted, and too few were won.
-    ["the lag's 2 days before", planted(2, 25), null],
-  ];
+describe("stage history that began too lately is said as such, and every sentence is true of each stage it speaks for (decisions 886, 890)", () => {
+  const H = 3_600_000;
+  /** `n` deals along `path`, `won` of them won, the org's own history: each made and entering every stage `enter` after `at`, a second apart, closing `close` hours after it (null: still open). */
+  const mk = (n: number, won: number, path: string[], at: number, enter: number[], close: number | null): Spec[] =>
+    deals(n, path, won).map((d, i) => ({ ...d, at: at + i * 1000, enter: enter.map((o) => at + i * 1000 + o), closedAt: close === null ? null : at + i * 1000 + close * H }));
+  const QUICK = [0, 1000, 2000, 3000];
+  const T = (iso: string) => Date.parse(iso);
+  const HISTORY = (day: string) => `Stage history begins on ${day}. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day.`;
   const OLD = "No open stage could be tested: none with a probability set had enough deals that reached it and have since closed, with 5 won and 5 lost.";
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const datesIn = (text: string): string[] =>
     [...text.matchAll(/\b(\d{1,2}) (January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})\b/g)].map(([, d, m, y]) => `${y}-${String(MONTHS.indexOf(m!) + 1).padStart(2, "0")}-${d!.padStart(2, "0")}`);
+  /** Each stage's closed deals, won and lost, counted here from the deals planted, whatever the rule counts. */
+  const counts = (specs: Spec[], stage: string) => {
+    const closed = specs.filter((d) => d.path.includes(stage) && d.closedAt !== null);
+    return { closed: closed.length, won: closed.filter((d) => d.outcome === "won").length, lost: closed.filter((d) => d.outcome !== "won").length };
+  };
+  /** The check's date as the documents print it (the UTC day of its moment) and as the portal does (London): the earlier. */
+  const CHECK_DAY = "2026-10-31";
+  const run = (specs: Spec[], zone?: string) => {
+    const x = extractsOf(specs);
+    if (zone) (x.get("org") as { data: Array<{ TimeZoneSidKey: string }> }).data[0]!.TimeZoneSidKey = zone;
+    const output = analyseExtracts(x, { calibration, modules: [historicPipelineModule] });
+    const f = output.insights.find((y) => y.ruleId === PROBABILITY_RULE)!;
+    const metric = output.insightMetrics.find((m) => m.id === PROBABILITY_METRIC)!;
+    const text = f.status === "not_measurable" ? f.notMeasurableReason! : f.summary;
+    // Every sentence it prints, the segments' reasons too, holds no date after the check's.
+    const segs = metric.status === "measured" ? metric.segments.map((g) => g.notMeasurableReason ?? "") : [];
+    for (const t of [text, ...segs]) for (const d of datesIn(t)) assert.ok(d <= CHECK_DAY, `${d} in: ${t}`);
+    // As an automatic run stores it and the documents' pass would print it: unchanged (no document carries it, 703, 706).
+    assert.equal(plainWords(text), text);
+    return { output, f, metric, text };
+  };
+  /** The sentence for the cause says no figure but the day, and names only the day for the strict check. */
+  const assertHistory = (o: ReturnType<typeof run>, day: string, iso: string) => {
+    assert.ok(o.text.startsWith(HISTORY(day)), o.text);
+    assert.equal(notMeasurableKind(o.text), "too_little_data");
+    assert.equal(o.f.notMeasurableKind, "too_little_data");
+    assert.ok(!/took so long|days? deals here/.test(o.text), o.text);
+    // The day is named for the strict check by both the metric and the rule; no lag is named or said (890).
+    for (const id of [PROBABILITY_METRIC, o.f.id]) {
+      assert.equal(o.output.named?.[id]?.["historyStart@date"], Number(iso.replaceAll("-", "")), id);
+      assert.ok(!Object.keys(o.output.named?.[id] ?? {}).some((k) => /lag/i.test(k)), id);
+    }
+    assert.equal(o.metric.status === "not_measurable" ? o.metric.reason : null, o.text);
+  };
 
-  for (const [name, specs, said] of PLANTS) {
-    test(`history that begins ${name}: ${said ? "said as such, and nothing else" : "the period is counted, and the old reason is said where it is true"}`, () => {
-      const output = analyseExtracts(extractsOf(specs), { calibration, modules: [historicPipelineModule] });
-      const f = output.insights.find((x) => x.ruleId === PROBABILITY_RULE)!;
-      const metric = output.insightMetrics.find((m) => m.id === PROBABILITY_METRIC)!;
-      assert.equal(f.status, "not_measurable");
-      const reason = f.notMeasurableReason!;
-      assert.equal(metric.status === "not_measurable" ? metric.reason : null, reason);
-      if (said) {
-        assert.equal(reason, said);
-        assert.equal(notMeasurableKind(reason), "too_little_data");
-        assert.equal(f.notMeasurableKind, "too_little_data");
-        // No count of won or lost, and no claim about slowness.
-        assert.ok(!/won|lost|so long/.test(reason), reason);
-        // The day and the lag are named for the strict check, with the sentence that writes them.
-        const lag = Number(/had the (\d+) days? /.exec(said)![1]);
-        const day = datesIn(said)[0]!.replaceAll("-", "");
-        // Named where the reason is first made, the metric's build, which the rule's finding shares (loadProbabilities).
-        assert.deepEqual([output.named?.[PROBABILITY_METRIC]?.["historyStart@date"], output.named?.[PROBABILITY_METRIC]?.["lagDays@day"]], [Number(day), lag]);
-      } else {
-        assert.equal(reason, OLD);
-      }
-      for (const d of datesIn(reason)) assert.ok(d <= "2026-10-31", `${d} in: ${reason}`);
-      // As the documents' pass would print it, were it printed: unchanged (no document carries it, 703, 706).
-      assert.equal(plainWords(reason), reason);
-      console.log(`${name}: ${reason}`);
-    });
-  }
+  test("history from the check's own day, quick deals: the history sentence alone", () => {
+    const specs = mk(20, 2, USUAL, T("2026-10-31T01:00:00Z"), QUICK, 10);
+    const o = run(specs);
+    assertHistory(o, "31 October 2026", "2026-10-31");
+    assert.equal(o.text, HISTORY("31 October 2026"));
+    console.log(`check's day: ${o.text}`);
+  });
+
+  test("history from the day before: the history sentence alone", () => {
+    const o = run(mk(20, 2, USUAL, T("2026-10-30T09:00:00Z"), QUICK, 25));
+    assert.equal(o.text, HISTORY("30 October 2026"));
+    assertHistory(o, "30 October 2026", "2026-10-30");
+    console.log(`day before: ${o.text}`);
+  });
+
+  test("history from the lag's days before: a one-day period is counted, and too few won is true of every stage", () => {
+    const specs = mk(20, 2, USUAL, T("2026-10-29T09:00:00Z"), QUICK, 25);
+    const o = run(specs);
+    assert.equal(o.text, OLD);
+    for (const stage of USUAL) assert.ok(counts(specs, stage).won < 5, stage);
+    console.log(`lag's days before: ${o.text}`);
+  });
+
+  test("case A, young history with most deals open: no figure for how long deals take, which only the quick ones would give", () => {
+    // 20 closed 50 hours after reaching every stage, 10 won; 100 still open. A lag read from the closed would say 3 days.
+    const specs = [...mk(20, 10, USUAL, T("2026-10-29T09:00:00Z"), QUICK, 50), ...mk(100, 0, USUAL, T("2026-10-29T10:00:00Z"), QUICK, null)];
+    const o = run(specs);
+    assert.equal(o.text, HISTORY("29 October 2026"));
+    assertHistory(o, "29 October 2026", "2026-10-29");
+    // Nothing said of too few: each stage had 10 won and 10 lost closed.
+    for (const stage of USUAL) assert.deepEqual(counts(specs, stage), { closed: 20, won: 10, lost: 10 }, stage);
+    console.log(`case A: ${o.text}`);
+  });
+
+  test("case B, mixed and measured: the stage held back says the history sentence in its segment, never \"early enough in the window\"", () => {
+    // Prospecting's deals include 20 that only reached it and closed after 50 hours: its lag is 3 days, so no period.
+    // The later stages' deals closed 2 hours after reaching them: a lag of 1 day, a period, and 10 won and 10 lost each.
+    const at = T("2026-10-29T09:00:00Z");
+    const specs = [...mk(20, 10, USUAL, at, [0, H, H + 1000, H + 2000], 3), ...mk(20, 10, [A], at, [0], 50)];
+    const o = run(specs);
+    assert.equal(o.metric.status, "measured");
+    assert.equal(segmentOf(o.metric, "reached in the period", A)!.notMeasurableReason, HISTORY("29 October 2026"));
+    for (const stage of [B, C, D]) assert.equal(segmentOf(o.metric, "reached in the period", stage)!.notMeasurableReason, null, stage);
+    assert.ok(!(o.metric as Measured).segments.some((g) => /early enough in the window/.test(g.notMeasurableReason ?? "")));
+    assert.match(o.text, /^None of the 3 stages we could test /);
+    for (const stage of [B, C, D]) assert.deepEqual(counts(specs, stage), { closed: 20, won: 10, lost: 10 }, stage);
+    console.log(`case B: ${o.text} | ${A}: ${segmentOf(o.metric, "reached in the period", A)!.notMeasurableReason}`);
+  });
+
+  test("case C, mixed and none tested: the history sentence, then too few said only of the stages it is true of, by name", () => {
+    const at = T("2026-10-29T09:00:00Z");
+    const specs = [...mk(20, 0, USUAL, at, [0, H, H + 1000, H + 2000], 3), ...mk(20, 10, [A], at, [0], 50)];
+    const o = run(specs);
+    assert.equal(o.text, `${HISTORY("29 October 2026")} Discovery, Proposal and Negotiation didn't have enough deals that reached them and have since closed to be tested: a stage needs 5 or more, with 5 won and 5 lost.`);
+    assertHistory(o, "29 October 2026", "2026-10-29");
+    assert.ok(!o.text.includes(OLD));
+    // True of each stage it speaks for: Prospecting had 10 won and 30 lost, so it isn't among those with too few;
+    // the three named had none won.
+    assert.deepEqual(counts(specs, A), { closed: 40, won: 10, lost: 30 });
+    for (const stage of [B, C, D]) assert.ok(counts(specs, stage).won < 5, stage);
+    console.log(`case C: ${o.text}`);
+  });
+
+  test("deals too slow for the window, history long before it: never said as history too recent (the review's first mutant)", () => {
+    // Made from May 2024 and closed some 900 days later: the period would end before the window starts.
+    const specs = mk(20, 10, USUAL, T("2024-05-01T09:00:00Z"), QUICK, 900 * 24).map((d, i) => ({ ...d, at: d.at! + i * DAY, enter: d.enter!.map((e) => e + i * DAY), closedAt: d.closedAt! + i * DAY }));
+    const o = run(specs);
+    assert.equal(o.text, OLD);
+    assert.ok(!/Stage history begins/.test(o.text));
+  });
+
+  test("history from after the check's own moment, the same day: the day said is the check's, never later (the review's third mutant)", () => {
+    // The run is at 12:00 UTC; the history starts at 12:30 and its deals close by 13:00.
+    const o = run(mk(20, 2, USUAL, T("2026-10-31T12:30:00Z"), QUICK, 0.4));
+    assert.equal(o.text, HISTORY("31 October 2026"));
+  });
+
+  test("an org east of UTC whose day is already the next: \"the day of this check\", never a day after the one the documents and portal print", () => {
+    // The documents print the check's date as the UTC day of its moment and the portal as London's, never earlier: 31 October.
+    // At 12:00 UTC it is 1 November in Auckland. The window ends on the UTC day, so a closed deal's history can't start
+    // later than it through the analysis; the words are held here for when one can.
+    const ctx = { now: new Date(AS_OF), data: (() => ({ status: "ok", data: [{ TimeZoneSidKey: "Pacific/Auckland" }] })) } as unknown as Parameters<typeof historyDayOf>[0];
+    assert.deepEqual(historyDayOf(ctx, "2026-10-31"), { kind: "on", day: "2026-10-31" });
+    assert.deepEqual(historyDayOf(ctx, "2026-11-01"), { kind: "check_day" });
+    assert.deepEqual(historyDayOf(ctx, "2026-11-02"), { kind: "after" });
+    assert.equal(historyTooRecentSaid(ctx, "2026-11-01"), "Stage history begins on the day of this check. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day.");
+    assert.equal(historyTooRecentSaid(ctx, "2026-11-02"), "Stage history begins after the day of this check. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from the day it begins.");
+    // West of UTC the org's day is the earlier, and is printed.
+    const west = { ...ctx, data: (() => ({ status: "ok", data: [{ TimeZoneSidKey: "America/Los_Angeles" }] })) } as unknown as Parameters<typeof historyDayOf>[0];
+    assert.deepEqual(historyDayOf(west, "2026-10-31"), { kind: "on", day: "2026-10-31" });
+    assert.deepEqual(historyDayOf(west, "2026-11-01"), { kind: "after" });
+    // And through the analysis, in Auckland: whatever is said holds no date after 31 October.
+    run(mk(20, 2, USUAL, Date.parse("2026-10-30T11:00:00Z"), QUICK, 23), "Pacific/Auckland");
+  });
 });

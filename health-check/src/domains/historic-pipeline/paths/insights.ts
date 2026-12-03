@@ -5,7 +5,7 @@ import { andList } from "../../../engine/said-forms.ts";
 import type { SegmentCheck } from "../../../schemas/index.ts";
 import { dimensions, groupBy, median, round1 } from "../metrics.ts";
 import { DRIVER_GAP } from "../drivers.ts";
-import { cohortDeals, comparable, daySaid, historyTooRecentSaid, periodOf, type CohortDeal, type Period } from "../reached.ts";
+import { beginsSaid, cohortDeals, comparable, daySaid, historyDayOf, historyTooRecentSaid, periodOf, type CohortDeal, type Period } from "../reached.ts";
 import { closingOut, loadPaths, sendBacks, type PathDeal, type Paths } from "./variants.ts";
 
 // The insights read from the paths deals take (DECISIONS.md 703): each a
@@ -399,7 +399,7 @@ function whoSaid(c: Comparison, stage: string, startedBefore: string | null, clo
 const stagesSaid = (stages: string[]): Said => andList(stages.map((s) => said`${org(s)}`));
 
 /** What kept comparisons from being tested, each reason said once with its stages. Empty when nothing was kept back. */
-function untestedSaid(all: Array<{ untested: Untested | null; period: Period }>, others: boolean): Said {
+function untestedSaid(ctx: Ctx, all: Array<{ untested: Untested | null; period: Period }>, others: boolean): Said {
   const stagesWith = (u: Untested): string[] => [...new Set(all.filter((s) => s.untested === u).map((s) => s.period.stage))];
   // No period only because the stage history began too lately is said as that, never as deals too slow to close (DECISIONS.md 886).
   const recent = all.filter((s) => s.untested === "no period" && s.period.historyTooRecent);
@@ -407,7 +407,19 @@ function untestedSaid(all: Array<{ untested: Untested | null; period: Period }>,
   const late = [...new Set(slow.map((s) => s.period.stage))];
   const open = stagesWith("too open");
   const few = all.some((s) => s.untested === "too few");
-  const recentSaid = recent.length ? said` ${historyTooRecentSaid(recent[0]!.period.start, Math.min(...recent.map((s) => s.period.lagDays!)))}` : said``;
+  // Every comparison held back for it, and nothing else: the history sentence. Otherwise those left out for it, by stage,
+  // so a summary that measured something, or held others back for other reasons, doesn't read as if nothing was (890).
+  const onlyRecent = !others && all.every((s) => s.untested === "no period" && s.period.historyTooRecent);
+  const recentStages = [...new Set(recent.map((s) => s.period.stage))];
+  const recentDay = recent.length ? historyDayOf(ctx, recent[0]!.period.start) : null;
+  const recentSaid = !recentDay
+    ? said``
+    : onlyRecent
+      ? said` ${historyTooRecentSaid(ctx, recent[0]!.period.start)}`
+      : (() => {
+          const text = said` Comparisons of deals that reached ${stagesSaid(recentStages)} were left out: stage history ${beginsSaid(recentDay)}, and how long those deals take to close is not yet known.`;
+          return recentDay.kind === "on" ? named(text, { historyStart: [recentDay.day, "date"] }) : text;
+        })();
   const lateSaid = late.length
     ? said` Deals that reached ${stagesSaid(late)} took so long to close that none made since ${daySaid(slow[0]!.period.start)} has had time to, so none could be counted yet.`
     : said``;
@@ -503,12 +515,12 @@ export const pathInsights: Rule = {
     const testedCs = all.flatMap((s) => (s.c ? [s.c] : []));
     const summary =
       testedCs.length > 0
-        ? named(said`We couldn't tell whether skipping a stage or being sent back went with winning more or less often. In the ${plural(tried, "comparison")} we could make, between deals that reached the same point, a gap in win rate would have had to be about ${smallestTellable(testedCs, bar)} points or more to tell it from chance, and none was, so a smaller difference may be there unseen.${untestedSaid(all, true)}`, { tried })
+        ? named(said`We couldn't tell whether skipping a stage or being sent back went with winning more or less often. In the ${plural(tried, "comparison")} we could make, between deals that reached the same point, a gap in win rate would have had to be about ${smallestTellable(testedCs, bar)} points or more to tell it from chance, and none was, so a smaller difference may be there unseen.${untestedSaid(ctx, all, true)}`, { tried })
         : all.length === 0
           ? said`No deal skipped a stage of the usual path or was sent back to an earlier stage, so there was nothing to compare.`
           : all.every((s) => s.untested === "too few")
             ? said`No skipped stage or move back had enough won and lost deals on both sides, among deals that reached the same point, to compare.`
-            : said`We couldn't compare any skipped stage or move back.${untestedSaid(all, false)}`;
+            : said`We couldn't compare any skipped stage or move back.${untestedSaid(ctx, all, false)}`;
     return {
       outcome: "pass",
       summary,

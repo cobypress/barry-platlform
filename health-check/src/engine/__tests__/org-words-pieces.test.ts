@@ -1520,7 +1520,19 @@ const SIGNED_OFF: string[] = [
   "src/domains/historic-pipeline/paths/insights.ts: between",
   "src/domains/historic-pipeline/paths/insights.ts: daySaid(slow[0]!.period.start)",
   // Decision 886: stage history that began too lately, said by the helper both rules share (reached.ts historyTooRecentSaid, typed Said).
-  "src/domains/historic-pipeline/paths/insights.ts: historyTooRecentSaid(recent[0]!.period.start, Math.min(...recent.map((s) => s.period.lagDays!)))",
+  "src/domains/historic-pipeline/paths/insights.ts: historyTooRecentSaid(ctx, recent[0]!.period.start)",
+  // Decision 890: comparisons left out for it, by stage (stagesSaid, ours with the org's stage names marked) and how the history begins (beginsSaid, ours).
+  "src/domains/historic-pipeline/paths/insights.ts: beginsSaid(recentDay)",
+  "src/domains/historic-pipeline/paths/insights.ts: stagesSaid(recentStages)",
+  // Decision 890: nothing tested and a stage held back for young history: the history sentence, the stages too open
+  // (tooOpenSaid), then those truly short, by name (org), with the calibrated bars.
+  "src/domains/historic-pipeline/probability/index.ts: historyTooRecentSaid(ctx, start)",
+  "src/domains/historic-pipeline/probability/index.ts: tooOpenSaid(counted)",
+  "src/domains/historic-pipeline/probability/index.ts: fewSaid",
+  "src/domains/historic-pipeline/probability/index.ts: andList(few.map((s) => said`${org(s)}`))",
+  "src/domains/historic-pipeline/probability/index.ts: minSample",
+  "src/domains/historic-pipeline/probability/index.ts: MIN_EACH_OUTCOME",
+  "src/domains/historic-pipeline/probability/index.ts: MIN_EACH_OUTCOME",
   "src/domains/historic-pipeline/paths/insights.ts: recentSaid",
   "src/domains/historic-pipeline/paths/insights.ts: fewSaid",
   "src/domains/historic-pipeline/paths/insights.ts: lateSaid",
@@ -1528,8 +1540,8 @@ const SIGNED_OFF: string[] = [
   "src/domains/historic-pipeline/paths/insights.ts: smallestTellable(testedCs, bar)",
   "src/domains/historic-pipeline/paths/insights.ts: stagesSaid(late)",
   "src/domains/historic-pipeline/paths/insights.ts: stagesSaid(open)",
-  "src/domains/historic-pipeline/paths/insights.ts: untestedSaid(all, false)",
-  "src/domains/historic-pipeline/paths/insights.ts: untestedSaid(all, true)",
+  "src/domains/historic-pipeline/paths/insights.ts: untestedSaid(ctx, all, false)",
+  "src/domains/historic-pipeline/paths/insights.ts: untestedSaid(ctx, all, true)",
   "src/domains/historic-pipeline/paths/insights.ts: whoSaid(c, from, null, { count: closedOut, to })",
   "src/domains/historic-pipeline/paths/insights.ts: whoSaid(c, reached, before ? stage : null)",
   "src/domains/historic-pipeline/probability/index.ts: daySaid(s.from!)",
@@ -1582,9 +1594,9 @@ const SIGNED_OFF: string[] = [
   "src/domains/historic-pipeline/reached.ts: Number(day.slice(8, 10))",
   "src/domains/historic-pipeline/probability/index.ts: daySaid(s.to!)",
   "src/domains/historic-pipeline/reached.ts: monthOf(day)",
-  // Decision 886: the day stage history begins (a day of ours, daySaid) and the lag in days (plural, our noun).
-  "src/domains/historic-pipeline/reached.ts: daySaid(start)",
-  'src/domains/historic-pipeline/reached.ts: plural(lagDays, "day")',
+  // Decisions 886, 890: the day stage history begins (a day of ours, daySaid), or our words for one that can't be printed (beginsSaid).
+  "src/domains/historic-pipeline/reached.ts: daySaid(h.day)",
+  "src/domains/historic-pipeline/reached.ts: beginsSaid(h)",
   // Review round 2: the bounds, the parts, the period's days and the reasons a stage wasn't tested.
   "src/domains/historic-pipeline/probability/index.ts: MIN_EACH_OUTCOME",
   "src/domains/historic-pipeline/probability/index.ts: MIN_EACH_OUTCOME",

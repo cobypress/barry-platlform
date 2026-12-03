@@ -75,8 +75,10 @@ describe("the kind of a reason", () => {
     ["Only 3 cases came in by email in the last year, fewer than the 20 we need.", "too_little_data"],
     // 876: history read, but begun on the check's own day.
     ["Case status history begins on 3 December 2026, so no case has a full day of history yet. Later checks will count cases made from the day after.", "too_little_data"],
-    ["Stage history begins on 3 December 2026, so no deal has yet had the 1 day deals here take to close. Later checks will measure deals from that day.", "too_little_data"],
-    ["Stage history begins on 2 December 2026, so no deal has yet had the 12 days deals here take to close. Later checks will measure deals from that day.", "too_little_data"],
+    ["Stage history begins on 3 December 2026. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day.", "too_little_data"],
+    ["Stage history begins on 2 December 2026. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day. Discovery didn't have enough deals that reached it and have since closed to be tested: a stage needs 20 or more, with 5 won and 5 lost.", "too_little_data"],
+    ["Stage history begins on the day of this check. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day.", "too_little_data"],
+    ["Stage history begins after the day of this check. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from the day it begins.", "too_little_data"],
     // Unreadable.
     ["We can't yet see how often your team opens dashboards. Salesforce only tells us when the person running the check last opened each one, which says nothing about anyone else.", "unreadable"],
     ["Users couldn't be read: INSUFFICIENT_ACCESS", "unreadable"],

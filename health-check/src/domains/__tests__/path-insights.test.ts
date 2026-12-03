@@ -736,44 +736,77 @@ describe("a consultant-led run's documents leave the insights out, and are what 
   });
 });
 
-// ─── Stage history that began too lately (DECISIONS.md 886) ──────────────────
+// ─── Stage history that began too lately (DECISIONS.md 886, 890) ─────────────
 
-describe("stage history that began too lately is said as such (decision 886)", () => {
-  /**
-   * 60 deals through the usual path and 8 that skipped Discovery, 34 of them won, the org's only stage history:
-   * each made from `start`, 10 seconds apart, and closed `hours` later. From 01:00 UTC on the check's own day,
-   * 10 hours: a lag of 1 day; from 09:00 the day before or two days before, 25 hours: 2 days.
-   */
-  const planted = (start: string, hours: number): Spec[] =>
-    [...deals(60, USUAL, 30, 60), ...deals(8, SKIPS_DISCOVERY, 4, 60)].map((d, i) => ({ ...d, createdAt: Date.parse(start) + i * 10_000, days: hours / 24 }));
-  const PLANTS: Array<[string, Spec[], string | null]> = [
-    ["on the check's own day", planted("2026-10-31T01:00:00Z", 10), "We couldn't compare any skipped stage or move back. Stage history begins on 31 October 2026, so no deal has yet had the 1 day deals here take to close. Later checks will measure deals from that day."],
-    ["the day before", planted("2026-10-30T09:00:00Z", 25), "We couldn't compare any skipped stage or move back. Stage history begins on 30 October 2026, so no deal has yet had the 2 days deals here take to close. Later checks will measure deals from that day."],
-    // Two days before, with a lag of 2: the period is that one day, so its deals are compared, and too few were won and lost.
-    ["the lag's 2 days before", planted("2026-10-29T09:00:00Z", 25), "No skipped stage or move back had enough won and lost deals on both sides, among deals that reached the same point, to compare."],
-  ];
+describe("stage history that began too lately is said as such, and every sentence is true of what it speaks for (decisions 886, 890)", () => {
+  const HISTORY = (day: string) => `Stage history begins on ${day}. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day.`;
+  /** Made from `start`, 10 seconds apart, each closed `hours` later (or still open). */
+  const from = (start: string, specs: Spec[], hours: number, open = false): Spec[] =>
+    specs.map((d, i) => ({ ...d, createdAt: Date.parse(start) + i * 10_000, days: hours / 24, ...(open ? { open: true } : {}) }));
+  const planted = (start: string, hours: number): Spec[] => from(start, [...deals(60, USUAL, 30, 60), ...deals(8, SKIPS_DISCOVERY, 4, 60)], hours);
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const datesIn = (text: string): string[] =>
     [...text.matchAll(/\b(\d{1,2}) (January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})\b/g)].map(([, d, m, y]) => `${y}-${String(MONTHS.indexOf(m!) + 1).padStart(2, "0")}-${d!.padStart(2, "0")}`);
+  const run = (specs: Spec[], slow = false) => {
+    const output = analyseExtracts(extractsOf(specs), { calibration, modules: [historicPipelineModule] });
+    const f = output.insights.find((x) => x.ruleId === RULE)!;
+    for (const d of datesIn(f.summary)) assert.ok(d <= "2026-10-31", `${d} in: ${f.summary}`);
+    // As the documents' pass would print it, were it printed: unchanged (no document carries it, 703).
+    assert.equal(plainWords(f.summary), f.summary);
+    assert.ok(!/days? deals here/.test(f.summary) && (slow || !/took so long to close/.test(f.summary)), f.summary);
+    return { output, f };
+  };
+  const named = (o: ReturnType<typeof run>) => o.output.named?.[o.f.id] ?? {};
 
-  for (const [name, specs, said] of PLANTS) {
-    test(`history that begins ${name}: said as it is, and never as deals too slow to close`, () => {
-      const output = analyseExtracts(extractsOf(specs), { calibration, modules: [historicPipelineModule] });
-      const f = output.insights.find((x) => x.ruleId === RULE)!;
-      assert.equal(f.status, "passed");
-      assert.equal(f.summary, said);
-      // No count of won or lost and no claim about slowness, for this cause.
-      assert.ok(!/took so long to close/.test(f.summary), f.summary);
-      if (/^Stage history begins/.test(f.summary.replace(/^We couldn't compare any skipped stage or move back\. /, ""))) {
-        assert.ok(!/won|lost/.test(f.summary), f.summary);
-        // The day and the lag are named for the strict check, by the rule that writes them.
-        const lag = Number(/had the (\d+) days? /.exec(f.summary)![1]);
-        assert.deepEqual([output.named?.[f.id]?.["historyStart@date"], output.named?.[f.id]?.["lagDays@day"]], [Number(datesIn(f.summary)[0]!.replaceAll("-", "")), lag]);
-      }
-      for (const d of datesIn(f.summary)) assert.ok(d <= "2026-10-31", `${d} in: ${f.summary}`);
-      // As the documents' pass would print it, were it printed: unchanged (no document carries it, 703, 706).
-      assert.equal(plainWords(f.summary), f.summary);
-      console.log(`${name}: ${f.summary}`);
+  for (const [name, start, hours, day] of [["the check's own day", "2026-10-31T01:00:00Z", 10, "31 October 2026"], ["the day before", "2026-10-30T09:00:00Z", 25, "30 October 2026"]] as const) {
+    test(`history from ${name}: every comparison held back for it, said with the history sentence alone`, () => {
+      const o = run(planted(start, hours));
+      assert.equal(o.f.status, "passed");
+      assert.equal(o.f.summary, `We couldn't compare any skipped stage or move back. ${HISTORY(day)}`);
+      assert.ok(!/won|lost/.test(o.f.summary));
+      assert.equal(named(o)["historyStart@date"], Number(start.slice(0, 10).replaceAll("-", "")));
+      assert.ok(!Object.keys(named(o)).some((k) => /lag/i.test(k)));
+      console.log(`${name}: ${o.f.summary}`);
     });
   }
+
+  test("history from the lag's days before: a one-day period, compared, and too few won and lost is true of the skipped side", () => {
+    const specs = planted("2026-10-29T09:00:00Z", 25);
+    const o = run(specs);
+    assert.equal(o.f.summary, "No skipped stage or move back had enough won and lost deals on both sides, among deals that reached the same point, to compare.");
+    // The skipped side: 8 deals, 4 won and 4 lost, under 5 of each.
+    const skipped = specs.filter((d) => d.path === SKIPS_DISCOVERY);
+    assert.deepEqual([skipped.filter((d) => d.outcome === "won").length, skipped.filter((d) => d.outcome !== "won").length], [4, 4]);
+    console.log(`lag's days before: ${o.f.summary}`);
+  });
+
+  test("case A, young history with most deals open: the history sentence, no figure for how long deals take", () => {
+    const specs = [...planted("2026-10-29T09:00:00Z", 50), ...from("2026-10-29T10:00:00Z", deals(100, USUAL, 0, 1), 1, true)];
+    const o = run(specs);
+    assert.equal(o.f.summary, `We couldn't compare any skipped stage or move back. ${HISTORY("29 October 2026")}`);
+    console.log(`case A: ${o.f.summary}`);
+  });
+
+  test("mixed: one comparison measured, another left out for young history, and the summary says which", () => {
+    // Quick deals: 60 through the usual path and 30 that skipped Discovery, each half won, closed 2 hours after they were
+    // made, so Proposal has a period and the skip is compared. 30 more skipped Proposal and closed after 50 hours: a
+    // quarter of the deals that reached Negotiation, so its period would end before the history starts.
+    const quick = from("2026-10-29T09:00:00Z", [...deals(60, USUAL, 30, 60), ...deals(30, SKIPS_DISCOVERY, 15, 60)], 2);
+    const slow = from("2026-10-29T09:30:00Z", deals(30, ["Prospecting", "Discovery", "Negotiation"], 15, 60), 50);
+    const o = run([...quick, ...slow]);
+    assert.match(o.f.summary, /^We couldn't tell whether skipping a stage or being sent back went with winning more or less often\. In the 1 comparison we could make, /);
+    assert.ok(o.f.summary.endsWith(" Comparisons of deals that reached Negotiation were left out: stage history begins on 29 October 2026, and how long those deals take to close is not yet known."), o.f.summary);
+    assert.ok(!o.f.summary.includes("That is not yet long enough to compare stages"), "never as if nothing was measured");
+    // True of what it speaks for: the comparison left out is the skip of Proposal, whose deals reached Negotiation and closed.
+    assert.deepEqual([slow.length, slow.filter((d) => d.outcome === "won").length], [30, 15]);
+    assert.equal(named(o)["historyStart@date"], 20261029);
+    console.log(`mixed: ${o.f.summary}`);
+  });
+
+  test("deals too slow for the window, history long before it: never said as history too recent (the review's first mutant)", () => {
+    const made = Date.parse("2024-05-01T09:00:00Z");
+    const slow = [...deals(60, USUAL, 30, 60), ...deals(30, SKIPS_DISCOVERY, 25, 60)].map((d, i) => ({ ...d, days: 900, createdAt: made + i * 3_600_000 }));
+    const o = run(slow, true);
+    assert.equal(o.f.summary, "We couldn't compare any skipped stage or move back. Deals that reached Proposal took so long to close that none made since 31 October 2024 has had time to, so none could be counted yet.");
+  });
 });
