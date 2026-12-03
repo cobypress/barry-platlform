@@ -7,6 +7,7 @@ import { UNSCORED_RULES, unscoredVersion } from "../domains/scoring.ts";
 import { changedAcross, foundByStricter, issueUnder, passedOnlyByChange, passedUnder, wentBack } from "../engine/loosened.ts";
 import { said, type Said } from "../engine/org-words.ts";
 import { moneyUnits } from "../render/format.ts";
+import { attributionFigures, attributionNote, type Attribution } from "./attribution.ts";
 
 // The re-check (roadmap Stage 5): what changed since the first health check.
 // Checks are lined up by rule, not by finding, because a rule can raise one
@@ -110,6 +111,11 @@ export type Progress = {
   checksChanged?: ChecksChanged;
   /** Storage then and now (DECISIONS.md 500). Null when this run has no storage finding, so nothing is said. */
   storage: StorageProgress | null;
+  /**
+   * What moved the score, split into fixes, new issues and the rest (DECISIONS.md 865), set by buildReport on every
+   * comparison it makes. Optional, so a comparison made before it reads, prints and is checked as before.
+   */
+  attribution?: Attribution;
 };
 
 export type StorageReading = { used: number; max: number };
@@ -591,10 +597,16 @@ export const changedPassNow = (p: Pick<Progress, "ruleChanged" | "changedUnscore
 export function progressNoteWeight(p: Progress): number {
   const one = [movedAreas(p).length, p.unknown.length, p.newlyMeasured?.length ?? 0].filter((n) => n > 0).length + (p.unscoredMoves?.length ?? 0);
   const two = [p.ruleChanged?.length ?? 0, p.stricter?.length ?? 0, p.storage ? 1 : 0].filter((n) => n > 0).length;
-  return one + 2 * two + (p.checksChanged ? CHECKS_CHANGED_WEIGHT : 0);
+  return one + 2 * two + (p.checksChanged ? CHECKS_CHANGED_WEIGHT : 0) + (attributionNote(p.attribution) ? ATTRIBUTION_WEIGHT : 0);
 }
 /** The weight of the sentence that our checks changed, as measured (DECISIONS.md 786). */
 const CHECKS_CHANGED_WEIGHT = 1;
+/**
+ * The weight of the note on what moved the score (DECISIONS.md 865, 866): 341 characters at its longest (T4 with the
+ * cap, what new issues took off, then T2), measured so: 2 overflows four of 782's fullest sets, 3 fits them all.
+ * Measured again for 867 at 366 characters (T4 with the cap, the zero form, then T2): 3 still fits them all.
+ */
+export const ATTRIBUTION_WEIGHT = 3;
 
 /** How many lists the slide shows, each in its own column (DECISIONS.md 782): Fixed, Still open, New since then and Not checked this time, where not empty. */
 export const progressColumns = (p: Progress): number => [p.fixed, p.remaining, p.added, p.notRunNow ?? []].filter((l) => l.length > 0).length;
@@ -642,8 +654,13 @@ export function progressFigures(p: Progress): number[] {
   const changedCheck = p.ruleChanged?.length ? [p.ruleChanged.length, ...changedKinds(p).map((k) => k.length).filter((n) => n > 0)] : [];
   const stricterCheck = p.stricter?.length ? [p.stricter.length] : [];
   const notChecked = p.notRunNow?.length ? [p.notRunNow.length] : [];
-  return [...pairs, ...changes, p.fixed.length, p.remaining.length, p.added.length, p.unknown.length, ...overflow, ...storage, ...notCompared, ...firstTime, ...changedCheck, ...stricterCheck, ...notChecked];
+  // What moved the score (DECISIONS.md 865): each count and part as its sentence prints it, signed where T6 signs it.
+  const split = attributionFigures(p.attribution).numbers;
+  return [...pairs, ...changes, p.fixed.length, p.remaining.length, p.added.length, p.unknown.length, ...overflow, ...storage, ...notCompared, ...firstTime, ...changedCheck, ...stricterCheck, ...notChecked, ...split];
 }
+
+/** The points the sentences on what moved the score print ("added 7 points"), which the number check reads as points (DECISIONS.md 865). */
+export const progressPoints = (p: Progress): number[] => attributionFigures(p.attribution).points;
 
 /** The day counts the storage sentences print ("in 118 days", "every 30 days"). The number check reads them as days, not plain counts. */
 export function progressDays(p: Progress): number[] {

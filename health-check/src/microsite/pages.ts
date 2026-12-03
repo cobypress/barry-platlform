@@ -17,6 +17,7 @@ import { practiceFor, practiceId, sourceLabel } from "../practice/index.ts";
 import { activeUsersChart, lightningChart, loginChannelsChart, rankScorecard } from "../render/charts.ts";
 import { areaWeight } from "../domains/scoring.ts";
 import { checksChangedSentence, NOT_CHECKED_HEADING, storageSentences } from "../progress/compare.ts";
+import { attributionAreaLines, attributionNote } from "../progress/attribution.ts";
 import { accessBlock, automationLists, automationTable, dataModelDiagram, DIAGRAM_KEY, hasDocument, integrationsBlock, objectsTable, relationshipsTable, sharingTable } from "../render/documented.ts";
 
 // The customer microsite's pages (roadmap Stage 4). Built for a browser, not
@@ -220,8 +221,12 @@ function progress(r: Render, report: BuiltReport): string {
   const score = p.score.before !== null && p.score.after !== null ? `<div class="stat"><b>${p.score.before} to ${p.score.after}</b><span>Barometer score</span></div>` : "";
   // That our checks changed between the two runs (DECISIONS.md 786), directly above the line on money, as on the slide.
   const changedChecks = checksChangedSentence(p);
+  // What moved the score (DECISIONS.md 865): the overall's sentences, then a line for each area that moved.
+  const split = attributionNote(p.attribution);
+  const lines = attributionAreaLines(p.attribution);
+  const moved = `${split ? `<p>${r.t(split)}</p>` : ""}${lines.length ? `<ul>${lines.map((l) => `<li>${r.t(l.text)}</li>`).join("")}</ul>` : ""}`;
   return page(
-    `<h1>Since your last health check</h1><div class="stats">${score}${p.worth ? `<div class="stat"><b>${m(p.worth.before)} to ${m(p.worth.after)}</b><span>${r.t("What the open issues are worth")}</span></div>` : ""}</div>${list("Fixed", p.fixed)}${list("Still open", p.remaining)}${list("New since then", p.added)}${list("Can't tell yet", p.unknown)}${list(NOT_CHECKED_HEADING, p.notRunNow ?? [])}${storageSentences(p).map((s) => `<p>${r.t(s)}</p>`).join("")}${changedChecks ? `<p>${r.t(changedChecks)}</p>` : ""}${p.worth ? `<p class="muted">${r.t("Some of the change in money can come from the business itself, not only from fixes.")}</p>` : ""}`,
+    `<h1>Since your last health check</h1><div class="stats">${score}${p.worth ? `<div class="stat"><b>${m(p.worth.before)} to ${m(p.worth.after)}</b><span>${r.t("What the open issues are worth")}</span></div>` : ""}</div>${moved}${list("Fixed", p.fixed)}${list("Still open", p.remaining)}${list("New since then", p.added)}${list("Can't tell yet", p.unknown)}${list(NOT_CHECKED_HEADING, p.notRunNow ?? [])}${storageSentences(p).map((s) => `<p>${r.t(s)}</p>`).join("")}${changedChecks ? `<p>${r.t(changedChecks)}</p>` : ""}${p.worth ? `<p class="muted">${r.t("Some of the change in money can come from the business itself, not only from fixes.")}</p>` : ""}`,
   );
 }
 

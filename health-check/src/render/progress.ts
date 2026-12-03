@@ -1,6 +1,7 @@
 import type { BuiltReport } from "../narrative/sections.ts";
 import { domainLabel } from "../narrative/select.ts";
 import { BIGGEST_MOVES, changedPassNow, checksChangedSentence, firstTimeNote, movedAreas, noLongerScoredIn, NOT_CHECKED_HEADING, progressColumns, progressListed, storageSentences, stricterNote } from "../progress/compare.ts";
+import { attributionNote } from "../progress/attribution.ts";
 import { compactMoney } from "./format.ts";
 import type { Render } from "./html.ts";
 
@@ -69,6 +70,9 @@ export function progressPage(r: Render, report: BuiltReport): string {
     .filter((a) => p.unscoredMoves?.includes(a.domain))
     .map((a) => `<p class="note">${r.t(`${pairOf(a)}. ${SCORE_MOVED_UNSCORED}`)}</p>`)
     .join("")}`;
+  // What moved the overall score (DECISIONS.md 865): one note, under the "Biggest moves" line; its room is in progressNoteWeight.
+  const split = attributionNote(p.attribution);
+  const moved = split ? `<p class="note">${r.t(split)}</p>` : "";
   const unknown = p.unknown.length ? `<p class="note">${r.t(`We can't tell yet for ${p.unknown.length} more, because they couldn't be measured this time. The raw notes list them.`)}</p>` : "";
   // Checks the earlier health check didn't make, or made and couldn't measure, aren't new problems (DECISIONS.md 673, 809).
   const firstNote = firstTimeNote(p);
@@ -86,5 +90,5 @@ export function progressPage(r: Render, report: BuiltReport): string {
   const changedChecks = sentence ? `<p class="note">${r.t(sentence)}</p>` : "";
   // The eyebrow and heading sit on the page itself, as on every other slide, so a
   // continued slide carries them (DECISIONS.md 505).
-  return `<div class="eyebrow">${r.t("Since your last health check")}</div><h2>${r.t("What has changed")}</h2><div class="progress">${pair}<div class="lists"${progressColumns(p) > 3 ? ` style="grid-template-columns: repeat(4, 1fr)"` : ""}>${list("Fixed", p.fixed)}${list("Still open", p.remaining)}${list("New since then", p.added)}${list(NOT_CHECKED_HEADING, p.notRunNow ?? [])}</div>${areas}${unknown}${firstTime}${changedCheck}${stricter}${storage}${changedChecks}<p class="note">${r.t("Some of the change in money can come from the business itself, not only from fixes.")}</p></div>`;
+  return `<div class="eyebrow">${r.t("Since your last health check")}</div><h2>${r.t("What has changed")}</h2><div class="progress">${pair}<div class="lists"${progressColumns(p) > 3 ? ` style="grid-template-columns: repeat(4, 1fr)"` : ""}>${list("Fixed", p.fixed)}${list("Still open", p.remaining)}${list("New since then", p.added)}${list(NOT_CHECKED_HEADING, p.notRunNow ?? [])}</div>${areas}${moved}${unknown}${firstTime}${changedCheck}${stricter}${storage}${changedChecks}<p class="note">${r.t("Some of the change in money can come from the business itself, not only from fixes.")}</p></div>`;
 }

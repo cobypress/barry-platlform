@@ -464,7 +464,12 @@ describe("the progress page at its fullest with the engine's own titles, and pas
       ),
     );
     const earlier: ReportInput = { ...input, run: limitsAt("2026-07-14T12:00:00.000Z"), findings: before, scores: scoreDomains(run.modules, before) };
-    return buildReport({ ...input, run: limitsAt("2026-11-09T12:00:00.000Z", { id: `${run.id}-recheck`, baselineRunId: run.id }), findings: later, scores: scoreDomains(run.modules, later), baseline: earlier });
+    // The slide's boundaries here were planted before the note on what moved the score (DECISIONS.md 865): read as a
+    // comparison made before it, so each case still sits where it was measured. The note's own room and carry-over are
+    // 782's and 783's fullest sets in approved-words.test.ts.
+    const built = buildReport({ ...input, run: limitsAt("2026-11-09T12:00:00.000Z", { id: `${run.id}-recheck`, baselineRunId: run.id }), findings: later, scores: scoreDomains(run.modules, later), baseline: earlier });
+    const { attribution: _split, ...progress } = built.progress!;
+    return { ...built, progress };
   };
   const kinds = (data: [number, number], file: [number, number]) => ({
     DataStorageMBUsed: data[0], DataStorageMBMax: data[1], DataStorageMBShare: Math.round((data[0] / data[1]) * 1000) / 10,

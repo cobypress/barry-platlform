@@ -12,7 +12,7 @@ import { spansIfCurrent, textSha256, type OrgSpan } from "../engine/org-words.ts
 import { engineOwn, orgValuesOf } from "../engine/automatic-words.ts";
 import { areaReasonFrom, areaReasonParts, AREA_REASON_TODAY, UNSCORED_RULES, unscoredVersion } from "../domains/scoring.ts";
 import { hasLoosened, hasTightened, issueUnder, passedUnder } from "../engine/loosened.ts";
-import { DIGEST_VERSION, NAMED_PEOPLE_SENTENCE, RunDigest, type DigestArea, type DigestReadiness, type DigestFinding, type DigestMetric, type DigestTotal, type DigestValueModel, type SentenceOrgWords } from "../schemas/digest.ts";
+import { DigestAttribution, DIGEST_VERSION, NAMED_PEOPLE_SENTENCE, RunDigest, type DigestArea, type DigestReadiness, type DigestFinding, type DigestMetric, type DigestTotal, type DigestValueModel, type SentenceOrgWords } from "../schemas/digest.ts";
 import { FIX_PROMPT_MAX, type Finding, type Metric } from "../schemas/index.ts";
 import type { Inventory } from "../schemas/inventory.ts";
 import { GROUPS, HEADLINE_KINDS, type ValueKind } from "../value/model.ts";
@@ -385,6 +385,7 @@ export function buildDigest({ report, pseudonyms, inventory, madeAt, probability
   const paths = digestPaths(report);
   // Caught and parsed apart: a block that fails is left out, and the digest is the one without it (849).
   const probability = probabilityBefore(report, probabilitySteps);
+  const attribution = digestAttribution(report);
   // Typed by the parse below, which holds every id and code to its shape.
   const raw = {
     version: DIGEST_VERSION,
@@ -422,6 +423,8 @@ export function buildDigest({ report, pseudonyms, inventory, madeAt, probability
     ...(paths ? { paths } : {}),
     // Each stage's probability against how often its deals were won (DECISIONS.md 845); none for a run that made no such comparison.
     ...(probability ? { probability } : {}),
+    // What moved the score since the baseline (DECISIONS.md 865): numbers and ids; none for a run with no baseline.
+    ...(attribution ? { attribution } : {}),
   };
   orgValues = orgValuesOf({ metrics: report.metrics, findings: report.input.findings, stages: report.input.calibration.stages.map((s) => s.name) });
   const guarded = guardDigest(raw, pseudonyms, "", "", digestOurs(orgValues));
@@ -439,6 +442,22 @@ export function buildDigest({ report, pseudonyms, inventory, madeAt, probability
   const marked = guardedProbability ? probabilityAfter(guardedProbability, report, probabilitySteps) : null;
   return RunDigest.parse(marked ? { ...withPaths, probability: marked } : withoutProbability);
 }
+
+/**
+ * The split of the score's move as the report has it (DECISIONS.md 865), parsed apart: a block that does not parse
+ * is left out, never the digest. Numbers and ids only, so nothing in it is text.
+ */
+export function digestAttribution(report: Pick<BuiltReport, "progress">): DigestAttribution | null {
+  const a = report.progress?.attribution;
+  if (!a) return null;
+  const parsed = DigestAttribution.safeParse(a);
+  return parsed.success ? parsed.data : null;
+}
+
+/** The split's ids and codes by full path (DECISIONS.md 865): the guard and the checker skip them. */
+export const ATTRIBUTION_CODE_PATHS: ReadonlySet<string> = new Set([
+  "attribution.baselineRunId", "attribution.overall.withheld", "attribution.areas[].domain", "attribution.areas[].withheld", "attribution.areas[].fixedFindingIds", "attribution.areas[].newFindingIds",
+]);
 
 /** The readiness block before the guard: codes, ids and the texts as the report has them. */
 function digestReadiness(r: Readiness): DigestReadiness {
@@ -709,7 +728,7 @@ export function digestOurs(orgValues: ReadonlySet<string>): OursAsWritten {
  * constants of ours (digestOurs), served as written; by default there are none.
  */
 export function guardDigest<T>(value: T, pseudonyms: Pseudonymiser, key = "", path = "", ours: OursAsWritten = () => false, owner?: Readonly<Record<string, unknown>>): T {
-  if (STRUCTURAL_KEYS.has(key) || ID_MAPS.has(key) || READINESS_CODE_PATHS.has(path) || PATHS_CODE_PATHS.has(path) || PROBABILITY_CODE_PATHS.has(path)) return value;
+  if (STRUCTURAL_KEYS.has(key) || ID_MAPS.has(key) || READINESS_CODE_PATHS.has(path) || PATHS_CODE_PATHS.has(path) || PROBABILITY_CODE_PATHS.has(path) || ATTRIBUTION_CODE_PATHS.has(path)) return value;
   if (typeof value === "string") return (ours(path, value, owner) ? value : digestText(value, pseudonyms)) as T;
   if (Array.isArray(value)) return value.map((v) => guardDigest(v, pseudonyms, key, `${path}[]`, ours, owner)) as T;
   if (value && typeof value === "object") {

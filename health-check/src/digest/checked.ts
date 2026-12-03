@@ -8,7 +8,7 @@ import { replaceMarked, type Marked } from "../fix/marked.ts";
 import { HELD_FOR_US_MASKS } from "../render/render-released.ts";
 import { NAMED_PEOPLE_SENTENCE, RunDigest, type SentenceOrgWords } from "../schemas/digest.ts";
 import type { Inventory } from "../schemas/inventory.ts";
-import { buildDigest, READINESS_CODE_PATHS } from "./build.ts";
+import { ATTRIBUTION_CODE_PATHS, buildDigest, READINESS_CODE_PATHS } from "./build.ts";
 import { PATHS_CODE_PATHS } from "./paths.ts";
 import { leftOut, PROBABILITY_CODE_PATHS, type ProbabilitySteps } from "./probability.ts";
 import { spansIfCurrent, type MarkedSentence } from "../engine/org-words.ts";
@@ -127,6 +127,8 @@ export const STRUCTURAL_PATHS: ReadonlySet<string> = new Set([
   ...PATHS_CODE_PATHS,
   // The stage probability block's codes and ids (DECISIONS.md 845).
   ...PROBABILITY_CODE_PATHS,
+  // What moved the score (DECISIONS.md 865): numbers and ids only.
+  ...ATTRIBUTION_CODE_PATHS,
 ]);
 
 /** Every string the digest serves as text: everything outside its structural paths and its marks. */

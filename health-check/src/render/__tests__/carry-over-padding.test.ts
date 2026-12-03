@@ -1235,7 +1235,11 @@ function recheck(retitle: (f: Finding) => Finding = (f) => f): BuiltReport {
     ),
   );
   const earlier: ReportInput = { ...input, run: limitsAt("2026-07-14T12:00:00.000Z"), findings: before, scores: scoreDomains(run.modules, before) };
-  const report = buildReport({ ...input, run: limitsAt("2026-11-09T12:00:00.000Z", { id: `${run.id}-recheck`, baselineRunId: run.id }), findings: later, scores: scoreDomains(run.modules, later), baseline: earlier });
+  // Planted before the note on what moved the score (DECISIONS.md 865): read as a comparison made before it, so the
+  // column still fits but for its last item's margin, as measured. The note's room is 782's and 783's sets.
+  const built = buildReport({ ...input, run: limitsAt("2026-11-09T12:00:00.000Z", { id: `${run.id}-recheck`, baselineRunId: run.id }), findings: later, scores: scoreDomains(run.modules, later), baseline: earlier });
+  const { attribution: _split, ...withoutSplit } = built.progress!;
+  const report = { ...built, progress: withoutSplit };
   return { ...report, progress: { ...report.progress!, fixed: [...report.progress!.fixed].sort((a, b) => Number(b.ruleId === SEGMENT) - Number(a.ruleId === SEGMENT)) } };
 }
 const customer = recheck();
