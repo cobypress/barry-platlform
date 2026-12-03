@@ -3,7 +3,7 @@ import { named } from "../../engine/named.ts";
 import { opportunitiesExtractor, stagesExtractor, wonAccountsExtractor } from "../../extract/opportunities.ts";
 import { daysBefore, monthsBefore } from "../../extract/types.ts";
 import { usersExtractor } from "../../extract/users.ts";
-import { notSized, pct, plural, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
+import { belowMinimum, notSized, pct, plural, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { enteredCurrentStage } from "../current-pipeline/stages.ts";
 import { loadPipeline, unsplitLostReason, type Deal } from "../historic-pipeline/cohort.ts";
 import { median } from "../historic-pipeline/metrics.ts";
@@ -160,7 +160,7 @@ const dormantAccounts: Rule = {
     const typicalWon = typical === null ? null : Math.round(typical);
     const value: Value =
       typical === null
-        ? notSized(named(said`${wonAmounts.length} won deals with amounts is below the calibrated minimum of ${ctx.calibration.minSample}, so there's no typical deal to size this from.`, { wonWithAmounts: wonAmounts.length, minSample: ctx.calibration.minSample }))
+        ? notSized(named(said`${belowMinimum(wonAmounts.length, "won deals with amounts", ctx.calibration.minSample)}, so there's no typical deal to size this from.`, { wonWithAmounts: wonAmounts.length, minSample: ctx.calibration.minSample }))
         : atOwnWinRate(ctx, typical * dormant.length * DEALS_EACH, {
             multiCurrency: data.multiCurrency,
             period: "one-off, if each account buys once more",

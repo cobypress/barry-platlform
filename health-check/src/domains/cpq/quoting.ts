@@ -1,4 +1,4 @@
-import { notSized, pct, plural, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
+import { notSized, onlyCount, pct, plural, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { named as valued } from "../../engine/named.ts";
 import { cpqQuotesExtractor, cpqSetupExtractor, RENEWAL_DAYS, type QuoteRow } from "../../extract/cpq.ts";
 import { missingFieldReason } from "../../extract/fields.ts";
@@ -75,7 +75,7 @@ const discountLeakage: Rule = {
     const { rows, evidence } = read;
     const won = rows.filter((r) => r.deal.category === "won");
     const sample = ctx.calibration.minSample;
-    if (won.length < sample) return { outcome: "not_measurable", reason: valued(said`Only ${plural(won.length, "won deal")} in the window ${won.length === 1 ? "has" : "have"} a primary quote with a list price, and we need ${sample} to compare discounts fairly.`, { won: won.length, sample }), evidence };
+    if (won.length < sample) return { outcome: "not_measurable", reason: valued(said`${onlyCount(won.length, "won deal")} in the window ${won.length === 1 ? "has" : "have"} a primary quote with a list price, and we need ${sample} to compare discounts fairly.`, { won: won.length, sample }), evidence };
     const norm = Math.round(median(won.map((r) => r.discount)) * 10) / 10;
     const overall = winRate(rows);
     const rep = (r: Quoted): string => ctx.userLabel(r.deal.OwnerId);

@@ -1,4 +1,4 @@
-import { notSized, pct, plural, segmentRate, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
+import { notSized, onlyCount, pct, plural, segmentRate, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { named } from "../../engine/named.ts";
 import { orgExtractor } from "../../extract/configuration.ts";
 import { serviceActivityExtractor, serviceCasesExtractor, serviceSetupExtractor, SERVICE_MONTHS, type CaseVolumeRow, type ClosedCaseRow, type OpenCaseRow, type ServiceCases } from "../../extract/service.ts";
@@ -131,7 +131,7 @@ const backlogGrowth: Rule = {
     const opened = inWindow(created.data).reduce((s, r) => s + r.n, 0);
     const shut = inWindow(closed.data).reduce((s, r) => s + r.n, 0);
     const evidence = [ctx.ev(created.source, { count: opened, dateRange: range, note: "Counts by month in the org's time zone" }), ctx.ev(closed.source, { count: shut, dateRange: range })];
-    if (opened < ctx.calibration.minSample) return nm(named(said`Only ${plural(opened, "case")} came in over the last ${GROWTH_MONTHS} full months, fewer than the ${ctx.calibration.minSample} we need.`, { opened, growthMonths: GROWTH_MONTHS, minSample: ctx.calibration.minSample }), evidence);
+    if (opened < ctx.calibration.minSample) return nm(named(said`${onlyCount(opened, "case")} came in over the last ${GROWTH_MONTHS} full months, fewer than the ${ctx.calibration.minSample} we need.`, { opened, growthMonths: GROWTH_MONTHS, minSample: ctx.calibration.minSample }), evidence);
     const growing = months.filter((m) => sum(created.data, m) > sum(closed.data, m)).length;
     const priorities = [...new Set([...created.data, ...closed.data].map(priorityOf))].sort();
     const segmentsChecked: SegmentCheck[] = [{ dimension: "month", segments: months.length }, { dimension: "priority", segments: priorities.length }];
@@ -297,7 +297,7 @@ const firstReply: Rule = {
       if (!first.has(r.ParentId) || t < first.get(r.ParentId)!) first.set(r.ParentId, t);
     }
     const evidence = [ctx.ev(replies.source, { count: replies.data.length, dateRange: yearRange(ctx, SERVICE_MONTHS), note: "The first email sent on each case" }), ctx.ev(data.open.source, { count: emailCases.length, note: "Cases from email, open or closed, created in the last year" })];
-    if (emailCases.length < ctx.calibration.minSample) return nm(named(said`Only ${plural(emailCases.length, "case")} came in by email in the last year, fewer than the ${ctx.calibration.minSample} we need.`, { emailCases: emailCases.length, minSample: ctx.calibration.minSample }), evidence);
+    if (emailCases.length < ctx.calibration.minSample) return nm(named(said`${onlyCount(emailCases.length, "case")} came in by email in the last year, fewer than the ${ctx.calibration.minSample} we need.`, { emailCases: emailCases.length, minSample: ctx.calibration.minSample }), evidence);
     const answered = emailCases.filter((c) => first.has(c.Id) && first.get(c.Id)! >= Date.parse(c.CreatedDate));
     if (answered.length === 0) return nm(said`No email case has a reply sent from Salesforce, so replies may be sent from somewhere else.`, evidence);
     // A case whose reply wasn't read would count as unanswered, and a median from part of the cases isn't theirs.

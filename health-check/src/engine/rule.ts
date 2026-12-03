@@ -1,7 +1,7 @@
 import type { Extractor, SourceInfo } from "../extract/types.ts";
 import type { Calibration, DateRange, RunScope, Effort, Evidence, Guard, ManualAnswer, ManualStep, Metric, RecommendationType, SegmentCheck, Subject, Value } from "../schemas/index.ts";
 import type { Pseudonymiser } from "../privacy/pseudonymiser.ts";
-import { eng, type LiteralText, type Said } from "./org-words.ts";
+import { eng, said, type LiteralText, type Said } from "./org-words.ts";
 
 type Severity = "critical" | "high" | "medium" | "low" | "info";
 type Confidence = "high" | "medium" | "low";
@@ -179,6 +179,37 @@ export function plural(n: number, one: string, many?: string): string;
 export function plural(n: number, one: string, many = `${one}s`): string {
   // The first overload holds both nouns to literal types: the only words here are ours.
   return eng(`${n} ${n === 1 ? one : many}`);
+}
+
+/**
+ * "12 leads is below the calibrated minimum of 30", or at 0 "There are no leads,
+ * which is below the calibrated minimum of 30" (DECISIONS.md 879). Every reader
+ * of the words (the kind, scoring's thin reason, the automatic run's "our
+ * minimum", the printed-words pass) matches "is below the calibrated minimum of
+ * M", so the zero form keeps that phrase whole. From 1 up the text is what the
+ * templates wrote before, byte for byte. `things` is literal nouns, or a sentence
+ * said made, whose marks of the org's words come with it. The caller writes
+ * what follows, the full stop included.
+ */
+export function belowMinimum<const T extends string>(count: number, things: T & LiteralText<T>, minimum: number): Said;
+export function belowMinimum(count: number, things: Said, minimum: number): Said;
+export function belowMinimum(count: number, things: Said, minimum: number): Said {
+  return count === 0 ? said`There are no ${things}, which is below the calibrated minimum of ${minimum}` : said`${count} ${things} is below the calibrated minimum of ${minimum}`;
+}
+
+/** As belowMinimum, for a fixed minimum of ours: "12 reports is below the 20 needed", or at 0 "There are no reports, which is below the 20 needed". */
+export function belowNeeded<const T extends string>(count: number, things: T & LiteralText<T>, needed: number): Said;
+export function belowNeeded(count: number, things: Said, needed: number): Said;
+export function belowNeeded(count: number, things: Said, needed: number): Said {
+  return count === 0 ? said`There are no ${things}, which is below the ${needed} needed` : said`${count} ${things} is below the ${needed} needed`;
+}
+
+/** "Only 3 cases", or at 0 "No cases" (DECISIONS.md 879), for a sentence that goes on as it would after either. Nouns as plural takes them. */
+export function onlyCount<const O extends string>(n: number, one: O & LiteralText<O>): Said;
+export function onlyCount<const O extends string, const M extends string>(n: number, one: O & LiteralText<O>, many: M & LiteralText<M>): Said;
+export function onlyCount(n: number, one: string, many = `${one}s`): string {
+  // Literal nouns only, as plural's overloads hold them: the only words here are ours.
+  return eng(n === 0 ? `No ${many}` : `Only ${n} ${n === 1 ? one : many}`);
 }
 
 /** A pct with one decimal place, for text. The exact figure stays in `facts`. */

@@ -1,4 +1,4 @@
-import { notSized, pct, plural, segmentRate, type Rule, type RuleContext, type RuleResult, type SegmentedRate } from "../../engine/rule.ts";
+import { belowMinimum, notSized, pct, plural, segmentRate, type Rule, type RuleContext, type RuleResult, type SegmentedRate } from "../../engine/rule.ts";
 import { each, named, aside } from "../../engine/named.ts";
 import type { Calibration, Metric, MetricSegment } from "../../schemas/index.ts";
 import { loadPipeline, unorderedReason, unsplitLostReason, type Deal, type PipelineData } from "./cohort.ts";
@@ -79,7 +79,7 @@ export function load(ctx: Ctx): { status: "ok"; data: Ready; process: Process } 
   if (data.unmapped.unordered.length > 0) return { status: "not_measurable", reason: unorderedReason(data.unmapped.unordered), data };
   const closed = closedFromOpen(ctx, data);
   const { minSample } = ctx.calibration;
-  if (closed.length < minSample) return { status: "not_measurable", reason: named(said`${closed.length} closed deals with stage history is below the calibrated minimum of ${minSample}.`, { closed: closed.length, minSample }), data };
+  if (closed.length < minSample) return { status: "not_measurable", reason: named(said`${belowMinimum(closed.length, "closed deals with stage history", minSample)}.`, { closed: closed.length, minSample }), data };
   const paths = new Map(closed.map((d) => [d.Id, pathOf(d)]));
   const won = closed.filter(isWon);
   const lost = closed.filter(isLost);
@@ -144,7 +144,7 @@ export function transitionMatrix(m: Extract<Metric, { status: "measured" }>, cal
 function skipped(ctx: Ctx, data: Ready, p: Process): Metric {
   const definition = base(ctx, data, { ...DEF.skipped, assumptions: [expectedNote(p)] });
   const { minSample } = ctx.calibration;
-  if (p.won.length < minSample) return notMeasurable(definition, named(said`${p.won.length} won deals with stage history is below the calibrated minimum of ${minSample}.`, { won: p.won.length, minSample }));
+  if (p.won.length < minSample) return notMeasurable(definition, named(said`${belowMinimum(p.won.length, "won deals with stage history", minSample)}.`, { won: p.won.length, minSample }));
   if (p.expected.length === 0) return notMeasurable(definition, `No open stage was passed through by more than ${USUAL_SHARE}% of won deals, and the calibration marks none as required.`);
   const rate = (group: Deal[]): number => pct(group.filter((d) => skippedOf(p, d).length > 0).length, group.length);
   const byStage: MetricSegment[] = p.expected.map((stage) => ({ dimension: "skipped stage", key: stage, n: p.won.length, value: pct(p.won.filter((d) => !p.paths.get(d.Id)!.includes(stage)).length, p.won.length), notMeasurableReason: null }));
@@ -171,7 +171,7 @@ function backwards(ctx: Ctx, data: Ready, p: Process): Metric {
 function commonPath(ctx: Ctx, data: Ready, p: Process, deals: Deal[], d: Definition, noun: "won deals" | "lost and no decision deals"): Metric {
   const definition = base(ctx, data, d);
   const { minSample } = ctx.calibration;
-  if (deals.length < minSample) return notMeasurable(definition, named(said`${deals.length} ${noun} with stage history is below the calibrated minimum of ${minSample}.`, { deals: deals.length, minSample }));
+  if (deals.length < minSample) return notMeasurable(definition, named(said`${belowMinimum(deals.length, said`${noun} with stage history`, minSample)}.`, { deals: deals.length, minSample }));
   const counts = new Map<string, number>();
   for (const deal of deals) {
     const key = p.paths.get(deal.Id)!.join(" > ");
@@ -217,7 +217,7 @@ const skippedStages: Rule = {
     if (loaded.status !== "ok") return notMeasurableResult(loaded);
     const { data, process: p } = loaded;
     const { minSample } = ctx.calibration;
-    if (p.won.length < minSample) return { outcome: "not_measurable", reason: named(said`${p.won.length} won deals with stage history is below the calibrated minimum of ${minSample}.`, { won: p.won.length, minSample }), evidence: data.evidence };
+    if (p.won.length < minSample) return { outcome: "not_measurable", reason: named(said`${belowMinimum(p.won.length, "won deals with stage history", minSample)}.`, { won: p.won.length, minSample }), evidence: data.evidence };
     if (p.expected.length === 0) return { outcome: "not_measurable", reason: named(said`No open stage was passed through by more than ${USUAL_SHARE}% of won deals, and the calibration marks none as required.`, { usualShare: [USUAL_SHARE, "percent"] }), evidence: data.evidence };
     const result = segmentRate(p.won, (d) => skippedOf(p, d).length > 0, dimensions(ctx), { segmentLimit: SKIP_SEGMENT_LIMIT, minSegment: minSample });
     if (result.rate <= SKIP_LIMIT && result.hotspots.length === 0) {
@@ -295,7 +295,7 @@ const deadEndStage: Rule = {
     const { data, process: p } = loaded;
     const { minSample } = ctx.calibration;
     const lost = p.lost.filter((d) => stageLeftFrom(d, data) !== null);
-    if (lost.length < minSample) return { outcome: "not_measurable", reason: named(said`${lost.length} lost and no decision deals with stage history is below the calibrated minimum of ${minSample}.`, { lost: lost.length, minSample }), evidence: data.evidence };
+    if (lost.length < minSample) return { outcome: "not_measurable", reason: named(said`${belowMinimum(lost.length, "lost and no decision deals with stage history", minSample)}.`, { lost: lost.length, minSample }), evidence: data.evidence };
     const counts = groupBy(lost, (d) => stageLeftFrom(d, data)!);
     const [stage, dying] = [...counts].sort(([a, x], [b, y]) => y.length - x.length || a.localeCompare(b))[0]!;
     const share = pct(dying.length, lost.length);

@@ -80,7 +80,6 @@ const LITERAL_PIECES: string[] = [
   'src/domains/configuration/documented.ts: what :: "Connected apps" | "Connected apps, named credentials and remote site settings" | "Named credentials" | "Remote site settings"',
   'src/domains/configuration/index.ts: object :: "Account" | "Contact" | "Lead" | "Opportunity"',
   'src/domains/current-pipeline/index.ts: options.subject :: "account" | "rep"',
-  'src/domains/historic-pipeline/deep-dive.ts: noun :: "closed deals with stage history" | "lost and no decision deals with stage history" | "won deals with stage history" | "won deals"',
   'src/domains/historic-pipeline/deep-dive.ts: noun :: "lead source" | "type"',
   'src/domains/historic-pipeline/metrics.ts: kind :: "stages"',
   'src/domains/historic-pipeline/metrics.ts: outcome :: "lost" | "won"',

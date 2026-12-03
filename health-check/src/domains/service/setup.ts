@@ -1,4 +1,4 @@
-import { notSized, pct, plural, segmentRate, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
+import { notSized, onlyCount, pct, plural, segmentRate, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { named as valued } from "../../engine/named.ts";
 import { aiSignalsExtractor, SETTINGS_SOURCE } from "../../extract/ai.ts";
 import { orgExtractor } from "../../extract/configuration.ts";
@@ -320,7 +320,7 @@ const knowledgeUse: Rule = {
   evaluate(ctx) {
     const read = publishedArticles(ctx);
     if ("outcome" in read) return read;
-    if (read.rows.length < MIN_ARTICLES) return nm(valued(said`Only ${plural(read.rows.length, "article")} ${isAre(read.rows.length)} published, fewer than the ${MIN_ARTICLES} it takes for use to mean something.`, { rows: read.rows.length, minArticles: MIN_ARTICLES }), read.evidence);
+    if (read.rows.length < MIN_ARTICLES) return nm(valued(said`${onlyCount(read.rows.length, "article")} ${isAre(read.rows.length)} published, fewer than the ${MIN_ARTICLES} it takes for use to mean something.`, { rows: read.rows.length, minArticles: MIN_ARTICLES }), read.evidence);
     const cases = ctx.data(serviceCasesExtractor);
     const { caseArticles } = ctx.data(serviceActivityExtractor);
     if (cases.closedCases.status !== "ok") return nm(`Closed cases couldn't be read: ${cases.closedCases.reason}`, unavailableEvidence(ctx, cases.closedCases.source));

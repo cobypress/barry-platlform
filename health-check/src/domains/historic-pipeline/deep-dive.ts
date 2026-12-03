@@ -1,4 +1,4 @@
-import { pct, type RuleContext } from "../../engine/rule.ts";
+import { belowMinimum, pct, type RuleContext } from "../../engine/rule.ts";
 import { named } from "../../engine/named.ts";
 import { said, type Said } from "../../engine/org-words.ts";
 import { priorWinsExtractor, type PriorWinRow } from "../../extract/prior-wins.ts";
@@ -25,7 +25,7 @@ const TOP_ACCOUNTS = [1, 3, 5, 10];
 const TOP_SHARE = 10;
 const MULTI_CURRENCY = "The org is multi-currency, and amounts can't be added until historic rates are supplied.";
 
-const thinReason = (n: number, noun: "closed deals with stage history" | "won deals" | "lost and no decision deals with stage history" | "won deals with stage history", minSample: number): Said => named(said`${n} ${noun} is below the calibrated minimum of ${minSample}.`, { n, minSample });
+const thinReason = (n: number, noun: "closed deals with stage history" | "won deals" | "lost and no decision deals with stage history" | "won deals with stage history", minSample: number): Said => named(said`${belowMinimum(n, noun, minSample)}.`, { n, minSample });
 /** What a deal with no amount counts as: "count as zero" says it, and is named with it (DECISIONS.md 773). */
 const NO_AMOUNT = 0;
 const amountOf = (d: Deal): number => d.Amount ?? NO_AMOUNT;
@@ -109,7 +109,7 @@ function quarterlyTrends(ctx: Ctx, data: Ready): Metric[] {
       segmentExemptReason: "Shown by quarter. Team, rep and record type cuts are in the win rate and sales cycle metrics.",
     });
   };
-  const thin = (n: number, noun: string): Point => ({ value: null, n, reason: `${n} ${noun} is below the calibrated minimum of ${minSample}` });
+  const thin = (n: number, noun: "won and lost deals" | "won deals with an amount" | "won deals"): Point => ({ value: null, n, reason: belowMinimum(n, noun, minSample) });
   const [created, wonCount, wonValue, winRate, size, cycle] = all as [Base, Base, Base, Base, Base, Base];
   const unmapped = mapped ? null : unmappedReason("stages", data.unmapped.finalStages);
   return [

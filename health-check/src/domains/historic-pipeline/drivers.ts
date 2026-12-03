@@ -1,4 +1,4 @@
-import { pct, type RuleContext } from "../../engine/rule.ts";
+import { belowMinimum, pct, type RuleContext } from "../../engine/rule.ts";
 import { named, aside } from "../../engine/named.ts";
 import { eng, joinSaid, said, type Said } from "../../engine/org-words.ts";
 import type { Finding, Metric, MetricSegment } from "../../schemas/index.ts";
@@ -116,7 +116,7 @@ export function driverMetrics(ctx: Ctx): Metric[] {
     pushed: { has: (d) => pushesOf(d, fiscal).length >= REPEAT_PUSHES },
     skipped: p.expected.length ? { has: skippedPast } : { reason: said`No open stage was passed through by more than half of won deals, and the calibration marks none as required, so no stage is expected.` },
     backwards: { has: (d) => backwardMoves(p.paths.get(d.Id)!, orderOf) > 0 },
-    long: line === null ? { reason: named(said`${won.length} won deals is below the calibrated minimum of ${minSample}, too few to say how long a won deal usually takes.`, { won: won.length, minSample }) } : { has: (d) => cycle(d) > line },
+    long: line === null ? { reason: named(said`${belowMinimum(won.length, "won deals", minSample)}, too few to say how long a won deal usually takes.`, { won: won.length, minSample }) } : { has: (d) => cycle(d) > line },
   };
 
   const assumptions = [
@@ -127,7 +127,7 @@ export function driverMetrics(ctx: Ctx): Metric[] {
   ];
   const exclusions = [...data.exclusions, ...(noDecision ? [named(said`${noDecision} no decision deals, which the win rate leaves out`, { noDecision })] : [])];
   const b = { ...base(ctx, data, { ...definition, assumptions }), exclusions };
-  if (deals.length < minSample) return [notMeasurable(b, named(said`${deals.length} won and lost deals with stage history is below the calibrated minimum of ${minSample}.`, { deals: deals.length, minSample }))];
+  if (deals.length < minSample) return [notMeasurable(b, named(said`${belowMinimum(deals.length, "won and lost deals with stage history", minSample)}.`, { deals: deals.length, minSample }))];
 
   const segments: MetricSegment[] = [];
   const stats: Record<string, number> = { deals: deals.length, won: won.length, lost: deals.length - won.length, noDecision, minGap: DRIVER_GAP, ...(line === null ? {} : { cycleLineDays: line }) };

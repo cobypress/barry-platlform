@@ -132,7 +132,8 @@ export function notStatedKind(text: string): NotStatedKind {
   // An automatic run's words for the same reasons (automatic-words.ts) are read alike.
   if (/^(The calibration doesn't say|You haven't told us) what these stages mean: /.test(text)) return "stages_not_mapped";
   if (/^Stage history isn't tracked for these deals: /.test(text)) return "history_not_tracked";
-  if (/^\d+ closed deals (?:created since your stage history starts|with stage history) is below (?:the calibrated|our) minimum of \d+\./.test(text)) return "too_few_closed";
+  // "There are no closed deals ..., which is below ..." is the same reason at a count of 0 (DECISIONS.md 879).
+  if (/^(?:\d+ closed deals (?:created since your stage history starts|with stage history)|There are no closed deals (?:created since your stage history starts|with stage history), which) is below (?:the calibrated|our) minimum of \d+\./.test(text)) return "too_few_closed";
   if (/^None of the open stages your closed deals reached has a probability set in Salesforce\./.test(text)) return "no_probability_set";
   if (/^No open stage could be tested: too many of the deals that reached /.test(text)) return "too_many_open";
   if (/^No open stage could be tested: none with a probability set had enough deals that reached it and have since closed, with \d+ won and \d+ lost\./.test(text)) return "too_few_won_and_lost";
@@ -156,9 +157,10 @@ export function unlockOf(kind: NotStatedKind, reason: string): string | undefine
   const line = UNLOCK_LINES[kind];
   if (line) return line;
   if (kind !== "too_few_closed") return undefined;
-  const m = /^(\d+) closed deals (?:created since your stage history starts|with stage history) is below (?:the calibrated|our) minimum of (\d+)\./.exec(reason);
+  const m = /^(?:(\d+) closed deals (?:created since your stage history starts|with stage history)|There are no closed deals (?:created since your stage history starts|with stage history), which) is below (?:the calibrated|our) minimum of (\d+)\./.exec(reason);
   if (!m) return undefined;
-  const [found, needed] = [Number(m[1]), Number(m[2])];
+  // No digit is "There are no closed deals": a count of 0.
+  const [found, needed] = [Number(m[1] ?? 0), Number(m[2])];
   return said`We need at least ${needed} closed deals with stage history to compare each stage's probability with what happened, and found ${found}.`;
 }
 
