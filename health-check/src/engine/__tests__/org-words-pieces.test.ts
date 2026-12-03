@@ -927,6 +927,7 @@ const SIGNED_OFF: string[] = [
   'src/domains/service/paths.ts: daySaid(c.to)',
   'src/domains/service/paths.ts: daySaid(firstFull)',
   'src/domains/service/paths.ts: daySaid(firstWeek)',
+  'src/domains/service/paths.ts: daySaid(historyDay)',
   'src/domains/service/paths.ts: daySaid(start)',
   'src/domains/service/paths.ts: daySaid(start)',
   'src/domains/service/paths.ts: daySaid(start)',
