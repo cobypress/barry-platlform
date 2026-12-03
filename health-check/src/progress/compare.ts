@@ -604,6 +604,7 @@ const CHECKS_CHANGED_WEIGHT = 1;
 /**
  * The weight of the note on what moved the score (DECISIONS.md 865, 866): 341 characters at its longest (T4 with the
  * cap, what new issues took off, then T2), measured so: 2 overflows four of 782's fullest sets, 3 fits them all.
+ * Measured again for 867 at 366 characters (T4 with the cap, the zero form, then T2): 3 still fits them all.
  */
 export const ATTRIBUTION_WEIGHT = 3;
 

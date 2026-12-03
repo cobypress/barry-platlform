@@ -424,14 +424,19 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
   // "couldCheck": the first-time note in its longer form, one of them under a check the earlier run couldn't measure (809).
   // "attribution": the note on what moved the score (DECISIONS.md 865), at the longest of its forms the slide's pair allows:
   // T3 or T4 with the cap, each with T2 after it, every count 99 and every part two digits. With 866's cases: T4 with the
-  // cap followed by what new issues took off and T2 (the longest, 341 characters), new issues with no fixes, and a
-  // score that stayed.
+  // cap followed by what new issues took off and T2 (341 characters), new issues with no fixes, and a score that
+  // stayed. With 867's zero form: T4 with the cap, the zero form and T2 (the longest, 366 characters), T3 and "stayed
+  // at" each with the zero form and T2.
   type Note = "moves" | "sentence" | "twoNotes" | "unknown" | "firstTime" | "couldCheck" | "changed" | "unscored" | "stricter" | "storage" | "checks" | "attribution";
   const ATTRIBUTION_FORMS: Attribution[] = [
     { baselineRunId: "hc-1", cappedNow: false, areas: [], overall: { before: 100, after: 49, fixedPts: 99, newPts: -99, restPts: -51, fixedRules: 99, newRules: 99 } },
     { baselineRunId: "hc-1", cappedNow: true, areas: [], overall: { before: 100, after: 49, fixedPts: 0, newPts: -10, restPts: -41, fixedRules: 99, newRules: 99 } },
     { baselineRunId: "hc-1", cappedNow: false, areas: [], overall: { before: 100, after: 49, fixedPts: 0, newPts: -10, restPts: -41, fixedRules: 0, newRules: 99 } },
     { baselineRunId: "hc-1", cappedNow: false, areas: [], overall: { before: 49, after: 49, fixedPts: 50, newPts: -99, restPts: 49, fixedRules: 99, newRules: 99 } },
+    // Decision 867: new issues that cost no whole point, said in the zero form after T4 with the cap, T3 and "stayed at".
+    { baselineRunId: "hc-1", cappedNow: true, areas: [], overall: { before: 100, after: 49, fixedPts: 0, newPts: 0, restPts: -51, fixedRules: 99, newRules: 99 } },
+    { baselineRunId: "hc-1", cappedNow: false, areas: [], overall: { before: 100, after: 49, fixedPts: 48, newPts: 0, restPts: -99, fixedRules: 99, newRules: 99 } },
+    { baselineRunId: "hc-1", cappedNow: false, areas: [], overall: { before: 49, after: 49, fixedPts: 50, newPts: 0, restPts: -50, fixedRules: 99, newRules: 99 } },
   ];
   const LONGEST_ATTRIBUTION = ATTRIBUTION_FORMS.reduce((a, b) => (attributionNote(b)!.length > attributionNote(a)!.length ? b : a));
   const fullest = (lists: 3 | 4, notes: Note[]): Progress => {

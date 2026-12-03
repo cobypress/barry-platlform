@@ -172,13 +172,28 @@ function mutate(findings: Finding[], next: () => number): Finding[] {
   });
 }
 
+/**
+ * The figures the progress section's scope holds from the comparison alone, as buildReport registers them: a subset
+ * of the section's scope, so a sentence that passes here passes there.
+ */
+const progressScope = (p: Progress): FigureSet => ({
+  figures: [...progressFigures(p).map((value) => ({ source: PROGRESS, kind: "number" as const, value })), ...progressPoints(p).map((value) => ({ source: PROGRESS, kind: "points" as const, value }))],
+  dates: [],
+  identifiers: [],
+  tokens: [],
+  labels: [],
+});
+
 describe("the sum holds as a property over random finding sets (DECISIONS.md 865)", () => {
-  test("400 random pairs: every part given sums to its move, with the right signs, and most are given", () => {
+  test("5,000 random pairs: every part given sums to its move, with the right signs, and most are given; no sentence takes off or adds 0, and every one passes the number check (867)", () => {
     let given = 0;
     let total = 0;
     let overallGiven = 0;
     let moved = 0;
-    for (let seed = 1; seed <= 400; seed++) {
+    let printed = 0;
+    let zeroAfter = 0;
+    let built = 0;
+    for (let seed = 1; seed <= 5000; seed++) {
       const next = rng(seed);
       const then = mutate(recorded, next);
       const now = mutate(then, next);
@@ -186,6 +201,29 @@ describe("the sum holds as a property over random finding sets (DECISIONS.md 865
       const p = compareWithBaseline(a, b);
       const at = attributionOf(p, { findings: then, scores: a.scores }, { findings: now, overall: b.overall });
       const what = `seed ${seed}`;
+      // Decision 867: every sentence printed, overall and area lines, never "took off 0" or "added 0", and each passes
+      // the number check on the figures the comparison registers.
+      const said = [...attributionSentences(at), ...attributionAreaLines(at)];
+      const scope = progressScope({ ...p, attribution: at });
+      for (const s of said) {
+        printed++;
+        assert.ok(!s.text.includes("took off 0") && !s.text.includes("added 0"), `${what}: ${s.text}`);
+        assert.deepEqual(checkNumbers(s.text, scope).unmatched, [], `${what}: ${s.text}`);
+      }
+      const overall = attributionSentences(at);
+      if (overall.length > 1 && / new issues? did not move the score by a whole point\.$/.test(overall[1]!.text)) zeroAfter++;
+      // One pair in 50 through buildReport too, each sentence checked on the progress section's own scope.
+      if (seed % 50 === 0) {
+        const r = pair(then, now);
+        const reported = [...attributionSentences(r.progress!.attribution), ...attributionAreaLines(r.progress!.attribution)];
+        // The report's comparison can list a rule apart from compareWithBaseline's here, so its own sentences are checked.
+        const { scope: real } = rawProgress(r);
+        for (const s of reported) {
+          assert.ok(!s.text.includes("took off 0") && !s.text.includes("added 0"), `${what}: ${s.text} in the report`);
+          assert.deepEqual(checkNumbers(s.text, real).unmatched, [], `${what}: ${s.text} on the section's scope`);
+        }
+        built++;
+      }
       if (isParts(at.overall)) {
         overallGiven++;
         const o = at.overall;
@@ -215,6 +253,9 @@ describe("the sum holds as a property over random finding sets (DECISIONS.md 865
     }
     assert.ok(given > total / 2, `${given} of ${total} areas given`);
     assert.ok(overallGiven > 200 && moved > 100, `${overallGiven} overall given, ${moved} moved`);
+    // The zero form after a first sentence is reached, so the sweep tests what 867 changed.
+    assert.ok(zeroAfter > 0 && printed > 5000 && built === 100, `${zeroAfter} zero forms after a first sentence, ${printed} sentences, ${built} built`);
+    console.log(`867 sweep: 5000 pairs, ${printed} sentences printed, ${zeroAfter} with the zero form after a first sentence, ${built} through buildReport`);
   });
 });
 
@@ -538,6 +579,51 @@ describe("new issues and no fixes, T4 with new issues, and a score that stayed (
     }
     assert.deepEqual(progressPoints(c1.progress!), [2]);
   });
+});
+
+// ─── New issues that cost no whole point (DECISIONS.md 867) ──────────────────
+
+describe("new issues that cost no whole point: the zero form after T1, T3, T4 and \"stayed at\", never \"took off 0\" (DECISIONS.md 867)", () => {
+  const critical: Edit = (f) => (f.ruleId === "cur.coverage" ? { ...f, severity: "critical" } : f);
+  const info: Edit = (f) => (f.ruleId === "act.unlinked-tasks" ? { ...f, severity: "info" } : f);
+  const t1 = pair(recorded, apply(recorded, fix(FIX_HIGH), raise(PASS_ACTIVITY, "low")));
+  const t3 = pair(recorded, apply(recorded, fix(FIX_HIGH), critical, raise(PASS_ACTIVITY, "low")));
+  const t4 = pair(apply(recorded, info), apply(recorded, info, fix("act.unlinked-tasks"), raise(PASS_ACTIVITY, "high")));
+  // An open issue read as high now takes off the point the fix added: the score stays.
+  const stayed = pair(recorded, apply(recorded, fix(FIX_HIGH), (f) => (f.ruleId === "sec.unused-access" ? { ...f, severity: "high" } : f), raise(PASS_ACTIVITY, "low")));
+  const lines = (r: BuiltReport) => attributionAreaLines(r.progress!.attribution).map((l) => l.text);
+  const ZERO = "The 1 new issue did not move the score by a whole point.";
+
+  test("T1: the fix's points, then the zero form", () => {
+    assertSums(t1, "T1 zero");
+    assert.deepEqual(parts(attributionOfReport(t1).overall), { before: 66, after: 67, fixedPts: 1, newPts: 0, restPts: 0, fixedRules: 1, newRules: 1 });
+    assertPrinted(t1, `Your score went from 66 to 67. The 1 issue you fixed added 1 point. ${ZERO}`, lines(t1), "T1 zero");
+  });
+  test("T3: the fall, the fix's points, the zero form, then T2", () => {
+    assertSums(t3, "T3 zero");
+    const o = parts(attributionOfReport(t3).overall);
+    assert.deepEqual(o, { before: 66, after: CRITICAL_CAP, fixedPts: 1, newPts: 0, restPts: CRITICAL_CAP - 67, fixedRules: 1, newRules: 1 });
+    assertPrinted(t3, `Your score fell from 66 to ${CRITICAL_CAP}, although the 1 issue you fixed added 1 point. ${ZERO} The other ${67 - CRITICAL_CAP} points down are ${T2_TAIL}`, lines(t3), "T3 zero");
+  });
+  test("T4: no whole point from the fix, then the zero form", () => {
+    assertSums(t4, "T4 zero");
+    assert.deepEqual(parts(attributionOfReport(t4).overall), { before: 66, after: 66, fixedPts: 0, newPts: 0, restPts: 0, fixedRules: 1, newRules: 1 });
+    assertPrinted(t4, `The 1 issue you fixed did not move the score by a whole point. ${ZERO}`, lines(t4), "T4 zero");
+  });
+  test("stayed at: the fix's points, the zero form, then T2 for the point down", () => {
+    assertSums(stayed, "stayed zero");
+    assert.deepEqual(parts(attributionOfReport(stayed).overall), { before: 66, after: 66, fixedPts: 1, newPts: 0, restPts: -1, fixedRules: 1, newRules: 1 });
+    assertPrinted(stayed, `Your score stayed at 66. The 1 issue you fixed added 1 point. ${ZERO} The other 1 point down is ${T2_TAIL}`, lines(stayed), "stayed zero");
+  });
+  for (const [name, r] of [["T1", t1], ["T3", t3], ["T4", t4], ["stayed at", stayed]] as const) {
+    test(`${name}: no "took off 0" or "added 0"; each sentence passes when right and is refused with any figure wrong`, () => {
+      const said = attributionSentences(r.progress!.attribution);
+      assert.equal(said[1]!.text, ZERO, name);
+      assert.deepEqual(said[1]!.numbers, [1], name);
+      for (const s of [...said, ...attributionAreaLines(r.progress!.attribution)]) assert.ok(!s.text.includes("took off 0") && !s.text.includes("added 0"), s.text);
+      for (const s of said) assertEachFigureChecked(r, s.text, `${name}: ${s.text}`);
+    });
+  }
 });
 
 // ─── Before this, and with no baseline ──────────────────────────────────────

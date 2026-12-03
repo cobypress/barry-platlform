@@ -151,7 +151,8 @@ const signed = (n: number, plus: boolean): string => (n > 0 ? `${plus ? "+" : ""
  * The overall's sentences (T1 to T5, T2 after them, or the withheld sentence), or none. T1 and T3 drop their clause
  * on new issues where there are none. Three cases the approved sentences did not cover are said in their words
  * rearranged (DECISIONS.md 866): new issues and no fixes; T4 followed by the points new issues took off; and a score
- * that did not move, which "stayed at" its figure, never "went from 66 to 66". Nothing where no sentence is true: a
+ * that did not move, which "stayed at" its figure, never "went from 66 to 66". New issues that cost no whole point
+ * are said in 866's zero form after the first sentence, never as "took off 0" (867). Nothing where no sentence is true: a
  * part not scored in one run, a sign we did not expect, or no move and nothing fixed or new.
  */
 export function attributionSentences(a: Attribution | undefined): Said[] {
@@ -164,19 +165,21 @@ export function attributionSentences(a: Attribution | undefined): Said[] {
   const moved = before === after ? { text: `Your score stayed at ${before}.`, numbers: [before] } : { text: `Your score went from ${before} to ${after}.`, numbers: [before, after] };
   // What new issues took off, as its own sentence (866): after T4, or after the move where nothing was fixed.
   const tookOff: Said[] = newRules > 0 && newPts < 0 ? [{ text: `${newIssues(newRules)} took off ${points(-newPts)}.`, numbers: [newRules], points: [-newPts] }] : [];
+  // New issues that cost no whole point (867): 866's zero form as its own sentence, never "took off 0".
+  const zero: Said[] = newRules > 0 && newPts === 0 ? [{ text: `The ${newIssues(newRules)} did not move the score by a whole point.`, numbers: [newRules], points: [] }] : [];
   if (fixedRules > 0 && fixedPts > 0) {
-    const added = newRules > 0 ? `, and ${newIssues(newRules)} took off ${-newPts}.` : ".";
+    const added = newRules > 0 && newPts < 0 ? `, and ${newIssues(newRules)} took off ${-newPts}.` : ".";
     const fixed = `${issues(fixedRules)} you fixed added ${points(fixedPts)}${added}`;
     const opening = after < before ? { text: `Your score fell from ${before} to ${after}, although the ${fixed}`, numbers: [before, after] } : { text: `${moved.text} The ${fixed}`, numbers: moved.numbers };
-    const numbers = [...opening.numbers, fixedRules, ...(newRules > 0 ? [newRules, -newPts] : [])];
-    return [{ text: opening.text, numbers, points: [fixedPts] }, ...rest];
+    const numbers = [...opening.numbers, fixedRules, ...(newRules > 0 && newPts < 0 ? [newRules, -newPts] : [])];
+    return [{ text: opening.text, numbers, points: [fixedPts] }, ...zero, ...rest];
   }
   if (fixedRules > 0) {
     const capped = a.cappedNow ? ` It is held at ${CRITICAL_CAP} while a critical issue is open.` : "";
-    return [{ text: `The ${issues(fixedRules)} you fixed did not move the score by a whole point.${capped}`, numbers: [fixedRules, ...(a.cappedNow ? [CRITICAL_CAP] : [])], points: [] }, ...tookOff, ...rest];
+    return [{ text: `The ${issues(fixedRules)} you fixed did not move the score by a whole point.${capped}`, numbers: [fixedRules, ...(a.cappedNow ? [CRITICAL_CAP] : [])], points: [] }, ...tookOff, ...zero, ...rest];
   }
   if (newRules > 0) {
-    if (newPts === 0) return [{ text: `The ${newIssues(newRules)} did not move the score by a whole point.`, numbers: [newRules], points: [] }, ...rest];
+    if (newPts === 0) return [...zero, ...rest];
     const [t] = tookOff as [Said];
     return [{ text: `${moved.text} ${t.text}`, numbers: [...moved.numbers, ...t.numbers], points: t.points }, ...rest];
   }
