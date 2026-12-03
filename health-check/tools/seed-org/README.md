@@ -41,7 +41,7 @@ Every name is invented and every email is at `example.com`. There are no phone n
 - 300 leads, 60 from each source, with statuses walked by update. 60 are converted. 30 of them join an existing account and 30 make a new one. 20 of the conversions also create an opportunity.
 - 200 cases with status changes made by update.
 - 800 tasks and 300 events over the last 12 months, plus a few in the coming weeks.
-- 3 campaigns with 40 members each.
+- 3 campaigns with 40 members each. Salesforce creates campaigns only for a user with the Marketing User box ticked. On the first real run (3 December 2026) the signed-in user didn't have it, so the org refused the campaigns and their members were skipped. Once someone ticks that box on the user `sf` signs in as, running `seed` again will add them.
 
 Leads are converted with a short piece of anonymous Apex (`sf apex run`). The REST API has no way to convert a lead.
 
