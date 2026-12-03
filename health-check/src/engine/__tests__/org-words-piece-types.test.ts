@@ -29,6 +29,15 @@ const LITERAL_PIECES: string[] = [
   // Our two watched metrics' names, or org words for any other label.
   "src/domains/historic-pipeline/index.ts: metricWords(metric.label) :: OrgWords | \"Win rate\" | \"Slippage rate\"",
   "src/domains/historic-pipeline/index.ts: metricWords(metric.label) :: OrgWords | \"Win rate\" | \"Slippage rate\"",
+  // The day Salesforce's positions were checked, a string constant of ours, named as a date where noted() says it (DECISIONS.md 892).
+  'src/domains/best-practice/index.ts: CHECKED_ON :: "2026-11-02"',
+  'src/domains/best-practice/index.ts: CHECKED_ON :: "2026-11-02"',
+  'src/domains/best-practice/index.ts: CHECKED_ON :: "2026-11-02"',
+  'src/domains/best-practice/index.ts: CHECKED_ON :: "2026-11-02"',
+  // A fixed sentence of ours, its number word set aside (aside() keeps the literal's type), or nothing (DECISIONS.md 892).
+  'src/domains/cpq/quoting.ts: anyApproval ? "" : aside(" No quote went through one at all.", "one") :: " No quote went through one at all." | ""',
+  // "that one" set aside as a word, or "those", chosen by a count (DECISIONS.md 892).
+  'src/domains/historic-pipeline/index.ts: unflagged.length === 1 ? word("that one") : "those" :: "those" | Said',
   // Fixed sentences and names of our own, declared as string literals (notes.ts, shared.ts, integrations' licence name).
   "src/domains/automation/index.ts: MIGRATE_TO_FLOW_NOTE :: \"Salesforce's Migrate to Flow tool handles the simple cases, but it isn't always a like-for-like move.\"",
   "src/domains/automation/index.ts: MIGRATE_TO_FLOW_NOTE :: \"Salesforce's Migrate to Flow tool handles the simple cases, but it isn't always a like-for-like move.\"",

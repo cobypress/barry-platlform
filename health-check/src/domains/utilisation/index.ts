@@ -387,7 +387,7 @@ const dormantUsers = dormantRule(
   "dormant",
   said`dormant users`,
   (days) => valued(said`haven't logged in for ${days} days`, { dormantDays: days }),
-  (n, days) => valued(said`${n === 1 ? "One more user's" : said`${n} more users'`} last-login date is over ${days} days old, but the login log shows ${n === 1 ? "them" : "each of them"} logging in since, so they aren't counted.`, { days: [days, "day"] }),
+  (n, days) => valued(said`${n === 1 ? "One more user's" : said`${n} more users'`} last-login date is over ${days} days old, but the login log shows ${n === 1 ? "them" : "each of them"} logging in since, so they aren't counted.`, { n, days: [days, "day"] }),
 );
 
 const neverLoggedIn = dormantRule(
@@ -396,7 +396,7 @@ const neverLoggedIn = dormantRule(
   "never",
   said`users who've never logged in`,
   () => said`have never logged in`,
-  (n) => said`${n === 1 ? "One more user has" : said`${n} more users have`} no last-login date, but the login log shows ${n === 1 ? "them" : "each of them"} logging in, so they aren't counted.`,
+  (n) => valued(said`${n === 1 ? "One more user has" : said`${n} more users have`} no last-login date, but the login log shows ${n === 1 ? "them" : "each of them"} logging in, so they aren't counted.`, { n }),
 );
 
 const unusedReports: Rule = {
@@ -410,7 +410,7 @@ const unusedReports: Rule = {
     // The period the report-use metric defines, so the issue and the definition beside it agree (night 3 reading pass, item 21).
     const cutoff = daysBefore(ctx.now, REPORT_RECENT_DAYS);
     const settled = reports.data.filter((r) => new Date(r.CreatedDate) < daysBefore(ctx.now, RECENT_REPORT_DAYS));
-    const exclusions = [`Reports created in the last ${RECENT_REPORT_DAYS} days`, "Private reports the connected user can't see"];
+    const exclusions = [valued(`Reports created in the last ${RECENT_REPORT_DAYS} days`, { recentReportDays: RECENT_REPORT_DAYS }), "Private reports the connected user can't see"];
     if (settled.length < MIN_REPORTS) {
       return { outcome: "not_measurable", reason: valued(said`${belowNeeded(settled.length, "reports", MIN_REPORTS)} for a usage rate to mean anything.`, { settled: settled.length, minReports: MIN_REPORTS }), evidence: [ctx.ev(reports.source, { count: settled.length, exclusions })] };
     }

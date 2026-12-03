@@ -15,7 +15,7 @@ import { atOwnLeadReturn } from "../value.ts";
 import type { Metric, MetricSegment } from "../../schemas/index.ts";
 import type { DomainModule } from "../types.ts";
 import { loadLeads, type Lead, type LeadData } from "./load.ts";
-import { joinSaid, org, said, type Said } from "../../engine/org-words.ts";
+import { joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
 import { moneySaid } from "../../engine/said-forms.ts";
 import { daySaid } from "../historic-pipeline/reached.ts";
 import { fastConversion, journeyMetrics, sourceWinRate } from "./journey.ts";
@@ -34,7 +34,10 @@ const NO_TOUCH_LIMIT = 15;
 const NO_TOUCH_SEGMENT_LIMIT = 30;
 const MIN_SEGMENT = 10;
 const CONVERSION_FLOOR = 0.5;
+/** The floor as a percentage, named where "under half of that" says it (DECISIONS.md 892). */
+const CONVERSION_FLOOR_PCT = CONVERSION_FLOOR * 100;
 const NO_OPPORTUNITY_LIMIT = 20;
+const NO_OPPORTUNITY_SEGMENT_LIMIT = 40;
 const HOUR = 3_600_000;
 
 type Ctx = Omit<RuleContext, "metrics">;
@@ -69,14 +72,14 @@ const conversionBySource: Rule = {
     if ("outcome" in data) return data;
     const leads = settled(ctx, data);
     const { minSample } = ctx.calibration;
-    const evidence = [{ ...data.evidence[0]!, count: leads.length, exclusions: [...data.exclusions, `Leads created in the last ${CONVERSION_AGE_DAYS} days, which haven't had time to convert`] }];
+    const evidence = [{ ...data.evidence[0]!, count: leads.length, exclusions: [...data.exclusions, named(`Leads created in the last ${CONVERSION_AGE_DAYS} days, which haven't had time to convert`, { conversionAgeDays: CONVERSION_AGE_DAYS })] }];
     if (leads.length < minSample) return { outcome: "not_measurable", reason: named(said`${belowMinimum(leads.length, "leads old enough to judge", minSample)}.`, { leads: leads.length, minSample }), evidence };
     const rate = (group: Lead[]): number => pct(group.filter((l) => l.IsConverted).length, group.length);
     const overall = rate(leads);
     const sources = groupsOf(leads, (l) => l.source);
     const low = sources.filter(([, group]) => group.length >= minSample && rate(group) < overall * CONVERSION_FLOOR).sort(([a, x], [b, y]) => rate(x) - rate(y) || a.localeCompare(b));
     const segments = [{ dimension: "source", segments: sources.length }];
-    if (low.length === 0) return { outcome: "pass", summary: named(said`${overall}% of leads convert, and no source with ${minSample} or more leads is under half of that.`, { overall: [overall, "percent"], minSample }), evidence, segmentsChecked: segments, facts: { overall } };
+    if (low.length === 0) return { outcome: "pass", summary: named(said`${overall}% of leads convert, and no source with ${minSample} or more leads is under half of that.`, { overall: [overall, "percent"], minSample, floorPct: CONVERSION_FLOOR_PCT }), evidence, segmentsChecked: segments, facts: { overall } };
     const [name, group] = low[0]!;
     return {
       outcome: "issue",
@@ -140,7 +143,7 @@ const responseTime: Rule = {
     if (untracked) return { outcome: "not_measurable", reason: untracked, evidence: data.evidence };
     const touched = judgeable(ctx, data).filter((l) => l.firstTouch);
     const { minSample } = ctx.calibration;
-    const exclusions = [...data.exclusions, "Leads with no response at all, which the next check covers", `Leads created before the readable year or in the last ${RESPONSE_GRACE_DAYS} days`, ...historyExclusions(data)];
+    const exclusions = [...data.exclusions, "Leads with no response at all, which the next check covers", named(`Leads created before the readable year or in the last ${RESPONSE_GRACE_DAYS} days`, { graceDays: RESPONSE_GRACE_DAYS }), ...historyExclusions(data)];
     const evidence = [{ ...data.evidence[0]!, count: touched.length, exclusions, note: "First response is the earliest task, event or status change after creation, on the lead or its converted contact" }];
     if (touched.length < minSample) return { outcome: "not_measurable", reason: thinReason(data, touched.length, minSample, "response"), evidence };
     const overall = round1(median(touched.map(hoursToTouch)));
@@ -188,7 +191,7 @@ const noResponse: Rule = {
     const untracked = untrackedReason(data);
     if (untracked) return { outcome: "not_measurable", reason: untracked, evidence: data.evidence };
     const leads = judgeable(ctx, data);
-    const evidence = [{ ...data.evidence[0]!, count: leads.length, exclusions: [...data.exclusions, `Leads created before the readable year or in the last ${RESPONSE_GRACE_DAYS} days`, ...historyExclusions(data)] }];
+    const evidence = [{ ...data.evidence[0]!, count: leads.length, exclusions: [...data.exclusions, named(`Leads created before the readable year or in the last ${RESPONSE_GRACE_DAYS} days`, { graceDays: RESPONSE_GRACE_DAYS }), ...historyExclusions(data)] }];
     if (leads.length < ctx.calibration.minSample) return { outcome: "not_measurable", reason: thinReason(data, leads.length, ctx.calibration.minSample, "leads"), evidence };
     const result = segmentRate(leads, (l) => l.firstTouch === null, dimensions(ctx), { segmentLimit: NO_TOUCH_SEGMENT_LIMIT, minSegment: MIN_SEGMENT });
     const facts = { hits: result.hits, n: result.n, rate: result.rate };
@@ -224,9 +227,9 @@ const convertedWithoutOpportunity: Rule = {
     const converted = data.leads.filter((l) => l.IsConverted);
     const evidence = [{ ...data.evidence[0]!, count: converted.length, exclusions: data.exclusions, note: "Converted leads" }];
     if (converted.length === 0) return { outcome: "pass", summary: said`No leads were converted in the window.`, evidence, segmentExemptReason: "There are no converted leads to segment." };
-    const result = segmentRate(converted, (l) => l.ConvertedOpportunityId === null, dimensions(ctx), { segmentLimit: 40, minSegment: MIN_SEGMENT });
+    const result = segmentRate(converted, (l) => l.ConvertedOpportunityId === null, dimensions(ctx), { segmentLimit: NO_OPPORTUNITY_SEGMENT_LIMIT, minSegment: MIN_SEGMENT });
     const facts = { hits: result.hits, n: result.n, rate: result.rate };
-    if (result.rate <= NO_OPPORTUNITY_LIMIT && result.hotspots.length === 0) return { outcome: "pass", summary: named(said`Converted with no opportunity: ${result.hits} of ${result.n} (${result.rate}%), with no segment above 40%.`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"] }), evidence, segmentsChecked: result.segmentsChecked, facts };
+    if (result.rate <= NO_OPPORTUNITY_LIMIT && result.hotspots.length === 0) return { outcome: "pass", summary: named(said`Converted with no opportunity: ${result.hits} of ${result.n} (${result.rate}%), with no segment above ${NO_OPPORTUNITY_SEGMENT_LIMIT}%.`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"], segmentLimit: [NO_OPPORTUNITY_SEGMENT_LIMIT, "percent"] }), evidence, segmentsChecked: result.segmentsChecked, facts };
     const worst = result.hotspots[0];
     return {
       outcome: "issue",
@@ -279,7 +282,7 @@ const sourceReturn: Rule = {
     const dry = big.filter((r) => r.deals === 0).sort((a, b) => b.leads - a.leads || a.source.localeCompare(b.source));
     const segments = [{ dimension: "source", segments: returns.rows.length }];
     const total = returns.rows.reduce((sum, r) => sum + r.won, 0);
-    if (dry.length === 0) return { outcome: "pass", summary: named(said`Every source with ${minSample} or more leads has produced at least one win.`, { minSample }), evidence, segmentsChecked: segments, facts: { wonFromLeads: Math.round(total) } };
+    if (dry.length === 0) return { outcome: "pass", summary: named(said`Every source with ${minSample} or more leads has produced at least ${word("one")} win.`, { minSample }), evidence, segmentsChecked: segments, facts: { wonFromLeads: Math.round(total) } };
     const leads = dry.reduce((sum, r) => sum + r.leads, 0);
     return {
       outcome: "issue",

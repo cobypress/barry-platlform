@@ -11,7 +11,7 @@ import type { DomainModule } from "../types.ts";
 import { labelsOf } from "../labels.ts";
 import { labelsExtractor } from "../../extract/labels.ts";
 import { WHERE } from "../where.ts";
-import { joinSaid, org, said, type Said } from "../../engine/org-words.ts";
+import { joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
 import { grouped } from "../../engine/said-forms.ts";
 
 // Rules that compare the org with something Salesforce itself says. The checks
@@ -37,6 +37,10 @@ const NON_PERSON_KINDS = new Set(["shared", "system", "integration", "test"]);
 const ROLE_GAP_LIMIT = 10;
 const MIN_SEGMENT = 5;
 const OWNER_SKEW_RECORDS = 10_000;
+/** The most a role gap may reach in any one profile before a pass is no pass, as its summary says and names it. */
+const ROLE_SEGMENT_LIMIT_PCT = 25;
+/** The day we last checked Salesforce's positions below, declared once and named as a date where noted() says it. */
+const CHECKED_ON = "2026-11-02";
 
 const confidenceOf = (practice: Practice): IssueResult["confidence"] => (practice.basis === "docs" ? "high" : "medium");
 const noted = (practice: Practice): Said => named(said`Salesforce's position: ${practice.position} Source: ${practice.source}, checked ${practice.checkedOn}${practice.basis === "secondary" ? ", from secondary sources" : ""}.`, { checkedOn: [practice.checkedOn, "date"] });
@@ -45,7 +49,7 @@ export const ROLE_PRACTICE: Practice = {
   position: said`The forecast hierarchy is generated from the role hierarchy, and role-based sharing and reporting rely on it too.`,
   source: said`Salesforce Forecasts documentation`,
   basis: "docs",
-  checkedOn: said`2026-11-02`,
+  checkedOn: said`${CHECKED_ON}`,
 };
 
 const usersWithoutRole: Rule = {
@@ -67,9 +71,9 @@ const usersWithoutRole: Rule = {
     const exclusions = ["Inactive users", "Admins", "Accounts calibrated as shared, system, integration or test"];
     const evidence = [ctx.ev(users.source, { count: people.length, exclusions, note: noted(ROLE_PRACTICE) })];
     if (people.length === 0) return { outcome: "pass", summary: said`There are no people in scope to check.`, evidence, segmentExemptReason: "There are no users to segment." };
-    const result = segmentRate(people, (u) => u.UserRole === null, { profile: (u) => u.Profile?.Name ?? "No profile", licence: (u) => u.Profile?.UserLicense?.Name ?? "Unknown" }, { segmentLimit: 25, minSegment: MIN_SEGMENT });
+    const result = segmentRate(people, (u) => u.UserRole === null, { profile: (u) => u.Profile?.Name ?? "No profile", licence: (u) => u.Profile?.UserLicense?.Name ?? "Unknown" }, { segmentLimit: ROLE_SEGMENT_LIMIT_PCT, minSegment: MIN_SEGMENT });
     if (result.rate <= ROLE_GAP_LIMIT && result.hotspots.length === 0) {
-      return { outcome: "pass", summary: named(said`People with no role: ${result.hits} of ${result.n} (${result.rate}%), with no profile above 25%. ${noted(ROLE_PRACTICE)}`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"] }), evidence, segmentsChecked: result.segmentsChecked, facts: { hits: result.hits, n: result.n, rate: result.rate } };
+      return { outcome: "pass", summary: named(said`People with no role: ${result.hits} of ${result.n} (${result.rate}%), with no profile above ${ROLE_SEGMENT_LIMIT_PCT}%. ${noted(ROLE_PRACTICE)}`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"], segmentLimitPct: ROLE_SEGMENT_LIMIT_PCT }), evidence, segmentsChecked: result.segmentsChecked, facts: { hits: result.hits, n: result.n, rate: result.rate } };
     }
     return {
       outcome: "issue",
@@ -93,10 +97,11 @@ const usersWithoutRole: Rule = {
 };
 
 export const SKEW_PRACTICE: Practice = {
-  position: said`A single user or queue owning more than 10,000 records of one object is ownership data skew, which can cause long-running sharing recalculations. Spread ownership across more users.`,
+  // Salesforce's figure is the one the rule compares with (DECISIONS.md 892); "one object" counts nothing.
+  position: named(said`A single user or queue owning more than ${grouped(OWNER_SKEW_RECORDS)} records of ${word("one")} object is ownership data skew, which can cause long-running sharing recalculations. Spread ownership across more users.`, { ownerSkewRecords: OWNER_SKEW_RECORDS }),
   source: said`Designing Record Access for Enterprise Scale`,
   basis: "docs",
-  checkedOn: said`2026-11-02`,
+  checkedOn: said`${CHECKED_ON}`,
 };
 
 const ownershipSkew: Rule = {
@@ -125,7 +130,7 @@ const ownershipSkew: Rule = {
       outcome: "issue",
       title: said`A few owners hold enough records to slow sharing changes`,
       summary: named(said`${plural(skewed.length, "owner and object pair")} above ${grouped(OWNER_SKEW_RECORDS)} records. The largest is ${grouped(skewed[0]!.records)} ${org(labelsOf(ctx).object(skewed[0]!.object))} records. ${noted(SKEW_PRACTICE)}`, { skewed: skewed.length, ownerSkewRecords: OWNER_SKEW_RECORDS }),
-      recommendation: said`Spread these records across more owners. If one owner has to stay, keep it out of the role hierarchy's lower levels and out of public groups used in sharing rules.`,
+      recommendation: said`Spread these records across more owners. If ${word("one")} owner has to stay, keep it out of the role hierarchy's lower levels and out of public groups used in sharing rules.`,
       recommendationType: "change",
       severity: "medium",
       confidence: confidenceOf(SKEW_PRACTICE),
@@ -145,7 +150,7 @@ export const SAME_RECORD_PRACTICE: Practice = {
   position: said`Same-record field updates belong in a before-save flow or trigger. They're much faster there, and Salesforce most strongly recommends keeping them out of after-save automation.`,
   source: said`Salesforce Architects, Record-Triggered Automation decision guide`,
   basis: "docs",
-  checkedOn: said`2026-11-02`,
+  checkedOn: said`${CHECKED_ON}`,
 };
 
 const afterSaveSameRecord: Rule = {
@@ -187,7 +192,7 @@ export const JOB_OWNER_PRACTICE: Practice = {
   position: said`A scheduled job runs as the user who scheduled it, so a job left on a deactivated user can fail.`,
   source: said`Salesforce community and vendor support articles`,
   basis: "secondary",
-  checkedOn: said`2026-11-02`,
+  checkedOn: said`${CHECKED_ON}`,
 };
 
 const jobsOnInactiveOwners: Rule = {

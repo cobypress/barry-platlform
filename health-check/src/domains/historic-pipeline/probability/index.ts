@@ -1,5 +1,5 @@
 import { joinSaid, org, said, type Said } from "../../../engine/org-words.ts";
-import { named as valued } from "../../../engine/named.ts";
+import { filedOnce, named as valued } from "../../../engine/named.ts";
 import { belowMinimum, notSized, pct, plural, type Rule, type RuleContext, type RuleResult } from "../../../engine/rule.ts";
 import { andList } from "../../../engine/said-forms.ts";
 import { PROBABILITY_FIELD, stagesExtractor, type StageRow, type StagesRead } from "../../../extract/opportunities.ts";
@@ -52,6 +52,8 @@ export const PROBABILITY_RULE = "pipe.probability-vs-reality";
 
 // Who is counted is shared with the path insights (reached.ts, DECISIONS.md 712).
 export { cohortDeals, daySaid, LAG_QUANTILE, OPEN_SHARE, reached, type CohortDeal };
+/** LAG_QUANTILE as the percentage each stage's period sentence says and names (DECISIONS.md 892); rounded, as 0.9 * 100 isn't 90 in floating point. */
+const LAG_PCT = Math.round(LAG_QUANTILE * 100);
 /**
  * The lowest z the interval is drawn at, whatever the number of stages tested.
  * With one stage tested, a floor of 2 named a true probability in up to 6.4% of
@@ -214,7 +216,8 @@ function refusedReason(read: StagesRead): Said {
     : said`Salesforce didn't give us the probability set on each stage: it answered that the field isn't there for the connected user, so there's nothing to hold how often deals are won against.`;
 }
 
-const built = new WeakMap<RuleContext["data"], Loaded>();
+// Each with its sentences' named values, filed again under each later owner that loads it (DECISIONS.md 892).
+const built = new WeakMap<RuleContext["data"], { value: Loaded; file: () => void }>();
 
 /**
  * The figures, or not measurable with the reason. Built once per analysis;
@@ -223,11 +226,10 @@ const built = new WeakMap<RuleContext["data"], Loaded>();
  */
 export function loadProbabilities(ctx: Ctx): Loaded {
   const data = loadPipeline(ctx);
-  let loaded = built.get(ctx.data);
-  if (!loaded) {
-    loaded = build(ctx, data);
-    built.set(ctx.data, loaded);
-  }
+  let cached = built.get(ctx.data);
+  if (!cached) built.set(ctx.data, (cached = filedOnce(() => build(ctx, data))));
+  else cached.file();
+  const loaded = cached.value;
   if (loaded.status === "not_measurable" && loaded.again) return { ...loaded, reason: loaded.again() };
   return loaded.status === "ok" && data.status === "ok" ? { ...loaded, data } : loaded;
 }
@@ -386,7 +388,7 @@ export function probabilityMetrics(ctx: Ctx): Metric[] {
   const { minSample } = ctx.calibration;
   const assumptions = [
     ...HOW,
-    ...stages.filter((s) => s.lagDays !== null && s.to !== null).map((s) => valued(said`${org(s.stage)}: 90% of the closed deals that reached it had closed within ${s.lagDays!} days, so its period ends on ${daySaid(s.to!)}`, { lagDays: [s.lagDays!, "day"] })),
+    ...stages.filter((s) => s.lagDays !== null && s.to !== null).map((s) => valued(said`${org(s.stage)}: ${LAG_PCT}% of the closed deals that reached it had closed within ${s.lagDays!} days, so its period ends on ${daySaid(s.to!)}`, { lagDays: [s.lagDays!, "day"], lagPct: LAG_PCT })),
     ...(beforeHistory ? [valued(said`${beforeHistory} deals created before your stage history starts are left out, since it can't show every stage they were in`, { beforeHistory })] : []),
     valued(said`A stage is named only when at least ${minSample} of those deals have closed, ${MIN_EACH_OUTCOME} won and ${MIN_EACH_OUTCOME} lost, its probability is ${WIN_GAP} points or more from the won share, and outside the range chance could give it across the ${plural(tested, "stage")} we could test`, { minSample, minEachOutcome: MIN_EACH_OUTCOME, minEachOutcome2: MIN_EACH_OUTCOME, winGap: [WIN_GAP, "points"], tested }),
   ];
@@ -442,7 +444,7 @@ function waysSaid(s: StageFigures): Said {
   const names = andList(s.ways.map((w) => WAYS[w.dimension]!()));
   const holding = s.ways.filter((w) => w.holds).length;
   const every = s.ways.every((w) => w.held === w.compared);
-  const ways = s.ways.length === 1 ? said`the one way we could split these deals (by ${names})` : valued(said`${s.ways.length} ways we could split these deals (by ${names})`, { ways: s.ways.length });
+  const ways = s.ways.length === 1 ? valued(said`the one way we could split these deals (by ${names})`, { ways: s.ways.length }) : valued(said`${s.ways.length} ways we could split these deals (by ${names})`, { ways: s.ways.length });
   if (every) return said` It was on the same side of the setting in every group we could compare, in ${s.ways.length === 1 ? said`` : said`each of the `}${ways}.`;
   if (holding === s.ways.length) return said` It was on the same side of the setting in most groups, in ${s.ways.length === 1 ? said`` : said`each of the `}${ways}.`;
   return valued(said` It was on the same side of the setting in most groups in ${holding} of the ${ways}.`, { holding });
@@ -453,7 +455,7 @@ const sentenceOf = (s: StageFigures): Said => {
   const period = s.leftOut ? said`made since your stage history starts that reached it between ${daySaid(s.from!)} and ${daySaid(s.to!)}` : said`that reached it between ${daySaid(s.from!)} and ${daySaid(s.to!)}`;
   const outcome =
     s.open === 0 ? valued(said`Of the ${s.reached} deals ${period}, ${s.share}% were won`, { reached: s.reached, share: [s.share, "percent"] })
-    : s.open === 1 ? valued(said`Of the ${s.cohort} deals ${period}, 1 is still open and ${s.share}% of the other ${s.reached} were won`, { cohort: s.cohort, share: [s.share, "percent"], reached: s.reached })
+    : s.open === 1 ? valued(said`Of the ${s.cohort} deals ${period}, ${s.open} is still open and ${s.share}% of the other ${s.reached} were won`, { cohort: s.cohort, open: s.open, share: [s.share, "percent"], reached: s.reached })
     : valued(said`Of the ${s.cohort} deals ${period}, ${s.open} are still open and ${s.share}% of the other ${s.reached} were won`, { cohort: s.cohort, open: s.open, share: [s.share, "percent"], reached: s.reached });
   return valued(said`${org(s.stage)} is set to ${s.probability!}% in Salesforce. ${outcome}, so in that period it was ${direction(s)}.${waysSaid(s)}`, { probability: [s.probability!, "percent"] });
 };

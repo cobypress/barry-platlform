@@ -84,7 +84,16 @@ const fixedWords = new Map<string, Array<{ start: number; end: number }>>();
 /** Records where a sentence's word() pieces sit, as said makes it. */
 export function notFigures(text: string, spans: Array<{ start: number; end: number }>): void {
   if (words) words.push({ text, spans, owner });
-  else if (fixedWords.size < FIXED_MAX && !fixedWords.has(text)) fixedWords.set(text, spans);
+  // A text set aside word by word (aside(aside(text, "one"), "two")) keeps every word's spans.
+  else if (fixedWords.has(text)) fixedWords.set(text, merged(fixedWords.get(text)!, spans));
+  else if (fixedWords.size < FIXED_MAX) fixedWords.set(text, spans);
+}
+
+/** Two lists of spans as one, each once, in order. */
+function merged(a: ReadonlyArray<{ start: number; end: number }>, b: ReadonlyArray<{ start: number; end: number }>): Array<{ start: number; end: number }> {
+  const out = [...a];
+  for (const s of b) if (!out.some((o) => o.start === s.start && o.end === s.end)) out.push(s);
+  return out.sort((x, y) => x.start - y.start);
 }
 
 /**
@@ -107,7 +116,7 @@ export function notFiguresIn(texts: ReadonlyArray<string | null | undefined>, by
   const own = texts.filter((t): t is string => typeof t === "string" && t.trim() !== "");
   const out = new Map<string, Array<{ start: number; end: number }>>();
   for (const [text, spans] of fixedWords) if (own.some((t) => t.includes(text))) out.set(text, spans);
-  for (const e of words) if (e.owner !== null && owners.has(e.owner) && !out.has(e.text) && own.some((t) => t.includes(e.text))) out.set(e.text, e.spans);
+  for (const e of words) if (e.owner !== null && owners.has(e.owner) && own.some((t) => t.includes(e.text))) out.set(e.text, merged(out.get(e.text) ?? [], e.spans));
   return out.size > 0 ? [...out].map(([sentence, spans]) => ({ sentence, spans })) : null;
 }
 
@@ -122,6 +131,28 @@ export function withNamedValues<T>(run: () => T): T {
   } finally {
     [ledger, owner, words] = [outerLedger, outerOwner, outerWords];
   }
+}
+
+/**
+ * A build cached for one analysis and read by more than one rule or metric
+ * builder (loadPipeline, loadPaths, loadProbabilities): the sentences it named,
+ * and the word() pieces it set aside, are filed under whoever ran it first, so
+ * the next owner to print one of its sentences couldn't take their values
+ * (DECISIONS.md 892). `run` builds it; `file` files them again under the owner
+ * running now, for each later load of the cached build.
+ */
+export function filedOnce<T>(run: () => T): { value: T; file: () => void } {
+  const [atNamed, atWords] = [ledger?.length ?? 0, words?.length ?? 0];
+  const value = run();
+  const made = ledger ? ledger.slice(atNamed) : [];
+  const set = words ? words.slice(atWords) : [];
+  return {
+    value,
+    file: () => {
+      if (ledger) for (const e of made) if (e.owner !== owner) ledger.push({ ...e, owner });
+      if (words) for (const e of set) if (e.owner !== owner) words.push({ ...e, owner });
+    },
+  };
 }
 
 /** Runs one rule or metric builder as the owner of the sentences named while it runs. */

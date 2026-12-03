@@ -1,5 +1,5 @@
 import { apexExtractor, metadataExtractor, type ApexClassRow, type ApexTriggerRow } from "../../extract/automation.ts";
-import { each, named } from "../../engine/named.ts";
+import { aside, each, named } from "../../engine/named.ts";
 import { componentChangesExtractor } from "../../extract/component-changes.ts";
 import { customObjectsExtractor, orgExtractor, recordCountsExtractor } from "../../extract/configuration.ts";
 import { apiLimitsExtractor } from "../../extract/integrations.ts";
@@ -119,14 +119,14 @@ const apexCoverage: Rule = {
     // be at 0%: the stored figures were cleared or only part-run. A real org stored
     // coverage for 1 class of 108 and 0% overall.
     if (percent === 0) {
-      return { outcome: "not_measurable", reason: said`The org stores 0% coverage overall, which means the stored figures were cleared or only some tests have run since, rather than untested code. We don't run tests, because that would change the org.`, evidence: [ctx.ev(orgCoverage.source, { count: 1 })] };
+      return { outcome: "not_measurable", reason: named(said`The org stores ${percent}% coverage overall, which means the stored figures were cleared or only some tests have run since, rather than untested code. We don't run tests, because that would change the org.`, { percent: [percent, "percent"] }), evidence: [ctx.ev(orgCoverage.source, { count: 1 })] };
     }
     if (classCoverage.status !== "ok") {
       return { outcome: "not_measurable", reason: named(said`The org-wide figure is ${percent}%, but coverage by class couldn't be read, so we can't say the whole is healthy: ${passedOn(classCoverage.reason)}`, { percent: [percent, "percent"] }), evidence: [ctx.ev(classCoverage.source, { count: null })] };
     }
     const measured = classCoverage.data.filter((c) => c.covered + c.uncovered >= MIN_CLASS_LINES);
     const weak = measured.filter((c) => (c.covered / (c.covered + c.uncovered)) * 100 < CLASS_COVERAGE_FLOOR);
-    const evidence = [ctx.ev(orgCoverage.source, { count: 1 }), ctx.ev(classCoverage.source, { count: measured.length, exclusions: [`Classes under ${MIN_CLASS_LINES} lines`] })];
+    const evidence = [ctx.ev(orgCoverage.source, { count: 1 }), ctx.ev(classCoverage.source, { count: measured.length, exclusions: [named(`Classes under ${MIN_CLASS_LINES} lines`, { minClassLines: MIN_CLASS_LINES })] })];
     const segments = [{ dimension: "class", segments: measured.length }];
     if (percent >= COVERAGE_MINIMUM && weak.length === 0) {
       return { outcome: "pass", summary: named(said`Org-wide coverage is ${percent}%, and no class is below ${CLASS_COVERAGE_FLOOR}%.`, { percent: [percent, "percent"], classCoverageFloor: [CLASS_COVERAGE_FLOOR, "percent"] }), evidence, segmentsChecked: segments, facts: { percent } };
@@ -157,7 +157,7 @@ const multipleTriggers: Rule = {
   id: "aut.multiple-triggers",
   version: 3,
   domain: DOMAIN,
-  title: "More than one trigger on an object",
+  title: aside("More than one trigger on an object", "one"),
   where: WHERE.apexTriggers,
   evaluate(ctx): RuleResult | RuleResult[] {
     const { triggers } = ctx.data(apexExtractor);
@@ -188,7 +188,7 @@ const multipleTriggers: Rule = {
     if (multiple.length === 0) {
       return byObject.size === 0
         ? { outcome: "pass", summary: said`This org has no active triggers of its own.`, evidence, segmentExemptReason: "There are no triggers to segment." }
-        : { outcome: "pass", summary: named(said`No object has more than one active trigger, across ${byObject.size} objects.${note}`, { size: byObject.size }), evidence, segmentsChecked: segments, facts: { unnamedTriggers: unnamed } };
+        : { outcome: "pass", summary: named(said`No object has more than ${word("one")} active trigger, across ${byObject.size} objects.${note}`, { size: byObject.size }), evidence, segmentsChecked: segments, facts: { unnamedTriggers: unnamed } };
     }
     return {
       outcome: "issue",
@@ -277,7 +277,7 @@ const limitRisk: Rule = {
     return {
       outcome: "issue",
       title: said`Some code queries or saves records inside loops`,
-      summary: named(said`${risky.length} of ${plural(code.length, "active class or trigger", "active classes and triggers")} ${risky.length === 1 ? "runs" : "run"} a query or a save inside a loop: ${plural(queries, "query", "queries")} and ${plural(saves, "save")} in all${inTriggers ? said`, ${inTriggers === 1 ? "one of them a trigger" : said`${inTriggers} of them triggers`}` : ""}. Salesforce allows ${SOQL_LIMIT} queries and ${DML_LIMIT} saves in one transaction, so code like this fails once enough records arrive together, as they do in a data load or an integration's batch.`, { risky: risky.length, code: code.length, queries, saves, soqlLimit: SOQL_LIMIT, dmlLimit: DML_LIMIT }),
+      summary: named(said`${risky.length} of ${plural(code.length, "active class or trigger", "active classes and triggers")} ${risky.length === 1 ? "runs" : "run"} a query or a save inside a loop: ${plural(queries, "query", "queries")} and ${plural(saves, "save")} in all${inTriggers ? said`, ${inTriggers === 1 ? "one of them a trigger" : said`${inTriggers} of them triggers`}` : ""}. Salesforce allows ${SOQL_LIMIT} queries and ${DML_LIMIT} saves in ${word("one")} transaction, so code like this fails once enough records arrive together, as they do in a data load or an integration's batch.`, { risky: risky.length, code: code.length, queries, saves, inTriggers, soqlLimit: SOQL_LIMIT, dmlLimit: DML_LIMIT }),
       recommendation: said`Move each query and save out of the loop: gather what the loop needs first, query once, and save the records together.`,
       recommendationType: "change",
       // A trigger runs for up to 200 records at a time, so its loops are where the limit is met.

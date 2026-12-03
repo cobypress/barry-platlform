@@ -5,7 +5,7 @@ import { loadPipeline, unorderedReason, unsplitLostReason, type Deal, type Pipel
 import { daysByStage, stageLeftFrom } from "./deep-dive.ts";
 import { base, dimensions, groupBy, measured, median, notMeasurable, quantile, round1, segment, unmappedReason, type Base } from "./metrics.ts";
 import { closedFromOpen } from "./outcomes.ts";
-import { joinSaid, org, said, type Said } from "../../engine/org-words.ts";
+import { joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
 
 // Roadmap 3.2: the sales process as deals really run it, read from stage
 // history. Every deal here closed in the window after being open, so a deal
@@ -263,7 +263,7 @@ const goingBackwards: Rule = {
     return {
       outcome: "issue",
       title: said`Deals often go back a stage`,
-      summary: named(said`${result.hits} of ${result.n} deals that closed in the window (${result.rate}%) went back to an earlier stage at least once${twice ? said`, and ${plural(twice, "deal")} twice or more` : ""}.${worst(result)} A deal moved forward too early makes the open pipeline look further on than it is.`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"] }),
+      summary: named(said`${result.hits} of ${result.n} deals that closed in the window (${result.rate}%) went back to an earlier stage at least once${twice ? said`, and ${plural(twice, "deal")} ${word("twice")} or more` : ""}.${worst(result)} A deal moved forward too early makes the open pipeline look further on than it is.`, { hits: result.hits, n: result.n, rate: [result.rate, "percent"] }),
       recommendation: said`Agree what has to be true for a deal to leave each stage, and check new moves against it in pipeline reviews.`,
       recommendationType: "investigate",
       severity: "medium",

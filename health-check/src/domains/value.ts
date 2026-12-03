@@ -1,4 +1,4 @@
-import { eng, orgWordsOf, said, type Said } from "../engine/org-words.ts";
+import { eng, orgWordsOf, said, type Said, word } from "../engine/org-words.ts";
 import { named } from "../engine/named.ts";
 import { moneySaid } from "../engine/said-forms.ts";
 import { notSized, type RuleContext } from "../engine/rule.ts";
@@ -56,7 +56,7 @@ type UpkeepKey = "report-upkeep" | "custom-field-upkeep";
 
 export function calibratedHours(ctx: Pick<RuleContext, "calibration">, key: UpkeepKey, count: number, noun: "unused report" | "unused custom field"): Value {
   const minutes = ctx.calibration.effortMinutes[key];
-  if (minutes === undefined) return notSized(said`The calibration has no time per ${noun} (${key}), and we won't guess one.`);
+  if (minutes === undefined) return notSized(said`The calibration has no time per ${noun} (${key}), and we won't guess ${word("one")}.`);
   return {
     kind: "hours",
     amount: Math.round((count * minutes) / 6) / 10,

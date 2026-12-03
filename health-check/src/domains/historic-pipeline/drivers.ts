@@ -4,7 +4,7 @@ import { eng, joinSaid, said, type Said } from "../../engine/org-words.ts";
 import type { Finding, Metric, MetricSegment } from "../../schemas/index.ts";
 import { unsplitLostReason, type Deal } from "./cohort.ts";
 import { base, dimensions, fiscalStartOf, groupBy, measured, notMeasurable, pushesOf, quantile, round1 } from "./metrics.ts";
-import { backwardMoves, expectedNote, load as loadProcess } from "./process.ts";
+import { backwardMoves, expectedNote, load as loadProcess, USUAL_SHARE } from "./process.ts";
 
 // Roadmap 3.3: what separates the customer's own wins from their losses. The
 // report's findings are symptoms; this says which of the things we can read for
@@ -114,7 +114,7 @@ export function driverMetrics(ctx: Ctx): Metric[] {
   const tests: Record<FactorKey, Test> = {
     activity: { has: (d) => d.LastActivityDate !== null },
     pushed: { has: (d) => pushesOf(d, fiscal).length >= REPEAT_PUSHES },
-    skipped: p.expected.length ? { has: skippedPast } : { reason: said`No open stage was passed through by more than half of won deals, and the calibration marks none as required, so no stage is expected.` },
+    skipped: p.expected.length ? { has: skippedPast } : { reason: named(said`No open stage was passed through by more than half of won deals, and the calibration marks none as required, so no stage is expected.`, { usualShare: [USUAL_SHARE, "percent"] }) },
     backwards: { has: (d) => backwardMoves(p.paths.get(d.Id)!, orderOf) > 0 },
     long: line === null ? { reason: named(said`${belowMinimum(won.length, "won deals", minSample)}, too few to say how long a won deal usually takes.`, { won: won.length, minSample }) } : { has: (d) => cycle(d) > line },
   };
@@ -123,7 +123,7 @@ export function driverMetrics(ctx: Ctx): Metric[] {
     said`${eng(FACTOR_NOTE)}`,
     "Logged activity means the deal has a last activity date: at least one task or event was logged against it",
     ...(p.expected.length ? [expectedNote(p)] : []),
-    ...(line === null ? [] : [named(said`A long cycle is longer than ${line} days from creation to close, the time 75% of won deals closed within`, { line: [line, "day"], longPct: [LONG_PCT, "percent"] })]),
+    ...(line === null ? [] : [named(said`A long cycle is longer than ${line} days from creation to close, the time ${LONG_PCT}% of won deals closed within`, { line: [line, "day"], longPct: [LONG_PCT, "percent"] })]),
   ];
   const exclusions = [...data.exclusions, ...(noDecision ? [named(said`${noDecision} no decision deals, which the win rate leaves out`, { noDecision })] : [])];
   const b = { ...base(ctx, data, { ...definition, assumptions }), exclusions };

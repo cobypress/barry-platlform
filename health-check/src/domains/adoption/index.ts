@@ -23,6 +23,8 @@ export const MIN_GROUP = 5;
 /** Monthly active users this far below their peak, three months or more before, is falling adoption. */
 export const FALL_SHARE = 20;
 export const FALL_SPAN_MONTHS = 3;
+/** The whole months a trend needs, as the not-measurable reason says and names it (DECISIONS.md 892). */
+const TREND_MONTHS = FALL_SPAN_MONTHS + 1;
 /** Fewer login days than this in the last 28 is barely logging in: less than once a week. */
 export const BARELY_DAYS = 4;
 export const RECENT_DAYS = 28;
@@ -302,8 +304,8 @@ const fallingAdoption: Rule = {
     if (data.status !== "ok") return { outcome: "not_measurable", reason: data.reason, evidence: data.evidence };
     const { users, activity, evidence } = data;
     const months = coveredMonths(activity, ctx.now);
-    if (months.length < FALL_SPAN_MONTHS + 1) {
-      return { outcome: "not_measurable", reason: named(said`The login history covers ${plural(months.length, "whole month")}, and a trend needs ${FALL_SPAN_MONTHS + 1}.`, { months: months.length }), evidence };
+    if (months.length < TREND_MONTHS) {
+      return { outcome: "not_measurable", reason: named(said`The login history covers ${plural(months.length, "whole month")}, and a trend needs ${TREND_MONTHS}.`, { months: months.length, trendMonths: TREND_MONTHS }), evidence };
     }
     const last = months.at(-1)!;
     const earlier = months.slice(0, -FALL_SPAN_MONTHS);

@@ -57,8 +57,8 @@ const unmappedStages: Rule = {
     const flagged = new Set(stages.data.map((s) => s.ApiName));
     const unflagged = missing.filter((s) => !flagged.has(s));
     const consequence = unflagged.length === 0
-      ? said`Where a deal in scope is in one, we've used Salesforce's own setting for whether it's open, won or lost, and said so; a check that needs its place in the sales order is reported as not measurable.`
-      : said`Where a deal in scope is in one, we've used Salesforce's own setting for whether it's open, won or lost, and said so, except for ${stageList(unflagged)}, which Salesforce's stage settings don't hold; checks that depend on ${unflagged.length === 1 ? "that one" : "those"}, or on a stage's place in the sales order, are reported as not measurable.`;
+      ? said`Where a deal in scope is in ${word("one")}, we've used Salesforce's own setting for whether it's open, won or lost, and said so; a check that needs its place in the sales order is reported as not measurable.`
+      : said`Where a deal in scope is in ${word("one")}, we've used Salesforce's own setting for whether it's open, won or lost, and said so, except for ${stageList(unflagged)}, which Salesforce's stage settings don't hold; checks that depend on ${unflagged.length === 1 ? word("that one") : "those"}, or on a stage's place in the sales order, are reported as not measurable.`;
     return {
       outcome: "issue",
       title: said`The calibration is missing stages`,
@@ -206,7 +206,7 @@ const segmentDivergence: Rule = {
     const teamsListed = (metricId: string): string[] => outliers.filter((o) => o.metric.id === metricId && o.segment.dimension === "team").map((o) => o.segment.key);
     return outliers.map(({ metric, segment, gap }) => {
       const within = teamsAlsoListed(ctx, segment, teamsListed(metric.id));
-      const overlap = within.length ? said` This rep sells in ${andList(within.map((t) => said`the ${org(t)} team`))}, which ${within.length === 1 ? "is" : "are"} also listed, so the two figures share deals.` : said``;
+      const overlap = within.length ? said` This rep sells in ${andList(within.map((t) => said`the ${org(t)} team`))}, which ${within.length === 1 ? "is" : "are"} also listed, so the ${word("two")} figures share deals.` : said``;
       return {
         outcome: "issue" as const,
         key: `${metric.id}:${segment.dimension}:${segment.key}`,

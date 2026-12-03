@@ -1,6 +1,6 @@
 import { metadataExtractor, apexExtractor } from "../../extract/automation.ts";
 import { FIELD_RECENT_MONTHS } from "../../extract/configuration.ts";
-import { each, named as valued } from "../../engine/named.ts";
+import { aside, each, named as valued } from "../../engine/named.ts";
 import { componentChangesExtractor } from "../../extract/component-changes.ts";
 import {
   CORE_OBJECTS,
@@ -138,7 +138,7 @@ const unusedCustomFields: Rule = {
         outcome: "issue",
         key: object,
         title: said`Custom fields on ${org(named)} are almost never filled in`,
-        summary: valued(said`Of ${plural(scan.data.fields.length, "scanned custom field")} on ${org(named)}, ${unused.length} ${unused.length === 1 ? "is" : "are"} filled on under ${UNUSED_FILL_LIMIT}% of records, both overall and on records from the last 12 months.`, { fillPct: UNUSED_FILL_LIMIT, recentMonths: FIELD_RECENT_MONTHS }),
+        summary: valued(said`Of ${plural(scan.data.fields.length, "scanned custom field")} on ${org(named)}, ${unused.length} ${unused.length === 1 ? "is" : "are"} filled on under ${UNUSED_FILL_LIMIT}% of records, both overall and on records from the last ${FIELD_RECENT_MONTHS} months.`, { fillPct: UNUSED_FILL_LIMIT, recentMonths: FIELD_RECENT_MONTHS }),
         recommendation: valued(said`Remove ${plural(unused.length, "field")} from ${org(named)} once the data is archived.`, { unused: unused.length }),
         blockedRecommendation: valued(said`Review ${plural(unused.length, "field")} with the people who own ${org(named)}. We aren't recommending removal, because not every dependency check could pass.`, { unused: unused.length }),
         recommendationType: "remove",
@@ -326,7 +326,7 @@ const setupChangeConcentration: Rule = {
   id: "cfg.setup-change-concentration",
   version: 1,
   domain: "configuration",
-  title: "Setup changes rest on one person or on people who have left",
+  title: aside("Setup changes rest on one person or on people who have left", "one"),
   where: WHERE.setupAuditTrail,
   evaluate(ctx): RuleResult | RuleResult[] {
     const audit = ctx.data(setupAuditExtractor);

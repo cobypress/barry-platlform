@@ -12,7 +12,7 @@ import { fiscalStartOf, pushesOf } from "../historic-pipeline/metrics.ts";
 import { localDay, todayIn, zoneNote, zoneOf } from "../time-zone.ts";
 import type { Evidence, Metric } from "../../schemas/index.ts";
 import type { DomainModule } from "../types.ts";
-import { passedOn, said, type Said } from "../../engine/org-words.ts";
+import { passedOn, said, type Said, word } from "../../engine/org-words.ts";
 import { grouped } from "../../engine/said-forms.ts";
 
 // Every title, summary, recommendation and reason is written with `said`, so
@@ -115,7 +115,7 @@ const adjustmentsRule: Rule = {
     if (rows.length === 0) return { outcome: "not_measurable", reason: said`There are no Commit forecast rows with amounts to compare.`, evidence };
     const before = rows.reduce((sum, r) => sum + r.AmountWithoutAdjustments!, 0);
     const moved = rows.reduce((sum, r) => sum + Math.abs(r.ForecastAmount! - r.AmountWithoutAdjustments!), 0);
-    if (before === 0) return { outcome: "not_measurable", reason: said`Commit forecast rows are all zero before adjustment.`, evidence };
+    if (before === 0) return { outcome: "not_measurable", reason: named(said`Commit forecast rows are all zero before adjustment.`, { before }), evidence };
     const share = pct(moved, before);
     const adjusted = rows.filter((r) => r.HasAdjustment && r.ForecastAmount !== r.AmountWithoutAdjustments);
     const segments = [{ dimension: "forecast owner", segments: new Set(rows.map((r) => r.OwnerId)).size }];
@@ -196,7 +196,7 @@ function commitDeals(ctx: RuleContext, open: Deal[]): { commit: Deal[]; evidence
   const committed = new Set(facts.data.filter((f) => f.ForecastCategoryName === COMMIT).map((f) => f.OpportunityId));
   const evidence = [ctx.ev(facts.source, { count: committed.size, note: "Deals in the Commit forecast category this period" })];
   // Admins can rename forecast categories, so finding none can't be read as "nothing at risk".
-  if (committed.size === 0) return { reason: said`No deal is in a forecast category called Commit this period, so we can't tell a clean Commit from a renamed one.`, evidence };
+  if (committed.size === 0) return { reason: said`No deal is in a forecast category called Commit this period, so we can't tell a clean Commit from a renamed ${word("one")}.`, evidence };
   return { commit: open.filter((d) => committed.has(d.Id)), evidence };
 }
 
@@ -232,7 +232,7 @@ function commitScope(ctx: RuleContext, open: Deal[], isHit: (d: Deal) => boolean
     isHit,
     evidence: result.evidence,
     exclusions: [named(said`${plural(left, "deal")} closed since this run's date, whose forecast category then can't be read`, { left })],
-    leftOut: said`${left === 1 ? "One deal open at this run's date and closed since is" : said`${left} deals open at this run's date and closed since are`} left out, as we can't read the forecast category ${left === 1 ? "it" : "they"} had then.`,
+    leftOut: named(said`${left === 1 ? "One deal open at this run's date and closed since is" : said`${left} deals open at this run's date and closed since are`} left out, as we can't read the forecast category ${left === 1 ? "it" : "they"} had then.`, { left }),
   };
 }
 
@@ -307,7 +307,7 @@ function forecastMetrics(ctx: Ctx): Metric[] {
   const holders = new Set(covered.reps.map((r) => r.owner));
   const unread = since.closed.filter((d) => holders.has(d.OwnerId)).length;
   if (unread > 0) {
-    const reason = unread === 1 ? said`One deal open at this run's date has closed since, so its forecast category then can't be read.` : named(said`${unread} deals open at this run's date have closed since, so their forecast category then can't be read.`, { unread });
+    const reason = unread === 1 ? named(said`One deal open at this run's date has closed since, so its forecast category then can't be read.`, { unread }) : named(said`${unread} deals open at this run's date have closed since, so their forecast category then can't be read.`, { unread });
     return [notMeasurable(reason, [ctx.ev(since.source, { count: unread, note: "Deals open at this run's date, owned by people with a quota, and closed since" })])];
   }
   const committed = new Set(facts.data.filter((f) => f.ForecastCategoryName === COMMIT).map((f) => f.OpportunityId));

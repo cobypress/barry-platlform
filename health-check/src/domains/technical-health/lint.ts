@@ -3,7 +3,7 @@ import { named as valued } from "../../engine/named.ts";
 import { codeLintExtractor, LINT_SOURCES } from "../../extract/code-lint.ts";
 import type { LintFinding, LintKind, RuleTally } from "../../extract/lint/findings.ts";
 import { notSized, plural, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
-import { joinSaid, org, said, type Said } from "../../engine/org-words.ts";
+import { joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
 import { andList } from "../../engine/said-forms.ts";
 import { APEX_POINTER } from "../../salesforce/refusal-words.ts";
 import { judgedTests, liveCode, loopsOverLimits } from "./code.ts";
@@ -137,7 +137,7 @@ export const LINT_GROUPS: readonly Group[] = [
     raised: "medium",
     issueTitle: () => said`Some code catches errors and ignores them`,
     where: () => said`where the code catches an error and does nothing with it`,
-    why: () => said`When something fails there, nobody is told and nothing is logged, so work can be left half done without anyone knowing.`,
+    why: () => said`When something fails there, nobody is told and nothing is logged, so work can be left ${word("half")} done without anyone knowing.`,
     recommendation: () => said`Log each error the code catches, and tell the user or an admin where it matters, or let it fail where people will see it.`,
     value: () => said`The cost is failures nobody sees, which we can't size from the code.`,
     owner: "Salesforce developer",
@@ -238,7 +238,7 @@ function evaluateGroup(group: Group, ctx: RuleContext): RuleResult | RuleResult[
   const alreadyBy = [...new Set(already.map((t) => group.already![t.rule]!.by()))];
   const notes = joinSaid(
     [
-      ...(alreadyCount ? [alreadyCount === 1 ? said` 1 more is in a class our own check of ${andList(alreadyBy)} already names, for a related problem.` : valued(said` ${alreadyCount} more are in classes our own check of ${andList(alreadyBy)} already names, for a related problem.`, { alreadyCount })] : []),
+      ...(alreadyCount ? [alreadyCount === 1 ? valued(said` ${alreadyCount} more is in a class our own check of ${andList(alreadyBy)} already names, for a related problem.`, { alreadyCount }) : valued(said` ${alreadyCount} more are in classes our own check of ${andList(alreadyBy)} already names, for a related problem.`, { alreadyCount })] : []),
       ...(suppressed ? [said` ${plural(suppressed, "more was", "more were")} marked to be ignored in the code.`] : []),
     ],
     "",
