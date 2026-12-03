@@ -239,7 +239,7 @@ export class FakeOrg {
 
   /** `sf project retrieve start` and `sf project deploy start`, run in a project folder. */
   private metadata(args: string[], cwd?: string): SfResult {
-    if (!cwd || !existsSync(join(cwd, "sfdx-project.json"))) return { code: 1, stdout: JSON.stringify({ status: 1, name: "InvalidProjectWorkspaceError", message: "not in a project" }), stderr: "" };
+    if (!cwd || !existsSync(join(cwd, "sfdx-project.json")) || !existsSync(join(cwd, "force-app"))) return { code: 1, stdout: JSON.stringify({ status: 1, name: "InvalidProjectWorkspaceError", message: "not in a project" }), stderr: "" };
     const base = join(cwd, "force-app", "main", "default", "objects", "Lead");
     if (args[1] === "retrieve") {
       const names = args.flatMap((a, i) => (args[i - 1] === "--metadata" ? [a] : []));

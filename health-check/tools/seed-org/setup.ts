@@ -18,6 +18,8 @@ const FIELD_FILE = join(OBJECT, "fields", "Status.field-meta.xml");
 
 function project(): string {
   const dir = mkdtempSync(join(tmpdir(), "seed-org-setup-"));
+  // sf refuses a project whose package folder is missing.
+  mkdirSync(join(dir, "force-app"));
   writeFileSync(join(dir, "sfdx-project.json"), JSON.stringify({ packageDirectories: [{ path: "force-app", default: true }], sourceApiVersion: API_VERSION }));
   return dir;
 }
