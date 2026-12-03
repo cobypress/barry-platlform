@@ -42,7 +42,7 @@ type Site = {
 const SITES: Site[] = [
   { file: "activity/index.ts", things: '"events in the comparison months"', tail: ".", values: { "events in the comparison months": "There are no events in the comparison months, which is below the calibrated minimum of 30." } },
   { file: "activity/index.ts", things: '"events"', tail: "", values: { events: "There are no events, which is below the calibrated minimum of 30" } },
-  { file: "activity/index.ts", things: "`${category} deals`", tail: ".", oldPiece: (t) => t.split(" ")[0]!, values: { "won deals": "There are no won deals, which is below the calibrated minimum of 30.", "lost deals": "There are no lost deals, which is below the calibrated minimum of 30." } },
+  { file: "activity/index.ts", things: "`${category} deals created in the last year`", tail: ".", oldPiece: (t) => t.split(" ")[0]!, values: { "won deals created in the last year": "There are no won deals created in the last year, which is below the calibrated minimum of 30.", "lost deals created in the last year": "There are no lost deals created in the last year, which is below the calibrated minimum of 30." } },
   { file: "current-pipeline/index.ts", things: '"open deals with stage history"', tail: ".", values: { "open deals with stage history": "There are no open deals with stage history, which is below the calibrated minimum of 30." } },
   { file: "current-pipeline/outlook.ts", things: '"open deals"', tail: ".", values: { "open deals": "There are no open deals, which is below the calibrated minimum of 30." } },
   { file: "current-pipeline/outlook.ts", things: '"won deals with stage history"', tail: ", so we can't say how late close dates run.", values: { "won deals with stage history": "There are no won deals with stage history, which is below the calibrated minimum of 30, so we can't say how late close dates run." } },
@@ -66,14 +66,15 @@ const SITES: Site[] = [
     values: {
       "won and lost deals": "There are no won and lost deals, which is below the calibrated minimum of 30",
       "won deals with an amount": "There are no won deals with an amount, which is below the calibrated minimum of 30",
-      "won deals": "There are no won deals, which is below the calibrated minimum of 30",
+      "won deals with a sales cycle we can measure": "There are no won deals with a sales cycle we can measure, which is below the calibrated minimum of 30",
     },
   },
-  { file: "historic-pipeline/drivers.ts", things: '"won deals"', tail: ", too few to say how long a won deal usually takes.", values: { "won deals": "There are no won deals, which is below the calibrated minimum of 30, too few to say how long a won deal usually takes." } },
+  { file: "historic-pipeline/drivers.ts", things: '"won deals with stage history"', tail: ", too few to say how long a won deal usually takes.", values: { "won deals with stage history": "There are no won deals with stage history, which is below the calibrated minimum of 30, too few to say how long a won deal usually takes." } },
   { file: "historic-pipeline/drivers.ts", things: '"won and lost deals with stage history"', tail: ".", values: { "won and lost deals with stage history": "There are no won and lost deals with stage history, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/metrics.ts", things: '"closed deals"', tail: ".", values: { "closed deals": "There are no closed deals, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/metrics.ts", things: '"closed deals with stage history"', tail: ".", values: { "closed deals with stage history": "There are no closed deals with stage history, which is below the calibrated minimum of 30." } },
-  { file: "historic-pipeline/metrics.ts", things: "`${outcome} deals`", tail: ".", oldPiece: (t) => t.split(" ")[0]!, values: { "won deals": "There are no won deals, which is below the calibrated minimum of 30.", "lost deals": "There are no lost deals, which is below the calibrated minimum of 30." } },
+  { file: "historic-pipeline/metrics.ts", things: '"won and lost deals"', tail: ".", values: { "won and lost deals": "There are no won and lost deals, which is below the calibrated minimum of 30." } },
+  { file: "historic-pipeline/metrics.ts", things: "`${outcome} deals with a sales cycle we can measure`", tail: ".", oldPiece: (t) => t.split(" ")[0]!, values: { "won deals with a sales cycle we can measure": "There are no won deals with a sales cycle we can measure, which is below the calibrated minimum of 30.", "lost deals with a sales cycle we can measure": "There are no lost deals with a sales cycle we can measure, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/metrics.ts", things: '"closed deals with history"', tail: ".", values: { "closed deals with history": "There are no closed deals with history, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/metrics.ts", things: '"slipped deals"', tail: ".", values: { "slipped deals": "There are no slipped deals, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/paths/variants.ts", things: '"closed deals with stage history"', tail: ".", values: { "closed deals with stage history": "There are no closed deals with stage history, which is below the calibrated minimum of 30." }, digest: "paths" },
@@ -86,14 +87,15 @@ const SITES: Site[] = [
   { file: "historic-pipeline/process.ts", things: "`${noun} with stage history`", tail: ".", oldPiece: (t) => t.replace(" with stage history", ""), values: { "won deals with stage history": "There are no won deals with stage history, which is below the calibrated minimum of 30.", "lost and no decision deals with stage history": "There are no lost and no decision deals with stage history, which is below the calibrated minimum of 30." } },
   { file: "historic-pipeline/process.ts", things: '"lost and no decision deals with stage history"', tail: ".", values: { "lost and no decision deals with stage history": "There are no lost and no decision deals with stage history, which is below the calibrated minimum of 30." } },
   { file: "lead-funnel/index.ts", things: '"leads old enough to judge"', tail: ".", values: { "leads old enough to judge": "There are no leads old enough to judge, which is below the calibrated minimum of 30." } },
-  { file: "lead-funnel/index.ts", things: '"leads with a response"', tail: ". The earliest lead status change we found is on <day>, so leads made before then are left out.", values: { "leads with a response": "There are no leads with a response, which is below the calibrated minimum of 30. The earliest lead status change we found is on 1 March 2026, so leads made before then are left out." } },
-  { file: "lead-funnel/index.ts", things: '"leads"', tail: ". The earliest lead status change we found is on <day>, so leads made before then are left out.", values: { leads: "There are no leads, which is below the calibrated minimum of 30. The earliest lead status change we found is on 1 March 2026, so leads made before then are left out." } },
-  { file: "lead-funnel/index.ts", things: '"leads with a response"', tail: ".", values: { "leads with a response": "There are no leads with a response, which is below the calibrated minimum of 30." } },
-  { file: "lead-funnel/index.ts", things: '"leads"', tail: ".", values: { leads: "There are no leads, which is below the calibrated minimum of 30." } },
-  { file: "lead-funnel/index.ts", things: '"leads"', tail: ".", values: { leads: "There are no leads, which is below the calibrated minimum of 30." } },
+  { file: "lead-funnel/index.ts", things: '"leads old enough to judge"', tail: ".", values: { "leads old enough to judge": "There are no leads old enough to judge, which is below the calibrated minimum of 30." } },
+  // The nouns of 898, with the grace days written from RESPONSE_GRACE_DAYS (7).
+  { file: "lead-funnel/index.ts", things: "`leads with a response, made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`", tail: ". The earliest lead status change we found is on <day>, so leads made before then are left out.", values: { "leads with a response, made in the last year and more than 7 days ago": "There are no leads with a response, made in the last year and more than 7 days ago, which is below the calibrated minimum of 30. The earliest lead status change we found is on 1 March 2026, so leads made before then are left out." } },
+  { file: "lead-funnel/index.ts", things: "`leads made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`", tail: ". The earliest lead status change we found is on <day>, so leads made before then are left out.", values: { "leads made in the last year and more than 7 days ago": "There are no leads made in the last year and more than 7 days ago, which is below the calibrated minimum of 30. The earliest lead status change we found is on 1 March 2026, so leads made before then are left out." } },
+  { file: "lead-funnel/index.ts", things: "`leads with a response, made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`", tail: ".", values: { "leads with a response, made in the last year and more than 7 days ago": "There are no leads with a response, made in the last year and more than 7 days ago, which is below the calibrated minimum of 30." } },
+  { file: "lead-funnel/index.ts", things: "`leads made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`", tail: ".", values: { "leads made in the last year and more than 7 days ago": "There are no leads made in the last year and more than 7 days ago, which is below the calibrated minimum of 30." } },
   { file: "lead-funnel/journey.ts", things: '"closed deals from leads"', tail: ".", values: { "closed deals from leads": "There are no closed deals from leads, which is below the calibrated minimum of 30." } },
   { file: "lead-funnel/journey.ts", things: '"leads made early enough to judge"', tail: ".", values: { "leads made early enough to judge": "There are no leads made early enough to judge, which is below the calibrated minimum of 30." } },
-  { file: "lead-funnel/journey.ts", things: '"won deals from leads"', tail: ".", values: { "won deals from leads": "There are no won deals from leads, which is below the calibrated minimum of 30." } },
+  { file: "lead-funnel/journey.ts", things: '"won deals from leads made early enough to judge"', tail: ".", values: { "won deals from leads made early enough to judge": "There are no won deals from leads made early enough to judge, which is below the calibrated minimum of 30." } },
   { file: "revenue-opportunities/index.ts", things: '"won deals with amounts"', tail: ", so there's no typical deal to size this from.", values: { "won deals with amounts": "There are no won deals with amounts, which is below the calibrated minimum of 30, so there's no typical deal to size this from." } },
 ];
 
@@ -162,7 +164,7 @@ function sourceSites(name: "belowMinimum" | "belowNeeded"): string[] {
 
 test("every belowMinimum site in the rules is listed here, with what follows it", () => {
   assert.deepEqual(sourceSites("belowMinimum"), SITES.map((s) => `${s.file} | ${s.things} | ${s.tail}`).sort());
-  assert.deepEqual(sourceSites("belowNeeded"), ['utilisation/index.ts | "reports" |  for a usage rate to mean anything.']);
+  assert.deepEqual(sourceSites("belowNeeded"), ["utilisation/index.ts | `reports more than ${RECENT_REPORT_DAYS} days old` |  for a usage rate to mean anything."]);
 });
 
 test("from 1 up every changed template gives the bytes and marks it gave before", () => {
@@ -248,10 +250,10 @@ test("the case paths' day, the one sentence put in the things, is written by its
 
 test("belowNeeded: the reports' fixed minimum, the same at 1 up and none at 0", () => {
   const tail = " for a usage rate to mean anything.";
-  for (const n of [1, 2, 19]) assert.equal(made(() => said`${belowNeeded(n, "reports", 20)}${tail as Said}`).text, `${n} reports is below the 20 needed${tail}`);
-  const zero = made(() => said`${belowNeeded(0, "reports", 20)}${tail as Said}`).text;
-  assert.equal(zero, "There are no reports, which is below the 20 needed for a usage rate to mean anything.");
-  assert.equal(notMeasurableKind(zero), notMeasurableKind(`0 reports is below the 20 needed${tail}`));
+  for (const n of [1, 2, 19]) assert.equal(made(() => said`${belowNeeded(n, "reports more than 90 days old", 20)}${tail as Said}`).text, `${n} reports more than 90 days old is below the 20 needed${tail}`);
+  const zero = made(() => said`${belowNeeded(0, "reports more than 90 days old", 20)}${tail as Said}`).text;
+  assert.equal(zero, "There are no reports more than 90 days old, which is below the 20 needed for a usage rate to mean anything.");
+  assert.equal(notMeasurableKind(zero), notMeasurableKind(`0 reports more than 90 days old is below the 20 needed${tail}`));
   assert.equal(notMeasurableKind(zero), "too_little_data");
   // Not thin to scoring before, and not now.
   assert.equal(THIN_REASON.test(zero), false);
@@ -340,7 +342,7 @@ test("a noun the org also has as a value stays ours, at every count, as the temp
       assert.deepEqual(madeTainted(things, () => nowOf(things, 0, tail)).marks, []);
     }
   }
-  for (const n of [0, 1, 2, 20]) assert.deepEqual(madeTainted("reports", () => belowNeeded(n, "reports", 20)).marks, []);
+  for (const n of [0, 1, 2, 20]) assert.deepEqual(madeTainted("reports more than 90 days old", () => belowNeeded(n, "reports more than 90 days old", 20)).marks, []);
   for (const o of ONLY) {
     for (const n of [1, 2, 20]) {
       const noun = /^Only \d+ (.+?) (?:came|are|is|in)\b/.exec(o.now(n))![1]!;
@@ -389,11 +391,11 @@ test("with the org's store full, a sentence known before is known now, with the 
   });
 });
 
-// DECISIONS.md 882: activity/index.ts's two counts, a side that is 0 read as "no".
-test("won against lost: from 1 up as before, and a side that is 0 says no", () => {
+// DECISIONS.md 882: activity/index.ts's two counts, a side that is 0 read as "no"; 898 names the set, deals created in the last year.
+test("won against lost: from 1 up as the template writes it, and a side that is 0 says no", () => {
   const source = readFileSync(join(ROOT, "src/domains/activity/index.ts"), "utf8");
   assert.ok(source.includes("reason: named(thinBoth(won.length, lost.length, minSample), { won: won.length, lost: lost.length, minSample })"));
-  const old = (won: number, lost: number): string => said`${won} won and ${lost} lost deals is below the calibrated minimum of ${20} each.`;
+  const old = (won: number, lost: number): string => said`${won} won and ${lost} lost deals created in the last year is below the calibrated minimum of ${20} each.`;
   for (const [won, lost] of [[1, 1], [2, 25], [25, 2], [20, 19], [1, 20]] as const) {
     const [was, now] = [made(() => old(won, lost)), made(() => thinBoth(won, lost, 20))];
     assert.equal(now.text, was.text);
@@ -401,15 +403,15 @@ test("won against lost: from 1 up as before, and a side that is 0 says no", () =
     assert.deepEqual(madeTainted("won", () => thinBoth(won, lost, 20)), madeTainted("won", () => old(won, lost)));
   }
   const zeros: Array<[number, number, string, string]> = [
-    [0, 12, "No won and 12 lost deals is below the calibrated minimum of 20 each.", "No won and 12 lost deals is fewer than the 20 we need for a reliable figure each."],
-    [12, 0, "12 won and no lost deals is below the calibrated minimum of 20 each.", "12 won and no lost deals is fewer than the 20 we need for a reliable figure each."],
-    [0, 0, "No won and no lost deals is below the calibrated minimum of 20 each.", "No won and no lost deals is fewer than the 20 we need for a reliable figure each."],
+    [0, 12, "No won and 12 lost deals created in the last year is below the calibrated minimum of 20 each.", "No won and 12 lost deals created in the last year is fewer than the 20 we need for a reliable figure each."],
+    [12, 0, "12 won and no lost deals created in the last year is below the calibrated minimum of 20 each.", "12 won and no lost deals created in the last year is fewer than the 20 we need for a reliable figure each."],
+    [0, 0, "No won and no lost deals created in the last year is below the calibrated minimum of 20 each.", "No won and no lost deals created in the last year is fewer than the 20 we need for a reliable figure each."],
   ];
   for (const [won, lost, text, printed] of zeros) {
     const now = made(() => thinBoth(won, lost, 20));
     assert.deepEqual(now, { text, marks: [] });
     assert.deepEqual(madeTainted("No", () => thinBoth(won, lost, 20)).marks, []);
-    const was = `${won} won and ${lost} lost deals is below the calibrated minimum of 20 each.`;
+    const was = `${won} won and ${lost} lost deals created in the last year is below the calibrated minimum of 20 each.`;
     assert.equal(notMeasurableKind(text), notMeasurableKind(was));
     assert.equal(notMeasurableKind(text), "too_little_data");
     assert.ok(THIN_REASON.test(text));

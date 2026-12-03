@@ -120,15 +120,16 @@ function untrackedReason(data: Ready): Said | null {
 const historyExclusions = (data: Ready): string[] => (data.statusHistory.kind === "from" ? [said`Leads created before ${daySaid(data.statusHistory.day)}, the day of the earliest lead status change we found`] : []);
 /** A thin sample's reason, saying why when the changes found start late: a count alone wouldn't say the history cut it. */
 // Named only where the history's start says it: otherwise the reason says only the count.
-const thinReason = (data: Ready, n: number, minSample: number, what: "response" | "leads"): Said => (data.statusHistory.kind === "from" ? named(thinSaid(data, n, minSample, what), { n, minSample }) : thinSaid(data, n, minSample, what));
+const thinReason = (data: Ready, n: number, minSample: number, what: "response" | "leads"): Said => (data.statusHistory.kind === "from" ? named(thinSaid(data, n, minSample, what), { n, minSample, graceDays: RESPONSE_GRACE_DAYS }) : thinSaid(data, n, minSample, what));
+// The nouns are the set judgeable() counts, the readable year and the grace days both (DECISIONS.md 898).
 const thinSaid = (data: Ready, n: number, minSample: number, what: "response" | "leads"): Said =>
   data.statusHistory.kind === "from"
     ? what === "response"
-      ? named(said`${belowMinimum(n, "leads with a response", minSample)}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample })
-      : named(said`${belowMinimum(n, "leads", minSample)}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample })
+      ? named(said`${belowMinimum(n, `leads with a response, made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`, minSample)}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS })
+      : named(said`${belowMinimum(n, `leads made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`, minSample)}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS })
     : what === "response"
-      ? named(said`${belowMinimum(n, "leads with a response", minSample)}.`, { n, minSample })
-      : named(said`${belowMinimum(n, "leads", minSample)}.`, { n, minSample });
+      ? named(said`${belowMinimum(n, `leads with a response, made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`, minSample)}.`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS })
+      : named(said`${belowMinimum(n, `leads made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`, minSample)}.`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS });
 
 const responseTime: Rule = {
   id: "lead.response-time",
@@ -393,7 +394,7 @@ const funnelMetrics = (ctx: Ctx): Metric[] => {
     );
   const rate = (group: Lead[]): number => pct(group.filter((l) => l.IsConverted).length, group.length);
   const leads = settled(ctx, data);
-  if (leads.length < minSample) metrics.push({ ...definitions.conversion, evidence, status: "not_measurable", reason: named(said`${belowMinimum(leads.length, "leads", minSample)}.`, { leads: leads.length, minSample }) });
+  if (leads.length < minSample) metrics.push({ ...definitions.conversion, evidence, status: "not_measurable", reason: named(said`${belowMinimum(leads.length, "leads old enough to judge", minSample)}.`, { leads: leads.length, minSample }) });
   else metrics.push({ ...definitions.conversion, evidence, status: "measured", value: rate(leads), n: leads.length, segments: cuts(leads, rate), ...rest });
 
   const touched = judgeable(ctx, data).filter((l) => l.firstTouch);

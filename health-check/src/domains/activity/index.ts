@@ -190,19 +190,20 @@ const dealsWithoutActivity = shareRule({
 });
 
 /**
- * "12 won and 3 lost deals is below the calibrated minimum of 20 each", with a
- * side that is 0 read as "no" (DECISIONS.md 882): "No won and 12 lost deals is
- * below ...". The matched phrase stays whole, and each count of 1 or more is put
- * in as the template always put it, so its bytes and marks are as before.
+ * "12 won and 3 lost deals created in the last year is below the calibrated
+ * minimum of 20 each", with a side that is 0 read as "no" (DECISIONS.md 882):
+ * "No won and 12 lost deals created in the last year is below ...". The noun is
+ * the set closedThisYear counts (898). The matched phrase stays whole, and each
+ * count is put in as the template always put it.
  */
 export const thinBoth = (won: number, lost: number, minSample: number): Said =>
   won === 0 && lost === 0
-    ? said`No won and no lost deals is below the calibrated minimum of ${minSample} each.`
+    ? said`No won and no lost deals created in the last year is below the calibrated minimum of ${minSample} each.`
     : won === 0
-      ? said`No won and ${lost} lost deals is below the calibrated minimum of ${minSample} each.`
+      ? said`No won and ${lost} lost deals created in the last year is below the calibrated minimum of ${minSample} each.`
       : lost === 0
-        ? said`${won} won and no lost deals is below the calibrated minimum of ${minSample} each.`
-        : said`${won} won and ${lost} lost deals is below the calibrated minimum of ${minSample} each.`;
+        ? said`${won} won and no lost deals created in the last year is below the calibrated minimum of ${minSample} each.`
+        : said`${won} won and ${lost} lost deals created in the last year is below the calibrated minimum of ${minSample} each.`;
 
 const wonAgainstLost: Rule = {
   id: "act.won-vs-lost-activity",
@@ -364,7 +365,7 @@ function activityMetrics(ctx: Ctx): Metric[] {
     const rows = deals.filter((d) => d.category === category);
     // Lost leaves no decision out (DECISIONS.md 600).
     if (unsplit && category === "lost") metrics.push({ ...definition, ...common, status: "not_measurable", reason: unsplit });
-    else if (rows.length < minSample) metrics.push({ ...definition, ...common, status: "not_measurable", reason: named(said`${belowMinimum(rows.length, `${category} deals`, minSample)}.`, { rows: rows.length, minSample }) });
+    else if (rows.length < minSample) metrics.push({ ...definition, ...common, status: "not_measurable", reason: named(said`${belowMinimum(rows.length, `${category} deals created in the last year`, minSample)}.`, { rows: rows.length, minSample }) });
     else metrics.push({ ...definition, ...common, status: "measured", value: median(rows.map(count)), n: rows.length, dateRange: { from: data.from, to: ctx.window.to }, segments: segment(rows, dims, minSample, (group) => median(group.map(count))), segmentExemptReason: null, series: [], stats: {} });
   }
   return metrics;

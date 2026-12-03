@@ -97,7 +97,7 @@ describe("time from a lead to a won deal (L1)", () => {
     specs.push(...Array.from({ length: 3 }, (_, i): LeadSpec => ({ source: "Web", made: 200 + i, convertedAfter: 3, outcome: "won", closedAfter: 40 })));
     const m = metric(on(specs), "lead.days_to_won");
     assert.equal(m.status, "not_measurable");
-    assert.equal((m as { reason: string }).reason, "3 won deals from leads is below the calibrated minimum of 20.");
+    assert.equal((m as { reason: string }).reason, "3 won deals from leads made early enough to judge is below the calibrated minimum of 20.");
     assert.equal(m.notMeasurableKind, "too_little_data");
   });
 });
@@ -512,7 +512,7 @@ describe("Lead Status history not kept (audit risk 10)", () => {
 
   test("changes found only in the last days: the thin sample says the history cut it", () => {
     const a = on(richSpecs(), (leads) => [{ Id: "017000000000999001AAA".slice(0, 18), LeadId: leads[0]!.Id, CreatedDate: "2026-10-20T10:00:00.000+0000" }]);
-    assert.equal(one(a, "lead.no-first-response").notMeasurableReason, "There are no leads, which is below the calibrated minimum of 20. The earliest lead status change we found is on 20 October 2026, so leads made before then are left out.");
-    assert.equal(one(a, "lead.response-time").notMeasurableReason, "There are no leads with a response, which is below the calibrated minimum of 20. The earliest lead status change we found is on 20 October 2026, so leads made before then are left out.");
+    assert.equal(one(a, "lead.no-first-response").notMeasurableReason, "There are no leads made in the last year and more than 7 days ago, which is below the calibrated minimum of 20. The earliest lead status change we found is on 20 October 2026, so leads made before then are left out.");
+    assert.equal(one(a, "lead.response-time").notMeasurableReason, "There are no leads with a response, made in the last year and more than 7 days ago, which is below the calibrated minimum of 20. The earliest lead status change we found is on 20 October 2026, so leads made before then are left out.");
   });
 });

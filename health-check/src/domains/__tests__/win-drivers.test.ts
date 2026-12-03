@@ -191,7 +191,7 @@ describe("each factor, with enough deals and without", () => {
   test("a long cycle needs enough won deals to say what long is", () => {
     const m = drivers(analyseExtracts(extracts, { calibration: { ...calibration, minSample: 200 } }).metrics);
     assert.equal(m.status, "not_measurable");
-    assert.match(m.status === "not_measurable" ? m.reason : "", /No factor has enough deals on both sides to compare\. .*Took longer than 75% of won deals: 164 won deals is below the calibrated minimum of 200, too few to say how long a won deal usually takes\./);
+    assert.match(m.status === "not_measurable" ? m.reason : "", /No factor has enough deals on both sides to compare\. .*Took longer than 75% of won deals: 164 won deals with stage history is below the calibrated minimum of 200, too few to say how long a won deal usually takes\./);
   });
 
   test("no stage history, and too few closed deals", () => {

@@ -27701,7 +27701,7 @@
       "date": "2026-10-01",
       "value": null,
       "n": 0,
-      "notMeasurableReason": "There are no won deals, which is below the calibrated minimum of 20"
+      "notMeasurableReason": "There are no won deals with a sales cycle we can measure, which is below the calibrated minimum of 20"
      }
     ],
     "stats": {}

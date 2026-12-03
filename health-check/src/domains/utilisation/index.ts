@@ -412,7 +412,7 @@ const unusedReports: Rule = {
     const settled = reports.data.filter((r) => new Date(r.CreatedDate) < daysBefore(ctx.now, RECENT_REPORT_DAYS));
     const exclusions = [valued(`Reports created in the last ${RECENT_REPORT_DAYS} days`, { recentReportDays: RECENT_REPORT_DAYS }), "Private reports the connected user can't see"];
     if (settled.length < MIN_REPORTS) {
-      return { outcome: "not_measurable", reason: valued(said`${belowNeeded(settled.length, "reports", MIN_REPORTS)} for a usage rate to mean anything.`, { settled: settled.length, minReports: MIN_REPORTS }), evidence: [ctx.ev(reports.source, { count: settled.length, exclusions })] };
+      return { outcome: "not_measurable", reason: valued(said`${belowNeeded(settled.length, `reports more than ${RECENT_REPORT_DAYS} days old`, MIN_REPORTS)} for a usage rate to mean anything.`, { settled: settled.length, minReports: MIN_REPORTS, recentReportDays: RECENT_REPORT_DAYS }), evidence: [ctx.ev(reports.source, { count: settled.length, exclusions })] };
     }
     const isUnused = (r: { LastRunDate: string | null }): boolean => r.LastRunDate === null || new Date(r.LastRunDate) < cutoff;
     const unused = settled.filter(isUnused);
