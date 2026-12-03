@@ -1,4 +1,4 @@
-// node tools/seed-org/cli.ts <plan|seed|tick|status|wipe> --org hc-seed --state <dir> [--date YYYY-MM-DD] [--yes]
+// node tools/seed-org/cli.ts <plan|setup|seed|tick|status|wipe> --org hc-seed --state <dir> [--date YYYY-MM-DD] [--yes]
 // See README.md. Writes only to the pinned org (pin.ts); nothing overrides it.
 
 import { parseArgs } from "node:util";
@@ -10,8 +10,9 @@ import { stateDir } from "./state.ts";
 import { UnsafeId } from "./ids.ts";
 import { status, wipe } from "./status.ts";
 import { tick } from "./tick.ts";
+import { setup } from "./setup.ts";
 
-const USAGE = "usage: node tools/seed-org/cli.ts <plan|seed|tick|status|wipe> --org hc-seed --state <dir> [--date YYYY-MM-DD] [--yes]";
+const USAGE = "usage: node tools/seed-org/cli.ts <plan|setup|seed|tick|status|wipe> --org hc-seed --state <dir> [--date YYYY-MM-DD] [--yes]";
 const today = (): string => new Date().toISOString().slice(0, 10);
 
 function printRefusals(log: (s: string) => void, refusals: Refusals): void {
@@ -48,16 +49,21 @@ export function main(argv: string[], runner: SfRunner = realRunner, print: (s: s
       log(`Estimated sf calls for a full seed: about ${s.estimatedCalls}`);
       return 0;
     }
-    if (!["seed", "tick", "status", "wipe"].includes(command ?? "")) {
+    if (!["setup", "seed", "tick", "status", "wipe"].includes(command ?? "")) {
       log(USAGE);
       return 2;
     }
     assertAlias(org);
     const dir = stateDir(parsed.values.state);
     sf = new Sf(runner, org);
+    if (command === "setup") {
+      const r = setup(sf, dir, date ?? today(), log);
+      log(`sf calls made: ${r.calls}`);
+      return 0;
+    }
     if (command === "seed") {
       const r = seed(sf, dir, date ?? today(), log);
-      log(`Made this run: ${JSON.stringify(r.made)}; updates ${r.updates}; leads converted ${r.converted}.`);
+      log(`Made this run: ${JSON.stringify(r.made)}; updates ${r.updates}; leads converted ${r.converted}; campaign costs set ${r.costed}.`);
       printRefusals(log, r.refusals);
       log(`sf calls made: ${r.calls}`);
       return r.refusals.size ? 1 : 0;
