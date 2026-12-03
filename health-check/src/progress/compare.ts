@@ -601,8 +601,11 @@ export function progressNoteWeight(p: Progress): number {
 }
 /** The weight of the sentence that our checks changed, as measured (DECISIONS.md 786). */
 const CHECKS_CHANGED_WEIGHT = 1;
-/** The weight of the note on what moved the score (DECISIONS.md 865): about 290 characters at its longest, as the changed checks' note, and measured so. */
-export const ATTRIBUTION_WEIGHT = 2;
+/**
+ * The weight of the note on what moved the score (DECISIONS.md 865, 866): 341 characters at its longest (T4 with the
+ * cap, what new issues took off, then T2), measured so: 2 overflows four of 782's fullest sets, 3 fits them all.
+ */
+export const ATTRIBUTION_WEIGHT = 3;
 
 /** How many lists the slide shows, each in its own column (DECISIONS.md 782): Fixed, Still open, New since then and Not checked this time, where not empty. */
 export const progressColumns = (p: Progress): number => [p.fixed, p.remaining, p.added, p.notRunNow ?? []].filter((l) => l.length > 0).length;

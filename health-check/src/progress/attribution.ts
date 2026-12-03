@@ -132,7 +132,8 @@ function overallOf(p: Pick<Progress, "score" | "fixed" | "added">, then: Attribu
 
 // The owner's approved sentences (3 December 2026, DECISIONS.md 865), word for word, with singular forms for 1 issue
 // and 1 point. Each comes with the figures it prints in the kind the number check reads them: "N points" as points,
-// a count of issues and "took off N" as plain numbers, and T6's parts signed as written.
+// a count of issues and T1's "took off N" as plain numbers ("took off N points" as points, 866), and T6's parts signed
+// as written.
 
 /** One printed sentence and what the number check must hold for it. */
 export type Said = { text: string; numbers: number[]; points: number[] };
@@ -148,8 +149,10 @@ const signed = (n: number, plus: boolean): string => (n > 0 ? `${plus ? "+" : ""
 
 /**
  * The overall's sentences (T1 to T5, T2 after them, or the withheld sentence), or none. T1 and T3 drop their clause
- * on new issues where there are none. Nothing where no approved sentence is true: a part not scored in one run, a
- * sign we did not expect, no move at all, or new issues with no fixes, which no approved sentence speaks of.
+ * on new issues where there are none. Three cases the approved sentences did not cover are said in their words
+ * rearranged (DECISIONS.md 866): new issues and no fixes; T4 followed by the points new issues took off; and a score
+ * that did not move, which "stayed at" its figure, never "went from 66 to 66". Nothing where no sentence is true: a
+ * part not scored in one run, a sign we did not expect, or no move and nothing fixed or new.
  */
 export function attributionSentences(a: Attribution | undefined): Said[] {
   if (!a) return [];
@@ -157,15 +160,25 @@ export function attributionSentences(a: Attribution | undefined): Said[] {
   if (!isParts(o)) return o.withheld === "scoring_changed" || o.withheld === "rule_moved_area" ? [{ text: ATTRIBUTION_WITHHELD_SENTENCE, numbers: [], points: [] }] : [];
   const { before, after, fixedPts, newPts, restPts, fixedRules, newRules } = o;
   const rest: Said[] = restPts === 0 ? [] : [{ text: `The other ${points(Math.abs(restPts))} ${restPts > 0 ? "up" : "down"} ${Math.abs(restPts) === 1 ? "is" : "are"} not from fixes or new issues: they come from checks we changed, checks measured for the first time or not measured this time, and open issues that read differently.`, numbers: [], points: [Math.abs(restPts)] }];
+  // The move itself, where a sentence opens with it (866): "stayed at" when it did not move.
+  const moved = before === after ? { text: `Your score stayed at ${before}.`, numbers: [before] } : { text: `Your score went from ${before} to ${after}.`, numbers: [before, after] };
+  // What new issues took off, as its own sentence (866): after T4, or after the move where nothing was fixed.
+  const tookOff: Said[] = newRules > 0 && newPts < 0 ? [{ text: `${newIssues(newRules)} took off ${points(-newPts)}.`, numbers: [newRules], points: [-newPts] }] : [];
   if (fixedRules > 0 && fixedPts > 0) {
     const added = newRules > 0 ? `, and ${newIssues(newRules)} took off ${-newPts}.` : ".";
-    const numbers = [before, after, fixedRules, ...(newRules > 0 ? [newRules, -newPts] : [])];
-    const text = after < before ? `Your score fell from ${before} to ${after}, although the ${issues(fixedRules)} you fixed added ${points(fixedPts)}${added}` : `Your score went from ${before} to ${after}. The ${issues(fixedRules)} you fixed added ${points(fixedPts)}${added}`;
-    return [{ text, numbers, points: [fixedPts] }, ...rest];
+    const fixed = `${issues(fixedRules)} you fixed added ${points(fixedPts)}${added}`;
+    const opening = after < before ? { text: `Your score fell from ${before} to ${after}, although the ${fixed}`, numbers: [before, after] } : { text: `${moved.text} The ${fixed}`, numbers: moved.numbers };
+    const numbers = [...opening.numbers, fixedRules, ...(newRules > 0 ? [newRules, -newPts] : [])];
+    return [{ text: opening.text, numbers, points: [fixedPts] }, ...rest];
   }
   if (fixedRules > 0) {
     const capped = a.cappedNow ? ` It is held at ${CRITICAL_CAP} while a critical issue is open.` : "";
-    return [{ text: `The ${issues(fixedRules)} you fixed did not move the score by a whole point.${capped}`, numbers: [fixedRules, ...(a.cappedNow ? [CRITICAL_CAP] : [])], points: [] }, ...rest];
+    return [{ text: `The ${issues(fixedRules)} you fixed did not move the score by a whole point.${capped}`, numbers: [fixedRules, ...(a.cappedNow ? [CRITICAL_CAP] : [])], points: [] }, ...tookOff, ...rest];
+  }
+  if (newRules > 0) {
+    if (newPts === 0) return [{ text: `The ${newIssues(newRules)} did not move the score by a whole point.`, numbers: [newRules], points: [] }, ...rest];
+    const [t] = tookOff as [Said];
+    return [{ text: `${moved.text} ${t.text}`, numbers: [...moved.numbers, ...t.numbers], points: t.points }, ...rest];
   }
   if (newPts === 0 && before !== after) return [{ text: `None of the change from ${before} to ${after} comes from issues fixed or new issues.`, numbers: [before, after], points: [] }];
   return [];

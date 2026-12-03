@@ -113,7 +113,8 @@ describe("the sum holds for every area and the overall on the re-check fixtures 
     assert.deepEqual([parts(areaOf(a, "technical_health")).fixedPts, parts(areaOf(a, "technical_health")).newPts], [0, -5]);
     assertPrinted(
       r,
-      "Your score went from 66 to 66. The 2 issues you fixed added 1 point, and 1 new issue took off 1.",
+      // A score that did not move stays at its figure (DECISIONS.md 866), never "went from 66 to 66".
+      "Your score stayed at 66. The 2 issues you fixed added 1 point, and 1 new issue took off 1.",
       [`${domainLabel("configuration")} 79 to 85: fixes +6, new issues 0, other changes 0.`, `${domainLabel("technical_health")} 73 to 68: fixes 0, new issues −5, other changes 0.`],
       "progress.test",
     );
@@ -478,6 +479,64 @@ describe("each template with each of its figures made wrong in turn is refused (
     const withoutPoints = { ...scope, figures: scope.figures.filter((f) => !(f.source === PROGRESS && f.kind === "points")) };
     assert.equal(checkNumbers(sentence, withoutPoints).passed, false);
     assert.deepEqual(progressPoints(t1.progress!), [parts(attributionOfReport(t1).overall).fixedPts]);
+  });
+});
+
+// ─── The three cases the approved sentences did not cover (DECISIONS.md 866) ──
+
+describe("new issues and no fixes, T4 with new issues, and a score that stayed (DECISIONS.md 866)", () => {
+  const NEW_THREE = ["fct.forecasting-in-use", "tech.apex-code-size", PASS_ACTIVITY];
+  const lower: Edit = (f) => (["cur.coverage", "cur.stale-deals", "sec.modify-all-data"].includes(f.ruleId) ? { ...f, severity: "low" } : f);
+  const info: Edit = (f) => (f.ruleId === "act.unlinked-tasks" ? { ...f, severity: "info" } : f);
+  const issueRules = [...new Set(recorded.filter((f) => f.status === "issue").map((f) => f.ruleId))];
+  const passedRule = recorded.find((f) => f.status === "passed" && !issueRules.includes(f.ruleId))!.ruleId;
+  const c1 = pair(recorded, apply(recorded, ...NEW_THREE.map((rule) => raise(rule, "high"))));
+  const c1Rest = pair(recorded, apply(recorded, raise(NEW_THREE[0]!, "high"), raise(NEW_THREE[1]!, "high"), lower));
+  const c1Zero = pair(recorded, apply(recorded, raise(PASS_ACTIVITY, "high")));
+  const c2 = pair(apply(recorded, info), apply(recorded, info, fix("act.unlinked-tasks"), raise(NEW_THREE[0]!, "high"), raise(NEW_THREE[1]!, "high")));
+  const c3 = pair(recorded, apply(recorded, fix(issueRules[0]!), fix(issueRules[1]!), raise(passedRule)));
+  const lines = (r: BuiltReport) => attributionAreaLines(r.progress!.attribution).map((l) => l.text);
+
+  test("case 1: new issues and no fixes say what they took off", () => {
+    assertSums(c1, "case 1");
+    assert.deepEqual(parts(attributionOfReport(c1).overall), { before: 66, after: 64, fixedPts: 0, newPts: -2, restPts: 0, fixedRules: 0, newRules: 3 });
+    assertPrinted(c1, "Your score went from 66 to 64. 3 new issues took off 2 points.", lines(c1), "case 1");
+  });
+  test("case 1 with T2 after it: the rest is said as elsewhere", () => {
+    assertSums(c1Rest, "case 1 rest");
+    assert.deepEqual(parts(attributionOfReport(c1Rest).overall), { before: 66, after: 67, fixedPts: 0, newPts: -1, restPts: 2, fixedRules: 0, newRules: 2 });
+    assertPrinted(c1Rest, `Your score went from 66 to 67. 2 new issues took off 1 point. The other 2 points up are ${T2_TAIL}`, lines(c1Rest), "case 1 rest");
+  });
+  test("case 1 at 0 points: the new issue did not move the score by a whole point", () => {
+    assert.deepEqual(parts(attributionOfReport(c1Zero).overall), { before: 66, after: 66, fixedPts: 0, newPts: 0, restPts: 0, fixedRules: 0, newRules: 1 });
+    assertPrinted(c1Zero, "The 1 new issue did not move the score by a whole point.", lines(c1Zero), "case 1 zero");
+  });
+  test("case 2: T4, then what the new issues took off", () => {
+    assertSums(c2, "case 2");
+    assert.deepEqual(parts(attributionOfReport(c2).overall), { before: 66, after: 65, fixedPts: 0, newPts: -1, restPts: 0, fixedRules: 1, newRules: 2 });
+    assertPrinted(c2, "The 1 issue you fixed did not move the score by a whole point. 2 new issues took off 1 point.", lines(c2), "case 2");
+  });
+  test("case 3: a score that did not move stayed at its figure", () => {
+    assertPrinted(c3, "Your score stayed at 66. The 2 issues you fixed added 1 point, and 1 new issue took off 1.", lines(c3), "case 3");
+    assert.ok(!notesOf(slide(c3)).some((n) => n.includes("went from 66 to 66")));
+  });
+
+  for (const [name, r, index] of [["case 1", c1, 0], ["case 1's T2", c1Rest, 1], ["case 1 at 0 points", c1Zero, 0], ["case 2's T4", c2, 0], ["case 2", c2, 1], ["case 3", c3, 0]] as const) {
+    test(`${name}: passes when right, refused with any figure wrong`, () => {
+      const said = attributionSentences(r.progress!.attribution);
+      assert.ok(said[index], `${name} is said`);
+      assert.ok(assertEachFigureChecked(r, said[index]!.text, name) > 0);
+    });
+  }
+  test("\"took off N points\" is registered as points: without them cases 1 and 2 are refused", () => {
+    for (const [r, index] of [[c1, 0], [c2, 1]] as const) {
+      const { scope } = rawProgress(r);
+      const sentence = attributionSentences(r.progress!.attribution)[index]!.text;
+      const withoutPoints = { ...scope, figures: scope.figures.filter((f) => !(f.source === PROGRESS && f.kind === "points")) };
+      assert.equal(checkNumbers(sentence, scope).passed, true, sentence);
+      assert.equal(checkNumbers(sentence, withoutPoints).passed, false, sentence);
+    }
+    assert.deepEqual(progressPoints(c1.progress!), [2]);
   });
 });
 

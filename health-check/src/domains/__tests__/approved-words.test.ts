@@ -423,11 +423,15 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
   // "unscored": one of the changed checks read now at a version we show and don't score, so the plainer note (806).
   // "couldCheck": the first-time note in its longer form, one of them under a check the earlier run couldn't measure (809).
   // "attribution": the note on what moved the score (DECISIONS.md 865), at the longest of its forms the slide's pair allows:
-  // T3 or T4 with the cap, each with T2 after it, every count 99 and every part two digits.
+  // T3 or T4 with the cap, each with T2 after it, every count 99 and every part two digits. With 866's cases: T4 with the
+  // cap followed by what new issues took off and T2 (the longest, 341 characters), new issues with no fixes, and a
+  // score that stayed.
   type Note = "moves" | "sentence" | "twoNotes" | "unknown" | "firstTime" | "couldCheck" | "changed" | "unscored" | "stricter" | "storage" | "checks" | "attribution";
   const ATTRIBUTION_FORMS: Attribution[] = [
     { baselineRunId: "hc-1", cappedNow: false, areas: [], overall: { before: 100, after: 49, fixedPts: 99, newPts: -99, restPts: -51, fixedRules: 99, newRules: 99 } },
     { baselineRunId: "hc-1", cappedNow: true, areas: [], overall: { before: 100, after: 49, fixedPts: 0, newPts: -10, restPts: -41, fixedRules: 99, newRules: 99 } },
+    { baselineRunId: "hc-1", cappedNow: false, areas: [], overall: { before: 100, after: 49, fixedPts: 0, newPts: -10, restPts: -41, fixedRules: 0, newRules: 99 } },
+    { baselineRunId: "hc-1", cappedNow: false, areas: [], overall: { before: 49, after: 49, fixedPts: 50, newPts: -99, restPts: 49, fixedRules: 99, newRules: 99 } },
   ];
   const LONGEST_ATTRIBUTION = ATTRIBUTION_FORMS.reduce((a, b) => (attributionNote(b)!.length > attributionNote(a)!.length ? b : a));
   const fullest = (lists: 3 | 4, notes: Note[]): Progress => {
@@ -549,7 +553,9 @@ describe("the re-check slide fits at its fullest that a list's titles can hold (
           const texts = await page.evaluate(() => [...document.querySelectorAll("section.page")].map((el) => (el as HTMLElement).innerText));
           const at = texts.findIndex((t) => t.includes("What has changed"));
           const continued = texts.slice(at + 1).filter((t) => t.includes("What has changed, continued"));
-          if (deck === "full") assert.ok(continued.length >= 1, "the full report's slide is continued");
+          // A set here only for the note's weight (866: 3, measured, since 2 overflows) can fit its one title on the slide
+          // with nothing to carry; every note must still be on it once, below.
+          if (deck === "full" && !carriedWithAttribution.some(([, n]) => n === notes)) assert.ok(continued.length >= 1, "the full report's slide is continued");
           for (const t of continued) assert.ok(t.includes("Since your last health check"), `${deck}: the eyebrow on the continued slide`);
           const slide = [texts[at]!, ...continued].join("\n");
           const count = (needle: string) => slide.split(needle).length - 1;
