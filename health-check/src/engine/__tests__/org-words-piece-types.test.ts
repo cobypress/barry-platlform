@@ -68,6 +68,9 @@ const LITERAL_PIECES: string[] = [
   "src/domains/service/setup.ts: isAre(read.rows.length) :: \"is\" | \"are\"",
   "src/domains/service/setup.ts: isAre(spread) :: \"is\" | \"are\"",
   // Rows of our own as const tables or literal unions (the CPQ comparison, a quote's kind, the team or rep peers, the allowances, storage and code kinds, a sharing object), and a stage's category, which the calibration's schema holds to its enum.
+  // The outcome put into the short-window nouns of activity per won and lost deal (DECISIONS.md 898), as before 879.
+  "src/domains/activity/index.ts: category :: \"lost\" | \"won\"",
+  "src/domains/activity/index.ts: category :: \"lost\" | \"won\"",
   "src/domains/cpq/quoting.ts: f.against :: \"the other teams\" | \"their team-mates\"",
   "src/domains/cpq/quoting.ts: what :: \"quotes\" | \"approvals\"",
   "src/domains/cpq/setup.ts: m.where :: \"opportunity product\" | \"order product\"",

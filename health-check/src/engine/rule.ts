@@ -222,6 +222,21 @@ export function onlyCount(n: number, one: string, many = `${one}s`): Said {
   return n === 0 ? saidFixed([`No ${many}`]) : saidFixed(["Only ", ` ${n === 1 ? one : many}`], n);
 }
 
+/** Months in the readable year: a run window shorter than this cuts what the readable year holds. */
+const YEAR_MONTHS = 12;
+
+/**
+ * The run window's months where it is shorter than a year, else null
+ * (DECISIONS.md 898). The window starts analysisWindowMonths before the run
+ * (engine/run.ts), and a set bounded by both it and the readable year (the
+ * leads read, deals closed in the window) is bounded by the window then, so a
+ * noun that says "in the last year" says "in the last N months". Only a
+ * consultant's calibration sets one: an automatic run's window is 24 months.
+ */
+export function windowUnderYear(calibration: Pick<Calibration, "analysisWindowMonths">): number | null {
+  return calibration.analysisWindowMonths < YEAR_MONTHS ? calibration.analysisWindowMonths : null;
+}
+
 /** A pct with one decimal place, for text. The exact figure stays in `facts`. */
 export const pct = (part: number, whole: number): number => (whole === 0 ? 0 : Math.round((part / whole) * 1000) / 10);
 

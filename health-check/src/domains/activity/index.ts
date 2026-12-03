@@ -4,7 +4,7 @@ import { schemaExtractor } from "../../extract/configuration.ts";
 import { opportunitiesExtractor, stagesExtractor } from "../../extract/opportunities.ts";
 import { daysBefore } from "../../extract/types.ts";
 import { activityCaptureExtractor, usersExtractor } from "../../extract/users.ts";
-import { belowMinimum, notSized, onlyCount, plural, segmentRate, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
+import { belowMinimum, notSized, windowUnderYear, onlyCount, plural, segmentRate, type NotMeasurableResult, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { shareRule } from "../current-pipeline/index.ts";
 import { loadPipeline, unsplitLostReason, type Deal } from "../historic-pipeline/cohort.ts";
 import { closedInWindow, groupBy, median, segment } from "../historic-pipeline/metrics.ts";
@@ -164,6 +164,14 @@ const touchesByDeal = (data: Ready): Map<string, Touch[]> => {
 const closedThisYear = (ctx: Ctx, deals: Deal[], from: string): Deal[] =>
   deals.filter((d) => (d.category === "won" || d.category === "lost") && localDay(d.CreatedDate, zoneOf(ctx)) >= from && closedInWindow(d, ctx.window));
 
+/**
+ * The deals closedThisYear counts, in words (DECISIONS.md 898): created in the readable year and closed in the
+ * window. A window of a year or more holds every close of a deal created in the readable year, so only the year is
+ * said; a shorter one leaves some out, so its months are said too.
+ */
+const closedScope = (months: number | null): Said => (months === null ? said`won and lost deals created in the last year` : named(said`won and lost deals created in the last year and closed in the last ${months} months`, { windowMonths: months }));
+const closedSubject = (months: number | null): Said => (months === null ? said`Won and lost deals created in the last year` : named(said`Won and lost deals created in the last year and closed in the last ${months} months`, { windowMonths: months }));
+
 const dealsWithoutActivity = shareRule({
   id: "act.deals-without-activity",
   domain: DOMAIN,
@@ -171,7 +179,7 @@ const dealsWithoutActivity = shareRule({
   totalLimit: 25,
   segmentLimit: 50,
   severity: "medium",
-  scopeLabel: said`won and lost deals created in the last year`,
+  scopeLabel: (ctx) => closedScope(windowUnderYear(ctx.calibration)),
   scope(ctx, pipeline) {
     // Won and lost, with no decision left out (DECISIONS.md 600).
     const unsplit = unsplitLostReason(pipeline, ctx);
@@ -182,8 +190,8 @@ const dealsWithoutActivity = shareRule({
     return { deals: closedThisYear(ctx, pipeline.deals, data.from), isHit: (d) => !touches.has(d.Id), exclusions: [...data.exclusions, "Deals created before the readable year"], evidence: data.evidence.slice(0, 1) };
   },
   issueTitle: said`Deals are closing with nothing logged against them`,
-  sentence: (hits, n, rate) =>
-    named(said`Won and lost deals created in the last year with no task, event or email against them: ${hits} of ${n} (${rate}%). This usually reflects process rather than effort: when logging isn't expected and nothing captures email or meetings automatically, the work happens but Salesforce never sees it. The cost is that nobody can look back at how a deal was won or why it was lost.`, { hits, n, rate: [rate, "percent"] }),
+  sentence: (hits, n, rate, ctx) =>
+    named(said`${closedSubject(windowUnderYear(ctx.calibration))} with no task, event or email against them: ${hits} of ${n} (${rate}%). This usually reflects process rather than effort: when logging isn't expected and nothing captures email or meetings automatically, the work happens but Salesforce never sees it. The cost is that nobody can look back at how a deal was won or why it was lost.`, { hits, n, rate: [rate, "percent"] }),
   recommendation: said`Agree the few moments worth recording on a deal, such as the first meeting and the proposal going out, or turn on automatic capture.`,
   owner: "Head of sales",
   sized: false,
@@ -196,14 +204,25 @@ const dealsWithoutActivity = shareRule({
  * the set closedThisYear counts (898). The matched phrase stays whole, and each
  * count is put in as the template always put it.
  */
-export const thinBoth = (won: number, lost: number, minSample: number): Said =>
-  won === 0 && lost === 0
-    ? said`No won and no lost deals created in the last year is below the calibrated minimum of ${minSample} each.`
-    : won === 0
-      ? said`No won and ${lost} lost deals created in the last year is below the calibrated minimum of ${minSample} each.`
-      : lost === 0
-        ? said`${won} won and no lost deals created in the last year is below the calibrated minimum of ${minSample} each.`
-        : said`${won} won and ${lost} lost deals created in the last year is below the calibrated minimum of ${minSample} each.`;
+export const thinBoth = (won: number, lost: number, minSample: number, months: number | null = null): Said =>
+  months !== null
+    ? named(
+        won === 0 && lost === 0
+          ? said`No won and no lost deals created in the last year and closed in the last ${months} months is below the calibrated minimum of ${minSample} each.`
+          : won === 0
+            ? said`No won and ${lost} lost deals created in the last year and closed in the last ${months} months is below the calibrated minimum of ${minSample} each.`
+            : lost === 0
+              ? said`${won} won and no lost deals created in the last year and closed in the last ${months} months is below the calibrated minimum of ${minSample} each.`
+              : said`${won} won and ${lost} lost deals created in the last year and closed in the last ${months} months is below the calibrated minimum of ${minSample} each.`,
+        { windowMonths: months },
+      )
+    : won === 0 && lost === 0
+      ? said`No won and no lost deals created in the last year is below the calibrated minimum of ${minSample} each.`
+      : won === 0
+        ? said`No won and ${lost} lost deals created in the last year is below the calibrated minimum of ${minSample} each.`
+        : lost === 0
+          ? said`${won} won and no lost deals created in the last year is below the calibrated minimum of ${minSample} each.`
+          : said`${won} won and ${lost} lost deals created in the last year is below the calibrated minimum of ${minSample} each.`;
 
 const wonAgainstLost: Rule = {
   id: "act.won-vs-lost-activity",
@@ -224,7 +243,7 @@ const wonAgainstLost: Rule = {
     const lost = deals.filter((d) => d.category === "lost");
     const { minSample } = ctx.calibration;
     const evidence = [stamped(ctx, data, deals.length, "Won and lost deals created in the readable year")];
-    if (won.length < minSample || lost.length < minSample) return { outcome: "not_measurable", reason: named(thinBoth(won.length, lost.length, minSample), { won: won.length, lost: lost.length, minSample }), evidence };
+    if (won.length < minSample || lost.length < minSample) return { outcome: "not_measurable", reason: named(thinBoth(won.length, lost.length, minSample, windowUnderYear(ctx.calibration)), { won: won.length, lost: lost.length, minSample }), evidence };
     const wonMedian = median(won.map(count));
     const lostMedian = median(lost.map(count));
     const teams = new Set(deals.map((d) => d.team)).size;
@@ -361,11 +380,12 @@ function activityMetrics(ctx: Ctx): Metric[] {
   const deals = closedThisYear(ctx, pipeline.deals, data.from);
   const dims: Record<string, (d: Deal) => string> = { team: (d) => d.team, rep: (d) => ctx.userLabel(d.OwnerId) };
   const unsplit = unsplitLostReason(pipeline, ctx, [definitions.lost.id]);
+  const shortWindow = windowUnderYear(ctx.calibration);
   for (const [category, definition] of [["won", definitions.won], ["lost", definitions.lost]] as const) {
     const rows = deals.filter((d) => d.category === category);
     // Lost leaves no decision out (DECISIONS.md 600).
     if (unsplit && category === "lost") metrics.push({ ...definition, ...common, status: "not_measurable", reason: unsplit });
-    else if (rows.length < minSample) metrics.push({ ...definition, ...common, status: "not_measurable", reason: named(said`${belowMinimum(rows.length, `${category} deals created in the last year`, minSample)}.`, { rows: rows.length, minSample }) });
+    else if (rows.length < minSample) metrics.push({ ...definition, ...common, status: "not_measurable", reason: named(said`${shortWindow !== null ? (rows.length === 0 ? said`There are no ${category} deals created in the last year and closed in the last ${shortWindow} months, which is below the calibrated minimum of ${minSample}` : said`${rows.length} ${category} deals created in the last year and closed in the last ${shortWindow} months is below the calibrated minimum of ${minSample}`) : belowMinimum(rows.length, `${category} deals created in the last year`, minSample)}.`, { rows: rows.length, minSample, windowMonths: shortWindow }) });
     else metrics.push({ ...definition, ...common, status: "measured", value: median(rows.map(count)), n: rows.length, dateRange: { from: data.from, to: ctx.window.to }, segments: segment(rows, dims, minSample, (group) => median(group.map(count))), segmentExemptReason: null, series: [], stats: {} });
   }
   return metrics;

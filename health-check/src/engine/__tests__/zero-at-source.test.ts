@@ -88,11 +88,9 @@ const SITES: Site[] = [
   { file: "historic-pipeline/process.ts", things: '"lost and no decision deals with stage history"', tail: ".", values: { "lost and no decision deals with stage history": "There are no lost and no decision deals with stage history, which is below the calibrated minimum of 30." } },
   { file: "lead-funnel/index.ts", things: '"leads old enough to judge"', tail: ".", values: { "leads old enough to judge": "There are no leads old enough to judge, which is below the calibrated minimum of 30." } },
   { file: "lead-funnel/index.ts", things: '"leads old enough to judge"', tail: ".", values: { "leads old enough to judge": "There are no leads old enough to judge, which is below the calibrated minimum of 30." } },
-  // The nouns of 898, with the grace days written from RESPONSE_GRACE_DAYS (7).
-  { file: "lead-funnel/index.ts", things: "`leads with a response, made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`", tail: ". The earliest lead status change we found is on <day>, so leads made before then are left out.", values: { "leads with a response, made in the last year and more than 7 days ago": "There are no leads with a response, made in the last year and more than 7 days ago, which is below the calibrated minimum of 30. The earliest lead status change we found is on 1 March 2026, so leads made before then are left out." } },
-  { file: "lead-funnel/index.ts", things: "`leads made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`", tail: ". The earliest lead status change we found is on <day>, so leads made before then are left out.", values: { "leads made in the last year and more than 7 days ago": "There are no leads made in the last year and more than 7 days ago, which is below the calibrated minimum of 30. The earliest lead status change we found is on 1 March 2026, so leads made before then are left out." } },
-  { file: "lead-funnel/index.ts", things: "`leads with a response, made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`", tail: ".", values: { "leads with a response, made in the last year and more than 7 days ago": "There are no leads with a response, made in the last year and more than 7 days ago, which is below the calibrated minimum of 30." } },
-  { file: "lead-funnel/index.ts", things: "`leads made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`", tail: ".", values: { "leads made in the last year and more than 7 days ago": "There are no leads made in the last year and more than 7 days ago, which is below the calibrated minimum of 30." } },
+  // The nouns of 898, with the grace days written from RESPONSE_GRACE_DAYS (7); what follows is written by thinSaid, and the window under a year by the short-window templates below.
+  { file: "lead-funnel/index.ts", things: "`leads with a response, made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`", tail: "", values: { "leads with a response, made in the last year and more than 7 days ago": "There are no leads with a response, made in the last year and more than 7 days ago, which is below the calibrated minimum of 30" } },
+  { file: "lead-funnel/index.ts", things: "`leads made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`", tail: "", values: { "leads made in the last year and more than 7 days ago": "There are no leads made in the last year and more than 7 days ago, which is below the calibrated minimum of 30" } },
   { file: "lead-funnel/journey.ts", things: '"closed deals from leads"', tail: ".", values: { "closed deals from leads": "There are no closed deals from leads, which is below the calibrated minimum of 30." } },
   { file: "lead-funnel/journey.ts", things: '"leads made early enough to judge"', tail: ".", values: { "leads made early enough to judge": "There are no leads made early enough to judge, which is below the calibrated minimum of 30." } },
   { file: "lead-funnel/journey.ts", things: '"won deals from leads made early enough to judge"', tail: ".", values: { "won deals from leads made early enough to judge": "There are no won deals from leads made early enough to judge, which is below the calibrated minimum of 30." } },
@@ -394,7 +392,7 @@ test("with the org's store full, a sentence known before is known now, with the 
 // DECISIONS.md 882: activity/index.ts's two counts, a side that is 0 read as "no"; 898 names the set, deals created in the last year.
 test("won against lost: from 1 up as the template writes it, and a side that is 0 says no", () => {
   const source = readFileSync(join(ROOT, "src/domains/activity/index.ts"), "utf8");
-  assert.ok(source.includes("reason: named(thinBoth(won.length, lost.length, minSample), { won: won.length, lost: lost.length, minSample })"));
+  assert.ok(source.includes("reason: named(thinBoth(won.length, lost.length, minSample, windowUnderYear(ctx.calibration)), { won: won.length, lost: lost.length, minSample })"));
   const old = (won: number, lost: number): string => said`${won} won and ${lost} lost deals created in the last year is below the calibrated minimum of ${20} each.`;
   for (const [won, lost] of [[1, 1], [2, 25], [25, 2], [20, 19], [1, 20]] as const) {
     const [was, now] = [made(() => old(won, lost)), made(() => thinBoth(won, lost, 20))];
@@ -419,4 +417,52 @@ test("won against lost: from 1 up as the template writes it, and a side that is 
     assert.ok(THIN_REASON.test(rewordText(text)));
     assert.equal(plainWords(text), printed);
   }
+});
+
+// DECISIONS.md 898: where the run window is under a year, the sets of the leads judged and of the deals closedThisYear
+// counts are cut by it, and the noun says its months. A noun with a number read at run time can't be a helper's
+// literal noun (882), so each site writes the helper's two forms itself, as the case paths' day does: these are they.
+test("a window under a year: each site's own two forms, read as the helper's are", () => {
+  const dir = join(ROOT, "src/domains");
+  const found: string[] = [];
+  for (const file of ["lead-funnel/index.ts", "activity/index.ts"]) {
+    const text = readFileSync(join(dir, file), "utf8");
+    for (const m of text.matchAll(/said`([^`]*in the last \$\{(?:months|shortWindow)\} months[^`]*is below the calibrated minimum of \$\{minSample\}[^`]*)`/g)) found.push(`${file} | ${m[1]}`);
+  }
+  // Each zero form beside its count form, the noun the same in both, and nothing else said with a window's months.
+  assert.deepEqual(found, [
+    "lead-funnel/index.ts | There are no leads with a response, made in the last ${months} months and more than ${RESPONSE_GRACE_DAYS} days ago, which is below the calibrated minimum of ${minSample}",
+    "lead-funnel/index.ts | ${n} leads with a response, made in the last ${months} months and more than ${RESPONSE_GRACE_DAYS} days ago is below the calibrated minimum of ${minSample}",
+    "lead-funnel/index.ts | There are no leads made in the last ${months} months and more than ${RESPONSE_GRACE_DAYS} days ago, which is below the calibrated minimum of ${minSample}",
+    "lead-funnel/index.ts | ${n} leads made in the last ${months} months and more than ${RESPONSE_GRACE_DAYS} days ago is below the calibrated minimum of ${minSample}",
+    "activity/index.ts | No won and no lost deals created in the last year and closed in the last ${months} months is below the calibrated minimum of ${minSample} each.",
+    "activity/index.ts | No won and ${lost} lost deals created in the last year and closed in the last ${months} months is below the calibrated minimum of ${minSample} each.",
+    "activity/index.ts | ${won} won and no lost deals created in the last year and closed in the last ${months} months is below the calibrated minimum of ${minSample} each.",
+    "activity/index.ts | ${won} won and ${lost} lost deals created in the last year and closed in the last ${months} months is below the calibrated minimum of ${minSample} each.",
+    "activity/index.ts | There are no ${category} deals created in the last year and closed in the last ${shortWindow} months, which is below the calibrated minimum of ${minSample}",
+    "activity/index.ts | ${rows.length} ${category} deals created in the last year and closed in the last ${shortWindow} months is below the calibrated minimum of ${minSample}",
+  ]);
+  const N = 6;
+  const sentences: Array<[string, string]> = [
+    ["There are no leads made in the last 6 months and more than 7 days ago, which is below the calibrated minimum of 30.", "3 leads made in the last 6 months and more than 7 days ago is below the calibrated minimum of 30."],
+    ["There are no leads with a response, made in the last 6 months and more than 7 days ago, which is below the calibrated minimum of 30.", "3 leads with a response, made in the last 6 months and more than 7 days ago is below the calibrated minimum of 30."],
+    ["There are no won deals created in the last year and closed in the last 6 months, which is below the calibrated minimum of 30.", "3 won deals created in the last year and closed in the last 6 months is below the calibrated minimum of 30."],
+    [made(() => thinBoth(0, 12, MIN, N)).text, made(() => thinBoth(3, 12, MIN, N)).text],
+    [made(() => thinBoth(12, 0, MIN, N)).text, made(() => thinBoth(0, 0, MIN, N)).text],
+  ];
+  assert.equal(sentences[3]![0], "No won and 12 lost deals created in the last year and closed in the last 6 months is below the calibrated minimum of 30 each.");
+  assert.equal(sentences[3]![1], "3 won and 12 lost deals created in the last year and closed in the last 6 months is below the calibrated minimum of 30 each.");
+  for (const n of [0, 3, 12]) assert.deepEqual(made(() => thinBoth(n, 12, MIN, N)).marks, []);
+  for (const pair of sentences) {
+    for (const text of pair) {
+      assert.equal(notMeasurableKind(text), "too_little_data", text);
+      assert.ok(THIN_REASON.test(text), text);
+      assert.equal(rewordText(text), text.replace("the calibrated minimum", "our minimum"));
+      assert.ok(THIN_REASON.test(rewordText(text)));
+      assert.match(plainWords(text), /fewer than the 30 we need for a reliable figure/);
+      assert.doesNotMatch(plainWords(text), /\b0\b/);
+    }
+  }
+  // A year or more: the template of 882 byte for byte, the months nowhere.
+  for (const [w, l] of [[0, 12], [3, 12], [0, 0]] as const) assert.equal(made(() => thinBoth(w, l, MIN, null)).text, made(() => thinBoth(w, l, MIN)).text);
 });

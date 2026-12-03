@@ -2,6 +2,7 @@ import { test, describe, before } from "node:test";
 import assert from "node:assert/strict";
 import { analyseExtracts, loadExtracts, runFromRecording } from "../../testing/harness.ts";
 import { journeyRecords, richSpecs, withJourney, type LeadSpec } from "../../testing/lead-journey-org.ts";
+import { loadCalibration } from "../../testing/replay.ts";
 import { rewordText } from "../../engine/automatic-words.ts";
 import { plainWords } from "../../render/format.ts";
 import { readDrivers, WIN_DRIVERS } from "../historic-pipeline/drivers.ts";
@@ -242,4 +243,72 @@ test("the shares of the same rules are of the set the too-few reasons name", () 
   assert.match(summary("lead.no-first-response"), /^Leads made in the last year and more than 7 days ago with no logged response: \d+ of \d+ /);
   assert.match(summary("utl.unused-reports"), /^(\d+ of \d+ reports more than 90 days old \(|[\d.]+% of reports more than 90 days old haven't)/);
   assert.match(summary("act.deals-without-activity"), /^(Won and lost deals created in the last year with no task|Affected: \d+ of \d+ won and lost deals created in the last year )/);
+});
+
+// A window under a year (DECISIONS.md 898, after review): a consultant's calibration may set one, and the leads read
+// and the deals closed in it are cut by it, so the nouns say its months. The org below has the broad thing in months
+// 7 to 12 before the run, which a noun saying "in the last year" would claim, and none of the counted set.
+describe("a 6-month window (sites 1, 2, 6, 7 and the same rules' shares)", () => {
+  const WINDOW = { from: "2026-04-30", to: NOW };
+  const options = () => ({ calibration: { ...loadCalibration(), analysisWindowMonths: 6 }, window: WINDOW });
+
+  test("1, 2: leads made 9 months ago are not read; those read are 2 days old", () => {
+    const extracts = withChanged<{ leads: Sourced }>("leads", (d) => {
+      d.leads.data.forEach((l, i) => (l.CreatedDate = i < 300 ? daysBefore(270) : daysBefore(2)));
+    });
+    const all = (extracts.get("leads") as { leads: Sourced }).leads.data;
+    // Leads made in months 7 to 12: 300. Read, as the extract reads from the window's start: 60. Of those, more than 7 days old: 0.
+    assert.equal(all.filter((l) => String(l.CreatedDate) === daysBefore(270)).length, 300);
+    (extracts.get("leads") as { leads: Sourced }).leads.data = all.filter((l) => String(l.CreatedDate).slice(0, 10) >= WINDOW.from);
+    const read = (extracts.get("leads") as { leads: Sourced }).leads.data;
+    assert.equal(read.length, 60);
+    assert.equal(read.filter((l) => String(l.CreatedDate) < daysBefore(7)).length, 0);
+    const activity = extracts.get("activity") as { tasks: Sourced };
+    activity.tasks.data.push({ Id: "00T000000000999AAA", OwnerId: "005000000000002AAA", WhoId: read[0]!.Id, WhatId: null, CreatedDate: daysBefore(1), TaskSubtype: "Task" });
+    const a = analyseExtracts(extracts, options());
+    const first = reasonOf(a, "lead.no-first-response");
+    assert.ok(first.startsWith("There are no leads made in the last 6 months and more than 7 days ago, which is below the calibrated minimum of 20."), first);
+    assert.equal(rewordText(first).split(".")[0], "There are no leads made in the last 6 months and more than 7 days ago, which is below our minimum of 20");
+    assert.equal(plainWords(first).split(".")[0], "There are no leads made in the last 6 months and more than 7 days ago, which is fewer than the 20 we need for a reliable figure");
+    for (const text of [reasonOf(a, "lead.response-time"), metricReason(a, "lead.median_response_hours")]) {
+      assert.ok(text.startsWith("There are no leads with a response, made in the last 6 months and more than 7 days ago, which is below the calibrated minimum of 20."), text);
+    }
+  });
+
+  test("6, 7: won and lost deals created in the last year, all closed 9 months ago", () => {
+    const extracts = withChanged<Opportunities>("opportunities", (d) => {
+      const closed = new Set(d.opportunities.data.filter((o) => o.IsClosed === true).map((o) => o.Id));
+      for (const o of d.opportunities.data) {
+        o.CreatedDate = "2025-11-15T12:00:00.000+0000";
+        if (closed.has(o.Id)) o.CloseDate = "2026-02-01";
+      }
+      // No history: each closes on its CloseDate.
+      d.history.data = d.history.data.filter((h) => !closed.has(String(h.OpportunityId)));
+    });
+    const deals = (extracts.get("opportunities") as Opportunities).opportunities.data;
+    // Won deals created in the last year: more than 20. Closed in the last 6 months: 0.
+    assert.ok(deals.filter((d) => d.IsWon === true && String(d.CreatedDate) >= daysBefore(365)).length > 20);
+    assert.equal(deals.filter((d) => d.IsClosed === true && String(d.CloseDate) >= WINDOW.from).length, 0);
+    const a = analyseExtracts(extracts, options());
+    for (const [id, category] of [["activity.per_won_deal", "won"], ["activity.per_lost_deal", "lost"]] as const) {
+      says(metricReason(a, id), `There are no ${category} deals created in the last year and closed in the last 6 months, which is below the calibrated minimum of 20.`, `There are no ${category} deals created in the last year and closed in the last 6 months, which is below our minimum of 20.`, `There are no ${category} deals created in the last year and closed in the last 6 months, which is fewer than the 20 we need for a reliable figure.`);
+    }
+    says(reasonOf(a, "act.won-vs-lost-activity"), "No won and no lost deals created in the last year and closed in the last 6 months is below the calibrated minimum of 20 each.", "No won and no lost deals created in the last year and closed in the last 6 months is below our minimum of 20 each.", "No won and no lost deals created in the last year and closed in the last 6 months is fewer than the 20 we need for a reliable figure each.");
+    const f = [...a.findings, ...a.insights].find((x) => x.ruleId === "act.deals-without-activity")!;
+    assert.equal(f.summary, "There are no won and lost deals created in the last year and closed in the last 6 months to check.");
+  });
+
+  test("the shares, on the recorded org read with a 6-month window", () => {
+    const a = analyseExtracts(recorded, options());
+    const summary = (ruleId: string): string => [...a.findings, ...a.insights].find((f) => f.ruleId === ruleId)!.summary!;
+    assert.match(summary("lead.no-first-response"), /^Leads made in the last 6 months and more than 7 days ago with no logged response: \d+ of \d+ /);
+    assert.match(summary("act.deals-without-activity"), /^(Won and lost deals created in the last year and closed in the last 6 months with no task|Affected: \d+ of \d+ won and lost deals created in the last year and closed in the last 6 months )/);
+  });
+
+  test("24 months, as every automatic run: the year, byte for byte", () => {
+    const a = analyseExtracts(recorded);
+    assert.match([...a.findings, ...a.insights].find((f) => f.ruleId === "lead.no-first-response")!.summary!, /^Leads made in the last year and more than 7 days ago with no logged response: /);
+    assert.ok(!JSON.stringify([...a.findings, ...a.metrics]).includes("months and more than"));
+    assert.ok(!JSON.stringify([...a.findings, ...a.metrics]).includes("closed in the last"));
+  });
 });
