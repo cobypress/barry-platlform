@@ -302,16 +302,23 @@ const renewalsNotStarted: Rule = {
     if (gap) return gap;
     const { contracts } = ctx.data(cpqQuotesExtractor);
     if (contracts.status !== "ok") return { outcome: "not_measurable", reason: `Contracts couldn't be read: ${contracts.reason}`, evidence: [ctx.ev(contracts.source, { count: null })] };
-    const pending = contracts.data.filter((c) => !c.SBQQ__RenewalOpportunity__c).sort((a, b) => a.EndDate.localeCompare(b.EndDate));
+    // An end the query can't return (it filters EndDate >= today) sorts last rather than throwing, should one ever arrive.
+    const pending = contracts.data.filter((c) => !c.SBQQ__RenewalOpportunity__c).sort((a, b) => (a.EndDate ?? "\uffff").localeCompare(b.EndDate ?? "\uffff"));
     const evidence = [ctx.ev(contracts.source, { count: contracts.data.length, note: valued(`Activated contracts ending in the next ${RENEWAL_DAYS} days`, { renewalDays: RENEWAL_DAYS }) })];
     const facts = { contracts: contracts.data.length, pending: pending.length, days: RENEWAL_DAYS };
     if (contracts.data.length === 0) return { outcome: "pass", summary: valued(said`No activated contract ends in the next ${RENEWAL_DAYS} days.`, { renewalDays: [RENEWAL_DAYS, "day"] }), evidence, segmentExemptReason: "There are no contracts to segment.", facts };
     const segments = [{ dimension: "owner", segments: new Set(contracts.data.map((c) => c.OwnerId)).size }];
+    // The first end is the earliest the engine picked, a date to check: when it is a day in digits and nothing else it is
+    // said in our words and filed with the sentence as a named date (DECISIONS.md 924). Any other text stays marked as
+    // the org's and files nothing; no end at all says nothing about it.
+    const firstEnd: string | null | undefined = pending[0]?.EndDate;
+    const firstDay = typeof firstEnd === "string" && /^\d{4}-\d{2}-\d{2}$/.test(firstEnd) ? firstEnd : null;
+    const firstEndSaid: Said = firstDay !== null ? valued(said` The first ends on ${eng(firstDay)}.`, { firstEnd: [firstDay, "date"] }) : firstEnd ? said` The first ends on ${org(firstEnd)}.` : said``;
     if (pending.length === 0) return { outcome: "pass", summary: valued(said`All ${plural(contracts.data.length, "activated contract")} ending in the next ${RENEWAL_DAYS} days have a renewal opportunity.`, { data: contracts.data.length, renewalDays: [RENEWAL_DAYS, "day"] }), evidence, segmentsChecked: segments, facts };
     return {
       outcome: "issue",
       title: said`Contracts are ending with no renewal opportunity`,
-      summary: valued(said`${pending.length} of ${plural(contracts.data.length, "activated contract")} ending in the next ${RENEWAL_DAYS} days ${pending.length === 1 ? "has" : "have"} no renewal opportunity, so ${pending.length === 1 ? "it isn't" : "they aren't"} in the pipeline or the forecast. The first ends on ${org(pending[0]!.EndDate)}.`, { pending: pending.length, data: contracts.data.length, renewalDays: [RENEWAL_DAYS, "day"] }),
+      summary: valued(said`${pending.length} of ${plural(contracts.data.length, "activated contract")} ending in the next ${RENEWAL_DAYS} days ${pending.length === 1 ? "has" : "have"} no renewal opportunity, so ${pending.length === 1 ? "it isn't" : "they aren't"} in the pipeline or the forecast.${firstEndSaid}`, { pending: pending.length, data: contracts.data.length, renewalDays: [RENEWAL_DAYS, "day"] }),
       recommendation: said`Create each renewal opportunity now, give it an owner, and have CPQ create renewals automatically from here on.`,
       recommendationType: "change",
       severity: "high",

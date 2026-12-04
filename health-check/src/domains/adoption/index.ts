@@ -9,7 +9,7 @@ import { notSized, pct, plural, type Rule, type RuleContext, type RuleResult } f
 import type { Evidence, Metric, MetricSegment, SeriesPoint } from "../../schemas/index.ts";
 import { opportunitiesGate } from "../gate.ts";
 import type { DomainModule } from "../types.ts";
-import { joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
+import { eng, joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
 
 // Roadmap 3.2: whether people use Salesforce, and how. Everything here is read
 // from set-up (users, login history, report definitions), never from CRM
@@ -197,8 +197,10 @@ function activeMetrics(ctx: Ctx, data: Extract<Loaded, { status: "ok" }>): Metri
   const inMonth = (month: string) => (d: string) => monthKey(d) === month;
   const series: SeriesPoint[] = months.map((month) => ({ date: `${month}-01`, value: activeOn(activity, users, inMonth(month)), n: users.length, notMeasurableReason: null }));
   const mau = activeOn(activity, users, inMonth(last));
-  // Said, so it is marked as ours (DECISIONS.md 693); the month is a date the engine worked out.
-  const coverage = [activity.truncated ? named(said`The login history covers ${plural(months.length, "whole month")}, from ${org(months[0] + "-01")}. The read reached its cap, so older months were left out`, { months: months.length }) : named(said`The login history covers ${plural(months.length, "whole month")}, from ${org(months[0] + "-01")}`, { months: months.length })];
+  // Said, so it is marked as ours (DECISIONS.md 693). The first month is a date the engine worked out, so it is
+  // said in our words and filed with the sentence as a named date, never marked as the org's (DECISIONS.md 924).
+  const firstDay = `${months[0]!}-01`;
+  const coverage = [activity.truncated ? named(said`The login history covers ${plural(months.length, "whole month")}, from ${eng(firstDay)}. The read reached its cap, so older months were left out`, { months: months.length, firstMonth: [firstDay, "date"] }) : named(said`The login history covers ${plural(months.length, "whole month")}, from ${eng(firstDay)}`, { months: months.length, firstMonth: [firstDay, "date"] })];
   // The group that fell furthest from its peak, month by month, so a chart can set it beside the org's line.
   const steepest = groups
     .filter((g) => g.users.length >= MIN_GROUP && months.length > 1)

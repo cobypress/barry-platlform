@@ -1425,6 +1425,8 @@ const SIGNED_OFF: string[] = [
   "src/domains/cpq/quoting.ts: f.peerRate",
   "src/domains/cpq/quoting.ts: f.rate",
   "src/domains/cpq/quoting.ts: facts.share",
+  // The first contract end, eng() when a day in digits and org() otherwise (DECISIONS.md 924).
+  "src/domains/cpq/quoting.ts: firstEndSaid",
   "src/domains/cpq/quoting.ts: flagged.length - MAX_LISTED",
   "src/domains/cpq/quoting.ts: norm",
   "src/domains/cpq/quoting.ts: ordered.length",

@@ -48,6 +48,19 @@ const SIGNED_OFF: string[] = [
   "src/domains/historic-pipeline/drivers.ts: factor.label",
   // The latest month end in the stage history, a date the engine works out: digits and dashes.
   "src/domains/historic-pipeline/metrics.ts: range.to",
+  // DECISIONS.md 924: dates the engine works out, once marked as the org's words, now ours and each filed as a named date.
+  // The login history's first whole month's first day, from the months the engine counts (both sentences).
+  "src/domains/adoption/index.ts: firstDay",
+  "src/domains/adoption/index.ts: firstDay",
+  // The earliest end among the contracts with no renewal, only when it is a day in digits and nothing else (otherwise org()).
+  "src/domains/cpq/quoting.ts: firstDay",
+  // The stale-lead cut-off, the run's date less STALE_LEAD_DAYS, written by our extractor.
+  "src/domains/data-quality/index.ts: health.staleBefore",
+  // The day the login read starts, the run's date less the longer of 90 days and the dormant period, written by our extractor.
+  "src/domains/integrations/index.ts: logins.data.from",
+  "src/domains/integrations/index.ts: logins.data.from",
+  "src/domains/integrations/index.ts: logins.data.from",
+  "src/domains/integrations/index.ts: logins.data.from",
   // A metric's id, the engine's own, for one a rule reads that wasn't calculated.
   "src/domains/value.ts: id",
 ];
