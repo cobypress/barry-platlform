@@ -23,7 +23,7 @@ import { safeReason, type Attempt, type JobOutcome, type WorkerDeps } from "./de
 import { withJobLock } from "./lock.ts";
 import { approvedFromConsole } from "./run-job.ts";
 import { automaticRefusal } from "./automatic.ts";
-import { ORG_AWAITING_CONNECT, type AutomaticRunState } from "./types.ts";
+import { ORG_AWAITING_CONNECT, ScanLockBusy, type AutomaticRunState } from "./types.ts";
 
 // A connect job: the admin came back from Salesforce, the console checked the
 // state and timing (completeAuthorisation), sealed the code and the pending
@@ -185,89 +185,108 @@ async function connectLocked(linkId: string, deps: WorkerDeps, attempt: Attempt)
     previous = ours ? undefined : existing;
     holding = ours;
 
-    if (!ours) {
-      const tokens = await exchange(link, app, code, pending.codeVerifier, deps, secrets);
+    // The code is spent from here, so these tokens are revoked on every way out but the one that keeps them.
+    const tokens = ours ? undefined : await exchange(link, app, code, pending.codeVerifier, deps, secrets);
+    const orgId = tokens ? tokens.orgId : existing!.orgId;
+
+    /**
+     * From the cap's check to the link marked used. For a free scan it runs
+     * under the org's lock (KAN-158), so of connects of one org at once the
+     * first to hold it is the scan and every other finds its mark and is
+     * refused before anything is kept or read. A redelivery whose tokens an
+     * earlier delivery stored is checked again too: another connect may have
+     * won while this one was stopped. Its own run is left out of the check, so
+     * it is never refused as its own duplicate.
+     */
+    const admit = async (): Promise<{ stored: StoredConnection; client: SalesforceClient | undefined; note: string } | { done: JobOutcome }> => {
       // One free scan per org every 30 days (DECISIONS.md 610), decided before the tokens are kept.
       if (job.scanRunId) {
-        const refusal = await scanCap(tokens.orgId, job.scanRunId, deps, log);
+        const refusal = await scanCap(orgId, job.scanRunId, deps, log);
         if (refusal) {
-          await revokeQuietly(tokens, deps, log);
+          if (tokens) await revokeQuietly(tokens, deps, log);
           throw new Refusal(refusal);
         }
       }
-      // Caught here, before anything is read, rather than when the run starts.
-      if (job.runOrgId !== ORG_AWAITING_CONNECT && job.runOrgId.slice(0, 15) !== tokens.orgId.slice(0, 15)) {
-        await revokeQuietly(tokens, deps, log);
-        throw new Refusal(`You signed in to a different Salesforce org (${tokens.orgId.slice(0, 15)}) from the one this health check is for (${job.runOrgId.slice(0, 15)}), so we disconnected it and read nothing. Sign in to the right org, or ${ask.charAt(0).toLowerCase()}${ask.slice(1)}.`);
+      if (tokens) {
+        // Caught here, before anything is read, rather than when the run starts.
+        if (job.runOrgId !== ORG_AWAITING_CONNECT && job.runOrgId.slice(0, 15) !== tokens.orgId.slice(0, 15)) {
+          await revokeQuietly(tokens, deps, log);
+          throw new Refusal(`You signed in to a different Salesforce org (${tokens.orgId.slice(0, 15)}) from the one this health check is for (${job.runOrgId.slice(0, 15)}), so we disconnected it and read nothing. Sign in to the right org, or ${ask.charAt(0).toLowerCase()}${ask.slice(1)}.`);
+        }
+        if (previous && previous.orgId.slice(0, 15) !== tokens.orgId.slice(0, 15)) {
+          await revokeQuietly(tokens, deps, log);
+          throw new Refusal(`You signed in to a different Salesforce org from the one Barometer already holds for this customer, so we disconnected it. ${ask}.`);
+        }
+        if (!tokens.refreshToken) {
+          await revokeQuietly(tokens, deps, log);
+          throw new Refusal("Salesforce didn't let Barometer keep access. Check the app allows the refresh_token scope, then start again from the link.");
+        }
+        await deps.tokens.save(
+          StoredConnection.parse({
+            version: 1,
+            name,
+            grant: "web-server",
+            loginUrl: link.loginUrl,
+            clientId: app.clientId,
+            instanceUrl: tokens.instanceUrl,
+            orgId: tokens.orgId,
+            userId: tokens.userId,
+            scope: tokens.scope,
+            accessToken: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
+            issuedAt: tokens.issuedAt,
+            connectedAt: at(),
+            fromLink: { linkId: link.id, stateHash: pending.stateHash },
+            // A free scan's, and only a scan's: the mark the scan sweep matches (DECISIONS.md 652).
+            ...(job.scanRunId ? { scan: { runId: job.scanRunId } } : {}),
+          }),
+        );
+        holding = true;
       }
-      if (previous && previous.orgId.slice(0, 15) !== tokens.orgId.slice(0, 15)) {
-        await revokeQuietly(tokens, deps, log);
-        throw new Refusal(`You signed in to a different Salesforce org from the one Barometer already holds for this customer, so we disconnected it. ${ask}.`);
-      }
-      if (!tokens.refreshToken) {
-        await revokeQuietly(tokens, deps, log);
-        throw new Refusal("Salesforce didn't let Barometer keep access. Check the app allows the refresh_token scope, then start again from the link.");
-      }
-      await deps.tokens.save(
-        StoredConnection.parse({
-          version: 1,
-          name,
-          grant: "web-server",
-          loginUrl: link.loginUrl,
-          clientId: app.clientId,
-          instanceUrl: tokens.instanceUrl,
-          orgId: tokens.orgId,
-          userId: tokens.userId,
-          scope: tokens.scope,
-          accessToken: tokens.accessToken,
-          refreshToken: tokens.refreshToken,
-          issuedAt: tokens.issuedAt,
-          connectedAt: at(),
-          fromLink: { linkId: link.id, stateHash: pending.stateHash },
-          // A free scan's, and only a scan's: the mark the scan sweep matches (DECISIONS.md 652).
-          ...(job.scanRunId ? { scan: { runId: job.scanRunId } } : {}),
-        }),
-      );
-      holding = true;
-    }
 
-    const stored = await deps.tokens.load(name);
-    secrets.push(stored.accessToken, stored.refreshToken);
-    // What the user can do is read for the consultant, and never refuses them.
-    let check: ReadOnlyCheck;
-    // Kept for the stage read after the link is marked used: no second connect, one budget.
-    let client: SalesforceClient | undefined;
-    try {
-      // The connection's own app: a delivery that found its tokens stored earlier made them with the app it holds.
-      const provider = new OAuthConnectionProvider(name, { store: deps.tokens, client: appFor(stored.clientId, deps) ?? undefined, transport: deps.oauthTransport, env: approvedFromConsole(name) });
-      client = await SalesforceClient.connect(provider, { budget: new ApiBudget({ stopAtShare: 0.5 }), transport: deps.dataTransport, sleep: deps.dataTransport ? async () => {} : undefined });
-      check = await checkReadOnlyUser(client, stored.userId);
-    } catch (err) {
-      // No API for this org or user: nothing can be read, now or on a retry, so
-      // the connect is refused in our words, never Salesforce's (DECISIONS.md 702).
-      if (err instanceof NoApiAccessError) throw new Refusal(err.message);
-      // A retry finds the stored connection and reads again. On the last try,
-      // the connection is kept and the note says what couldn't be read.
-      if (!attempt.final) throw err;
-      check = { status: "unknown", reason: `the check failed (${safeReason(err, secrets)})` };
-    }
-    const note = permissionNote(check);
-    // The org's My Domain, for the portal's links into Setup (DECISIONS.md 626),
-    // or null. It can't throw, and a database without its column marks the link
-    // used as before, so it adds no way for a connect to fail. Never logged.
-    const instanceHost = myDomainHost(stored.instanceUrl);
-    try {
-      await deps.store.markLinkUsed(linkId, { at: at(), orgId: stored.orgId, userId: stored.userId, note }, instanceHost);
-    } catch {
-      // Tokens for a link that isn't marked used must not stay usable, so they
-      // go first, before anything that could fail or be retried.
-      await letGo();
-      const now = await deps.store.loadConnectJob(linkId).catch(() => null);
-      if (now && now.state !== "pending") {
-        return { outcome: "skipped", detail: `The link became ${now.state} while we were connecting, so we disconnected and kept nothing` };
+      const stored = await deps.tokens.load(name);
+      secrets.push(stored.accessToken, stored.refreshToken);
+      // What the user can do is read for the consultant, and never refuses them.
+      let check: ReadOnlyCheck;
+      // Kept for the stage read after the link is marked used: no second connect, one budget.
+      let client: SalesforceClient | undefined;
+      try {
+        // The connection's own app: a delivery that found its tokens stored earlier made them with the app it holds.
+        const provider = new OAuthConnectionProvider(name, { store: deps.tokens, client: appFor(stored.clientId, deps) ?? undefined, transport: deps.oauthTransport, env: approvedFromConsole(name) });
+        client = await SalesforceClient.connect(provider, { budget: new ApiBudget({ stopAtShare: 0.5 }), transport: deps.dataTransport, sleep: deps.dataTransport ? async () => {} : undefined });
+        check = await checkReadOnlyUser(client, stored.userId);
+      } catch (err) {
+        // No API for this org or user: nothing can be read, now or on a retry, so
+        // the connect is refused in our words, never Salesforce's (DECISIONS.md 702).
+        if (err instanceof NoApiAccessError) throw new Refusal(err.message);
+        // A retry finds the stored connection and reads again. On the last try,
+        // the connection is kept and the note says what couldn't be read.
+        if (!attempt.final) throw err;
+        check = { status: "unknown", reason: `the check failed (${safeReason(err, secrets)})` };
       }
-      throw new Refusal(`We connected, but couldn't record it, so we disconnected to be safe. ${START_AGAIN}`);
-    }
+      const note = permissionNote(check);
+      // The org's My Domain, for the portal's links into Setup (DECISIONS.md 626),
+      // or null. It can't throw, and a database without its column marks the link
+      // used as before, so it adds no way for a connect to fail. Never logged.
+      const instanceHost = myDomainHost(stored.instanceUrl);
+      try {
+        await deps.store.markLinkUsed(linkId, { at: at(), orgId: stored.orgId, userId: stored.userId, note }, instanceHost);
+      } catch {
+        // Tokens for a link that isn't marked used must not stay usable, so they
+        // go first, before anything that could fail or be retried.
+        await letGo();
+        const now = await deps.store.loadConnectJob(linkId).catch(() => null);
+        if (now && now.state !== "pending") {
+          return { done: { outcome: "skipped", detail: `The link became ${now.state} while we were connecting, so we disconnected and kept nothing` } };
+        }
+        throw new Refusal(`We connected, but couldn't record it, so we disconnected to be safe. ${START_AGAIN}`);
+      }
+      return { stored, client, note };
+    };
+
+    const admitted = job.scanRunId ? await underScanLock(orgId, tokens, deps, log, admit) : await admit();
+    if ("done" in admitted) return admitted.done;
+    const { stored, client, note } = admitted;
     // The older connection's refresh token is left to lapse (30 days unused,
     // DECISIONS 58) rather than revoked: revoking it might reach the new grant.
     if (previous) log(`Replaced the connection "${name}". The old refresh token wasn't revoked.`);
@@ -585,6 +604,24 @@ export async function recalibrateForRunAgain(runId: string, name: string, runOrg
 }
 
 export const SCAN_EVERY_DAYS = 30;
+/** A scan whose cap couldn't be checked, by the store or for waiting on the org's lock: refused, because its code is spent and its tokens can't wait. */
+const CAP_UNCHECKED = `We couldn't check whether this Salesforce org has had a free scan recently, so we disconnected it and read nothing. ${START_AGAIN}`;
+
+/**
+ * `work` under the org's free-scan lock (KAN-158). A lock not had in time is a
+ * cap that couldn't be checked: refused, with fresh tokens revoked here and
+ * stored ones by the refusal, as when the store can't answer.
+ */
+async function underScanLock<T>(orgId: string, tokens: TokenSet | undefined, deps: WorkerDeps, log: (line: string) => void, work: () => Promise<T>): Promise<T> {
+  try {
+    return await deps.store.withScanLock(orgId.slice(0, 15), work);
+  } catch (err) {
+    if (!(err instanceof ScanLockBusy)) throw err;
+    log("The free-scan cap couldn't be checked: another connect of the org held it too long");
+    if (tokens) await revokeQuietly(tokens, deps, log);
+    throw new Refusal(CAP_UNCHECKED);
+  }
+}
 const DAY_MS = 86_400_000;
 
 /**
@@ -602,7 +639,7 @@ async function scanCap(orgId: string, scanRunId: string, deps: WorkerDeps, log: 
     // Said, or a renamed console column would refuse every scan in silence. The SQLSTATE only: a driver's message can quote a value.
     const code = (err as { code?: unknown } | null)?.code;
     log(`The free-scan cap couldn't be checked: SQLSTATE ${typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : "no code"}`);
-    return `We couldn't check whether this Salesforce org has had a free scan recently, so we disconnected it and read nothing. ${START_AGAIN}`;
+    return CAP_UNCHECKED;
   }
   if (!last) return null;
   const after = longDate(new Date(Date.parse(last) + SCAN_EVERY_DAYS * DAY_MS).toISOString());

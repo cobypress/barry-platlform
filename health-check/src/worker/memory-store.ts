@@ -15,7 +15,7 @@ import { StrictShadowAtRun } from "./strict-at-run.ts";
 import { PULSE_HOLD_REASONS, readLosses, type RunLosses } from "./release.ts";
 import { CODE_CLEARED_BY, pulseShowAudit, pulseShowRefusal, type KeptPulse } from "./postgres-store.ts";
 import { storedFromRow, waitingRow, type ConsoleSummariesRow, type SummariesToSave } from "../handbook/summary-row.ts";
-import { DISCONNECT_STEP, ORG_AWAITING_CONNECT, RunClosedError, SCAN_REVOKE_NOT_CONFIRMED, type ConnectJobInput, type DocumentsJobInput, type DocumentsJobReads, type DriveShare, type ShareJobInput, type DocumentsMade, type LinkConnected, type LinkState, type PulseRun, type ReleasedRun, type RunJobInput, type RunOutputRecord, type RunProgress, type WorkerStore, type CurrencyWas, type RunLineage, type PulseState, type RunDelivery, type AutomaticOutcome, type AutomaticRunState, RUN_FAILED_FLAG, STOPPED_BUDGET_FLAG, DOCUMENTS_HELD_FLAG, type PortalDocumentRow } from "./types.ts";
+import { DISCONNECT_STEP, ORG_AWAITING_CONNECT, RunClosedError, SCAN_REVOKE_NOT_CONFIRMED, ScanLockBusy, type ConnectJobInput, type DocumentsJobInput, type DocumentsJobReads, type DriveShare, type ShareJobInput, type DocumentsMade, type LinkConnected, type LinkState, type PulseRun, type ReleasedRun, type RunJobInput, type RunOutputRecord, type RunProgress, type WorkerStore, type CurrencyWas, type RunLineage, type PulseState, type RunDelivery, type AutomaticOutcome, type AutomaticRunState, RUN_FAILED_FLAG, STOPPED_BUDGET_FLAG, DOCUMENTS_HELD_FLAG, type PortalDocumentRow } from "./types.ts";
 
 // The WorkerStore for tests: the console's tables as plain maps, with the same
 // rules a database store must keep. Writes replace; a run in review or
@@ -533,6 +533,32 @@ export class MemoryWorkerStore implements WorkerStore {
       if (scan(link.runId) && link.connected && link.connected.orgId.slice(0, 15) === orgId15 && Date.parse(link.connected.at) > after) moments.push(Date.parse(link.connected.at));
     }
     return moments.length ? new Date(Math.max(...moments)).toISOString() : null;
+  }
+
+  /** Each org's free-scan lock (KAN-158): the tail of the queue of connects waiting for it, by 15-character org id. */
+  readonly #scanLocks = new Map<string, Promise<void>>();
+  /** How long a connect waits for its org's lock before ScanLockBusy, as the Postgres store does. Unset: as long as it takes. */
+  scanLockWaitMs: number | undefined;
+
+  /** As the Postgres store's advisory lock: one holder per org at a time, in this process, released however `work` ends. */
+  async withScanLock<T>(orgId15: string, work: () => Promise<T>): Promise<T> {
+    const before = this.#scanLocks.get(orgId15) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => (release = resolve));
+    // Whoever comes next waits for this holder and every one before it.
+    const tail = before.then(() => mine);
+    this.#scanLocks.set(orgId15, tail);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const waited = this.scanLockWaitMs === undefined ? before.then(() => true) : Promise.race([before.then(() => true), new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), this.scanLockWaitMs)))]);
+      if (!(await waited)) throw new ScanLockBusy();
+      this.writes.push({ method: "withScanLock", id: orgId15 });
+      return await work();
+    } finally {
+      if (timer) clearTimeout(timer);
+      release();
+      if (this.#scanLocks.get(orgId15) === tail) this.#scanLocks.delete(orgId15);
+    }
   }
 
   /** The console's HealthCheckOrgStages, keyed by run id (DECISIONS.md 611). False as a console without the table. */

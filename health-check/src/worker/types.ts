@@ -395,6 +395,14 @@ export class RunClosedError extends Error {
   }
 }
 
+/** Raised by withScanLock when another connect of the org held its free-scan lock for longer than the store waits (KAN-158). */
+export class ScanLockBusy extends Error {
+  constructor() {
+    super("Another connect of this org held its free-scan lock for too long");
+    this.name = "ScanLockBusy";
+  }
+}
+
 /**
  * The worker's view of the console's database. Writes are whole: a store
  * replaces what a run or link held rather than adding to it, so a job that's
@@ -468,6 +476,15 @@ export interface WorkerStore {
    * orgId matching; connected is a link's usedAt with its connectedOrgId matching.
    */
   lastScanOfOrg(orgId15: string, exceptRunId: string, since: string): Promise<string | null>;
+  /**
+   * Runs `work` holding the free-scan lock of the org whose id starts with
+   * `orgId15` (KAN-158), so a scan's check of the cap and its mark (the link
+   * marked used) are one step against every other connect of that org, in any
+   * worker process. Released when `work` ends, however it ends, and by the
+   * database if the process dies holding it. Throws ScanLockBusy, before `work`
+   * starts, when the lock couldn't be had in time.
+   */
+  withScanLock<T>(orgId15: string, work: () => Promise<T>): Promise<T>;
   /**
    * The org's opportunity stages for the run's calibration screen, replacing
    * any row the run had (DECISIONS.md 611). False when the console has no

@@ -44,6 +44,7 @@ import {
   type ReleasedRun,
   type AutomaticRunState,
   type WorkerStore,
+  ScanLockBusy,
   type CurrencyWas,
   type RunLineage,
   type PulseState,
@@ -68,7 +69,8 @@ export interface SqlClient {
   query(text: string, values?: unknown[]): Promise<SqlResult>;
 }
 export interface SqlPool extends SqlClient {
-  connect(): Promise<SqlClient & { release(): void }>;
+  /** `release(true)` closes the connection rather than pooling it, as pg's does. */
+  connect(): Promise<SqlClient & { release(destroy?: boolean): void }>;
 }
 
 type Kind = "text" | "num" | "bool" | "json" | "ts" | "date" | "array";
@@ -747,6 +749,19 @@ export const LAST_SCAN_SQL = `SELECT to_char(MAX("at"), 'YYYY-MM-DD"T"HH24:MI:SS
   ` UNION ALL ` +
   `SELECT l."usedAt" AS "at" FROM "HealthCheckConnectLink" l JOIN "HealthCheckRun" r ON r."id" = l."runId" WHERE r."product" = 'scan' AND r."id" <> $2 AND LEFT(l."connectedOrgId", 15) = $1 AND l."usedAt" > $3::timestamp(3)` +
   `) AS "scans"`;
+/**
+ * One free-scan lock per org (KAN-158), keyed by the 15-character id under a
+ * key of its own, so it meets no other advisory lock. Two orgs whose ids hash
+ * alike only wait for each other.
+ */
+export const SCAN_LOCK_SQL = `SELECT pg_try_advisory_xact_lock(hashtext('hc-free-scan'), hashtext($1)) AS "got"`;
+/** How often a connect asks again for its org's lock while another connect of the org holds it. */
+export const SCAN_LOCK_POLL_MS = 250;
+/**
+ * How long a connect waits for it before it is refused as a cap it couldn't
+ * check. The holder's part is the read-only check and the mark: seconds.
+ */
+export const SCAN_LOCK_WAIT_MS = 120_000;
 const one = (r: SqlResult): Record<string, unknown> | undefined => r.rows[0];
 /** An error's SQLSTATE, and nothing else of it: five characters, or a word saying there was none. */
 const sqlState = (code: unknown): string => (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : "with no code");
@@ -761,9 +776,14 @@ export class PostgresWorkerStore implements WorkerStore {
   #saidUnknownAnswer = false;
   #saidNoStageAnswersTable = false;
 
-  constructor(pool: SqlPool, options: { log?: (line: string) => void } = {}) {
+  readonly #scanLockWaitMs: number;
+  readonly #sleep: (ms: number) => Promise<void>;
+
+  constructor(pool: SqlPool, options: { log?: (line: string) => void; scanLockWaitMs?: number; sleep?: (ms: number) => Promise<void> } = {}) {
     this.#pool = pool;
     this.#log = options.log ?? (() => {});
+    this.#scanLockWaitMs = options.scanLockWaitMs ?? SCAN_LOCK_WAIT_MS;
+    this.#sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
   #noSummariesTable(): void {
@@ -1598,6 +1618,45 @@ export class PostgresWorkerStore implements WorkerStore {
   async lastScanOfOrg(orgId15: string, exceptRunId: string, since: string): Promise<string | null> {
     const row = one(await this.#pool.query(LAST_SCAN_SQL, [orgId15, exceptRunId, since]));
     return typeof row?.at === "string" ? row.at : null;
+  }
+
+  /**
+   * The org's free-scan lock (KAN-158): a transaction-scoped advisory lock, so
+   * it holds through a transaction-mode pooler as well as a direct connection,
+   * and Postgres lets it go when the transaction ends or the connection drops,
+   * so a worker that dies holding it holds nothing. Tried, not waited for: a
+   * waiter holds no connection, so connects of one org can't take every
+   * connection while the holder needs one more to mark its link. The lock's
+   * transaction writes nothing; the mark is committed on its own connection
+   * before this one ends, so the next holder's check sees it.
+   */
+  async withScanLock<T>(orgId15: string, work: () => Promise<T>): Promise<T> {
+    const deadline = Date.now() + this.#scanLockWaitMs;
+    for (;;) {
+      const client = await this.#pool.connect();
+      let got = false;
+      try {
+        await client.query("BEGIN");
+        got = one(await client.query(SCAN_LOCK_SQL, [orgId15]))?.got === true;
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        client.release();
+        throw err;
+      }
+      if (got) {
+        try {
+          return await work();
+        } finally {
+          // A ROLLBACK that fails leaves the lock with the connection, so the connection is closed, not pooled.
+          const ended = await client.query("ROLLBACK").then(() => true, () => false);
+          client.release(ended ? undefined : true);
+        }
+      }
+      const ended = await client.query("ROLLBACK").then(() => true, () => false);
+      client.release(ended ? undefined : true);
+      if (Date.now() >= deadline) throw new ScanLockBusy();
+      await this.#sleep(SCAN_LOCK_POLL_MS);
+    }
   }
 
   /**
