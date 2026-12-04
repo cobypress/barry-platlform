@@ -85,16 +85,16 @@ export function echoesSystem(text: string, system: string): boolean {
 
 const holds = (patterns: readonly RegExp[], text: string, read: string): boolean => patterns.some((p) => p.test(text) || p.test(read));
 
-/** Sent back when a section's metrics had segments left out and its draft ranks one against them all (DECISIONS.md 917). */
+/** Sent back when a section's metrics had segments left out and its draft ranks one of them against the rest (DECISIONS.md 917). */
 export const SEGMENT_RANK = "Some segments were left out of your sources: don't rank a segment against the rest, call it the only one, or compare it with every other.";
 
 /**
- * A rank or a claim about the whole set, which a draft can't make true when the
- * prompt held only some of a metric's segments (DECISIONS.md 917): it has the
- * highest and the lowest of each kind, never the second, and never "every
- * other". Checked only on a section whose prompt said segmentsLeftOut, so no
- * other section's draft is touched. Wide on purpose, as the patterns above: a
- * draft refused here is asked again once, then the engine's own text stands.
+ * A rank or a claim about the whole set, which a draft can't make true of a
+ * metric whose prompt held only some of its segments (DECISIONS.md 917): it has
+ * a highest and a lowest of each kind, never the second, and never "every
+ * other". Alone these words are ordinary ("no other change is needed", "every
+ * other week"), so a sentence is refused only when it also names a segment that
+ * was cut (segmentRankProblems).
  */
 export const RANK_PATTERNS: readonly RegExp[] = [
   // "the second lowest", "3rd-highest", "the next largest"
@@ -106,9 +106,102 @@ export const RANK_PATTERNS: readonly RegExp[] = [
   /\bnone\s+of\s+the\s+others?\b/i,
 ];
 
-/** The reason to send back, once, if any paragraph ranks a segment against a set the prompt didn't hold whole. */
-export function segmentRankProblems(paragraphs: readonly string[]): string[] {
-  return paragraphs.some((text) => holds(RANK_PATTERNS, text, readerText(text))) ? [SEGMENT_RANK] : [];
+/** The same, to find every match in a sentence. */
+const RANK_ALL = RANK_PATTERNS.map((p) => new RegExp(p.source, "gi"));
+
+/**
+ * Dimension names too common in plain writing to stand for a segment: "every
+ * other type", "no other source". A segment of one is still caught by its key.
+ */
+const GENERIC_DIMENSIONS: ReadonlySet<string> = new Set(["type", "source", "stage", "step", "label", "records", "outcome", "path", "timing", "setting", "action", "channel", "folder", "priority", "origin", "account", "accounts", "customer"]);
+/** A key shorter than this ("A", "UK") is too likely to be an ordinary word or figure to name a segment by itself. */
+const SHORTEST_KEY = 3;
+
+/** Text as the guard reads it: as a reader sees it, markdown emphasis gone, every dash a hyphen, spaces single, lower case. Tokens stay: a rep's segment key is one. */
+export function rankText(text: string): string {
+  return readerText(text)
+    .replace(/[*`~]+/g, "")
+    .replace(/(^|[^\p{L}\p{N}_])_+|_+(?=[^\p{L}\p{N}_]|$)/gu, "$1")
+    .replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, "-")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+/** Whether `name` (already rankText) stands whole in `sentence`, not inside a longer word. */
+function names(sentence: string, name: string): boolean {
+  for (let at = sentence.indexOf(name); at >= 0; at = sentence.indexOf(name, at + 1)) {
+    const before = sentence[at - 1];
+    const after = sentence.slice(at + name.length).match(/^s?([\s\S]?)/)![1];
+    if ((before === undefined || !/[\p{L}\p{N}]/u.test(before)) && (!after || !/[\p{L}\p{N}]/u.test(after))) return true;
+  }
+  return false;
+}
+
+/** Every string inside a value, for the words a section's own sources hold. */
+function strings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === "string") out.push(value);
+  else if (Array.isArray(value)) for (const v of value) strings(v, out);
+  else if (value && typeof value === "object") for (const v of Object.values(value)) strings(v, out);
+  return out;
+}
+
+export type CutSegments = { keys: readonly string[]; dimensions: readonly string[]; own: string };
+
+/**
+ * What the rank guard needs of a section, or null when none of its metrics had
+ * segments left out (then the guard is off and nothing changes). A dimension
+ * was cut where a metric carrying segmentsLeftOut holds PROMPT_SEGMENTS rows of
+ * it (one at exactly the line, sent whole, counts too: the guard errs there).
+ * `keys`: every segment key the prompt holds of a cut dimension. `dimensions`:
+ * each cut dimension's own word (a segment's `dimension`, as the sources give
+ * it, such as "rep"), unless it is generic. `own`: the section's sources and
+ * engine text, whose words a draft may repeat, as the verdict patterns let a
+ * draft repeat the engine's own all-clear.
+ */
+export function cutSegmentsOf(sources: readonly Record<string, unknown>[], engineText: string, perDimension: number): CutSegments | null {
+  const cut = sources.filter((s) => typeof s.segmentsLeftOut === "number" && Array.isArray(s.segments));
+  if (cut.length === 0) return null;
+  const keys = new Set<string>();
+  const dimensions = new Set<string>();
+  for (const source of cut) {
+    const segments = source.segments as Array<{ dimension: string; key: string }>;
+    const counts = new Map<string, number>();
+    for (const seg of segments) counts.set(seg.dimension, (counts.get(seg.dimension) ?? 0) + 1);
+    for (const seg of segments) {
+      if ((counts.get(seg.dimension) ?? 0) < perDimension) continue;
+      const key = rankText(seg.key).trim();
+      if (key.length >= SHORTEST_KEY) keys.add(key);
+      const word = rankText(seg.dimension).trim();
+      if (word.length >= SHORTEST_KEY && !GENERIC_DIMENSIONS.has(word)) dimensions.add(word);
+    }
+  }
+  return { keys: [...keys], dimensions: [...dimensions], own: [...strings(sources), engineText].map(rankText).join("\n") };
+}
+
+/** How many words after a rank phrase, before any comma, its dimension may come: "every other region", "the second highest sales rep", never "every other month, a rep". */
+const DIMENSION_WITHIN = 3;
+
+/**
+ * The reason to send back, once, if a sentence ranks a segment that was cut
+ * against the rest. Read one sentence at a time (rankText): a rank pattern
+ * matches, the phrase matched isn't one the section's own sources or engine
+ * text use, and either the same sentence names a cut segment by its whole key,
+ * or a cut dimension's word comes within DIMENSION_WITHIN words after the phrase, in the same clause.
+ */
+export function segmentRankProblems(paragraphs: readonly string[], cut: CutSegments | null): string[] {
+  if (!cut) return [];
+  for (const paragraph of paragraphs) {
+    for (const sentence of rankText(paragraph).split(/(?<=[.!?;])\s+|\n+/)) {
+      const matches = RANK_ALL.flatMap((p) => [...sentence.matchAll(p)]).filter((m) => !cut.own.includes(m[0]));
+      if (matches.length === 0) continue;
+      if (cut.keys.some((key) => names(sentence, key))) return [SEGMENT_RANK];
+      for (const m of matches) {
+        const after = sentence.slice(m.index + m[0].length).split(/[,;:()]/)[0]!.split(/\s+/).filter(Boolean).slice(0, DIMENSION_WITHIN).join(" ");
+        if (cut.dimensions.some((word) => names(after, word))) return [SEGMENT_RANK];
+      }
+    }
+  }
+  return [];
 }
 
 
