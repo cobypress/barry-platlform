@@ -3,8 +3,6 @@
 // passes it on. Salesforce's own message and code never reach these: they go
 // to run.json's readsRefused and the run's log, for us alone.
 
-import { aside, named } from "../engine/named.ts";
-
 /**
  * Why a read cost its checks, by the class the client's classifier gives it.
  * `unanswered`: Salesforce didn't answer the read as it should (it timed out,
@@ -124,15 +122,9 @@ export function pardotUnknown(reason: string | null): string {
   return `We couldn't tell whether Account Engagement is installed: Lead couldn't be described${reason !== null ? `: ${reason}` : ""}.`;
 }
 
-/**
- * The two sentences below are made when the step reads, outside any rule, so
- * their counts are named there (DECISIONS.md 909): a finding takes them only
- * where its own text holds the sentence whole, and only the values the sentence
- * writes (namedIn). "one" in "one at a time" is no figure.
- */
 /** Too many flows to read one at a time through Tooling (DECISIONS.md 743). */
 export function tooManyFlows(n: number, max: number): string {
-  return aside(named(`There are ${n} flows, more than the ${max} we read one at a time.`, { flows: n, maxItemReads: max }), "one");
+  return `There are ${n} flows, more than the ${max} we read one at a time.`;
 }
 
 /** A flow Tooling gave back without its definition (DECISIONS.md 743). The flow's name is the org's. */
@@ -142,7 +134,7 @@ export function flowWithoutDefinition(name: string): string {
 
 /** Too many Workflow Rules and flows together to read one at a time through Tooling (DECISIONS.md 743). */
 export function tooManyRules(rules: number, flows: number, max: number): string {
-  return aside(named(`There are ${rules} Workflow Rules and ${flows} flows, more than the ${max} we read one at a time.`, { workflowRules: rules, flows, maxItemReads: max }), "one");
+  return `There are ${rules} Workflow Rules and ${flows} flows, more than the ${max} we read one at a time.`;
 }
 
 /** A Workflow Rule Tooling gave back without its definition (DECISIONS.md 743). The rule's name is the org's. */
@@ -233,3 +225,45 @@ export function refusalSpans(text: string): Array<{ start: number; end: number }
   }
   return null;
 }
+
+const TOO_MANY_RULES_IN = /There are (\d+) Workflow Rules and (\d+) flows, more than the (\d+) we read one at a time\./g;
+const TOO_MANY_FLOWS_IN = /(?<!Workflow Rules and )There are (\d+) flows, more than the (\d+) we read one at a time\./g;
+
+/**
+ * The counts the Tooling read's "too many" sentences write, worked out again from
+ * the sentences as a finding's or metric's texts hold them (DECISIONS.md 909).
+ * Each sentence is made when the step reads, outside any rule, and may be read
+ * back from the step's checkpoint in another process, so its counts are never
+ * named where it is made: they are taken from the stored sentence when the
+ * analysis names each finding's values. Only our exact shape with our own limit
+ * (`max`), so a sentence of any other shape or limit names nothing and stays
+ * held; and "one" in "one at a time" is set aside as no figure. Null when no
+ * text holds one.
+ */
+export function toolingCountsIn(texts: ReadonlyArray<string | null | undefined>, max: number): { values: Record<string, number>; notFigures: Array<{ sentence: string; spans: Array<{ start: number; end: number }> }> } | null {
+  const values: Record<string, number> = {};
+  const notFigures = new Map<string, Array<{ start: number; end: number }>>();
+  const add = (name: string, value: number): void => {
+    let key = name;
+    for (let i = 2; Object.hasOwn(values, key) && values[key] !== value; i++) key = `${name}#${i}`;
+    values[key] = value;
+  };
+  for (const text of texts) {
+    if (typeof text !== "string") continue;
+    for (const m of text.matchAll(TOO_MANY_RULES_IN)) {
+      if (Number(m[3]) !== max) continue;
+      add("workflowRules", Number(m[1]));
+      add("flows", Number(m[2]));
+      add("maxItemReads", max);
+      notFigures.set(m[0], [{ start: m[0].indexOf("one at a time"), end: m[0].indexOf("one at a time") + "one".length }]);
+    }
+    for (const m of text.matchAll(TOO_MANY_FLOWS_IN)) {
+      if (Number(m[2]) !== max) continue;
+      add("flows", Number(m[1]));
+      add("maxItemReads", max);
+      notFigures.set(m[0], [{ start: m[0].indexOf("one at a time"), end: m[0].indexOf("one at a time") + "one".length }]);
+    }
+  }
+  return notFigures.size > 0 ? { values, notFigures: [...notFigures].map(([sentence, spans]) => ({ sentence, spans })) } : null;
+}
+
