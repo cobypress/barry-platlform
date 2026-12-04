@@ -55,7 +55,7 @@ const unmappedStages: Rule = {
     if (missing.length > 0 && ctx.calibration.source === "org_settings") {
       // In the deals, now or in their history, and not in the settings: never "only in the history", which a deal in one
       // now would make untrue. Named only when every one is sayable, as the gone-stage sentences are (cohort.ts goneGate).
-      const listed = unflagged.every((s) => sayable(ctx, s)) ? andList(unflagged.map((s) => said`${org(s)}`)) : null;
+      const listed = unflagged.every((s) => sayable(ctx, s)) ? stagesSaid(unflagged, andList) : null;
       const historyOnly =
         unflagged.length === 0
           ? null
@@ -166,7 +166,26 @@ function divergenceValue(ctx: RuleContext, metric: Extract<Metric, { status: "me
   };
 }
 
-const stageList = (stages: string[]): Said => joinSaid(stages.map((s) => said`${org(s)}`), ", ");
+/** The most stages a list names. Past it, the first ones and how many more (DECISIONS.md 918). */
+const STAGES_LISTED = 20;
+
+/**
+ * The stages, joined by `join`: all of them while there are no more than
+ * STAGES_LISTED, as ever; past it the first STAGES_LISTED, each whole, then how
+ * many more. An org with 1,000 stage names of 255 characters made one sentence
+ * 257,000 characters long (DECISIONS.md 918). A name is never cut: the name
+ * guard reads it whole, and a cut one could leave part of a person's name.
+ */
+function stagesSaid(stages: string[], join: (parts: Said[]) => Said): Said {
+  if (stages.length <= STAGES_LISTED) return join(stages.map((s) => said`${org(s)}`));
+  const more = stages.length - STAGES_LISTED;
+  const shown = stages.slice(0, STAGES_LISTED).map((s) => said`${org(s)}`);
+  // The count is named on its own words, which hold no name of the org's: a name in the list can be put back as a
+  // token after, and a value named on the whole list would no longer be found in it (DECISIONS.md 918).
+  return joinSaid([joinSaid(shown, ", "), named(said` and ${more} more`, { moreStages: more })], "");
+}
+
+const stageList = (stages: string[]): Said => stagesSaid(stages, (parts) => joinSaid(parts, ", "));
 
 /** A watched metric's label: our own words when it is one of the two we watch, as written in metrics.ts; anything else is treated as the org's. */
 const metricWords = (label: string) => (label === "Win rate" ? "Win rate" : label === "Slippage rate" ? "Slippage rate" : org(label));

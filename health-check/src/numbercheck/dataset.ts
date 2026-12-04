@@ -150,9 +150,9 @@ class Collector {
     if (!text) return [];
     const { figures } = extractFigures(text);
     const theirs = org ? figures.map(() => true) : inOrgWords(text, figures, orgRanges(text, marks, this.names));
-    const ours = (f: Figure): boolean => !theirs[figures.indexOf(f)];
-    for (const figure of figures) {
-      const flag = ours(figure) ? {} : { org: true as const };
+    // By place, never by looking each figure up again: that grew with the square of a long text's figures (DECISIONS.md 918).
+    for (const [i, figure] of figures.entries()) {
+      const flag = theirs[i] ? { org: true as const } : {};
       if (figure.kind === "token") this.set.tokens.push({ source: this.source, value: figure.raw, ...flag });
       else if (figure.kind === "identifier") this.set.identifiers.push({ source: this.source, value: figure.raw.toLowerCase(), ...flag });
       else if (figure.kind === "date" && figure.date) this.set.dates.push({ source: this.source, ...figure.date, ...flag });
@@ -161,7 +161,7 @@ class Collector {
         this.number(figure.value, figure.kind as DatasetFigure["kind"], { ...(figure.currency ? { currency: figure.currency } : {}), ...(figure.unit ? { unit: figure.unit } : {}), ...flag });
       }
     }
-    return figures.filter(ours);
+    return figures.filter((_f, i) => !theirs[i]);
   }
 }
 
