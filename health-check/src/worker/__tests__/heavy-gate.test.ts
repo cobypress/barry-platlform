@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { HEALTH_CHECK_QUEUE, HEAVY_LOCK_MS, HEAVY_QUEUE, startQueueWorker, type BullModule, type QueueJob, type QueueWorker } from "../bullmq.ts";
+import { HEALTH_CHECK_QUEUE, HEAVY_LOCK_MS, HEAVY_QUEUE, runQueuer, startQueueWorker, type BullModule, type QueueJob, type QueueWorker } from "../bullmq.ts";
 import type { JobHandler } from "../worker.ts";
 
 // The heavy gate (DECISIONS.md 371): runs and documents one at a time, in a
@@ -227,5 +227,26 @@ describe("the heavy gate", () => {
     assert.equal(light.lockDuration, undefined, "the console's queue keeps BullMQ's default");
     await workers.close();
     assert.ok(heavy.closed && light.closed);
+  });
+});
+
+describe("a free scan's run waits behind paid work (KAN-158)", () => {
+  test("a scan the worker queued first still starts after a paid run the console queued later, and keeps its priority in the heavy queue", async () => {
+    const { events, h, send, broker } = setup();
+    // A run holds the heavy slot, so what follows waits.
+    send(CONSOLE.run("busy"));
+    await settle();
+    // The worker queues a free scan the moment its prospect connects, then the console queues a paid run.
+    const lightQueue = new (fakeBull(broker).Queue)(HEALTH_CHECK_QUEUE, { connection: { host: "localhost", port: 6379, maxRetriesPerRequest: null } });
+    await runQueuer(lightQueue, () => 1)("free", { scan: true });
+    send(CONSOLE.run("paid"));
+    await settle();
+    assert.deepEqual(broker.waiting.get(HEAVY_QUEUE)!.map((j) => [(j.data as { runId: string }).runId, j.opts.priority]).sort(), [["free", 20], ["paid", 10]]);
+    for (const id of ["busy", "paid", "free"]) {
+      await settle();
+      h.release.get(id)!();
+    }
+    await settle();
+    assert.deepEqual(events.filter((e) => e.endsWith("start")), ["run busy start", "run paid start", "run free start"]);
   });
 });

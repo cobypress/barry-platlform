@@ -293,7 +293,8 @@ async function connectLocked(linkId: string, deps: WorkerDeps, attempt: Attempt)
     // A free scan needs no consultant from here: it runs as soon as the prospect has connected.
     if (job.scanRunId && deps.queueRun) {
       try {
-        await deps.queueRun(job.scanRunId);
+        // Behind every paid run waiting, as the console queues a scan (KAN-158).
+        await deps.queueRun(job.scanRunId, { scan: true });
         await deps.store.recordRunQueued(job.scanRunId, at());
         log(`Scan ${job.scanRunId} is queued.`);
       } catch (err) {

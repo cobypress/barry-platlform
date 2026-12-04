@@ -275,17 +275,24 @@ export function startQueueWorker(
   };
 }
 
+/** A run job's priority, as the console's JOB_PRIORITY (blackcloud-next lib/health-check/jobs.ts): BullMQ takes the lower number first. */
+export const RUN_PRIORITY = 10;
+/** A free scan's run, behind every paid run waiting (KAN-158): the console's JOB_PRIORITY.scanRun. */
+export const SCAN_RUN_PRIORITY = 20;
+
 /**
  * A run job on the queue, with the console's own name and options (blackcloud-next
  * lib/health-check/jobs.ts), so the worker treats it like any run the console sends.
+ * A free scan's goes at the scans' own priority, as the console sends one; the heavy
+ * gate hands it on with that priority, so it waits behind paid runs there too.
  */
-export function runQueuer(queue: Pick<QueueSender, "add">, now: () => number = Date.now): (runId: string, options?: { automatic?: boolean }) => Promise<void> {
+export function runQueuer(queue: Pick<QueueSender, "add">, now: () => number = Date.now): (runId: string, options?: { automatic?: boolean; scan?: boolean }) => Promise<void> {
   return async (runId, options = {}) => {
     // An automatic run's job has one fixed id (DECISIONS.md 693): BullMQ ignores an add whose id a job in the
     // queue already holds (waiting, active, delayed, or failed and kept), so a second message is never a second run.
     // A scan's id is as it was.
     const jobId = options.automatic ? automaticRunJobId(runId) : `run-${runId}-${now()}`;
-    await queue.add("health-check-run", { kind: "run", runId }, { attempts: 3, backoff: { type: "exponential", delay: 30_000 }, removeOnComplete: true, removeOnFail: 200, priority: 10, jobId });
+    await queue.add("health-check-run", { kind: "run", runId }, { attempts: 3, backoff: { type: "exponential", delay: 30_000 }, removeOnComplete: true, removeOnFail: 200, priority: options.scan ? SCAN_RUN_PRIORITY : RUN_PRIORITY, jobId });
   };
 }
 

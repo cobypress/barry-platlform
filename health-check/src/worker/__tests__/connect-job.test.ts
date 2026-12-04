@@ -4,6 +4,7 @@ import { beginAuthorisation, createConnectLink, revokeLink } from "../../connect
 import type { Transport, TransportRequest, TransportResponse } from "../../salesforce/transport.ts";
 import type { ConnectLink } from "../../schemas/connect.ts";
 import { FAKE, FakeTokenEndpoint } from "../../testing/fake-oauth.ts";
+import { runQueuer, SCAN_RUN_PRIORITY } from "../bullmq.ts";
 import { sealConnectSecret } from "../connect-crypto.ts";
 import { ORG_AWAITING_CONNECT, type LinkState } from "../types.ts";
 import { MemoryWorkerStore } from "../memory-store.ts";
@@ -427,6 +428,14 @@ describe("a free scan's connect job", () => {
     assert.equal((await f.handle(f.job, once)).outcome, "connected");
     assert.deepEqual(queued, [RUN_ID]);
     assert.deepEqual(f.deps.store.queued, [RUN_ID]);
+  });
+
+  test("queues it as a free scan, so it goes on at the scans' priority, behind paid runs (KAN-158)", async () => {
+    const f = await flow({ runOrgId: ORG_AWAITING_CONNECT, product: "scan" });
+    const added: Array<Record<string, unknown>> = [];
+    f.deps.queueRun = runQueuer({ add: async (_name, _data, opts) => void added.push(opts) });
+    assert.equal((await f.handle(f.job, once)).outcome, "connected");
+    assert.deepEqual(added.map((o) => o.priority), [SCAN_RUN_PRIORITY]);
   });
 
   test("an ordinary run waits for the consultant, and a queue that fails still leaves the link connected", async () => {
