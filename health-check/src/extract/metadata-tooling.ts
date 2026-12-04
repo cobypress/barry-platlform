@@ -4,7 +4,7 @@ import { redactSecrets } from "../privacy/secrets.ts";
 import { METADATA_READING, validationRuleDetail } from "../handbook/detail.ts";
 import type { HandbookValidationRule } from "../handbook/schema.ts";
 import { flowDetailMetadata, hasText, indexReferences, summariseFlowMetadata, summariseWorkflowRule, type MetadataBundle, type UnreadKind, type WorkflowSummary } from "./metadata-parse.ts";
-import { refusalReason } from "./types.ts";
+import { refusalReason, soqlString } from "./types.ts";
 import type { ExtractContext } from "./types.ts";
 
 // The same bundle as the retrieve, read through Tooling for a connection that
@@ -38,7 +38,7 @@ type ItemRead = { key: string; fullName: string | null; metadata: Row | null };
 type StartedUnder = { handbookReading: number };
 
 const own = (row: Row): boolean => !row.NamespacePrefix;
-const quote = (values: string[]): string => values.map((v) => `'${v.replace(/'/g, "\\'")}'`).join(", ");
+const quote = (values: string[]): string => values.map(soqlString).join(", ");
 
 // Whole, then value by value: in JSON a quote in a formula is \", which the
 // patterns don't see, and an item is kept in the partial checkpoint as it's read.

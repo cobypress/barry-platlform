@@ -4,7 +4,7 @@ import { grouped } from "../engine/said-forms.ts";
 import { named } from "../engine/named.ts";
 import { DEALS_UNREAD, lossFieldUnusable, tooManyUnfit } from "../salesforce/refusal-words.ts";
 import { schemaExtractor } from "./configuration.ts";
-import { batchRefused, daysBefore, readName, refusalReason, readSoql, soqlDate, soqlDateTime, soqlUpTo, unavailable, upToItsSecond, type ExtractContext, type Extractor, type Sourced, type SourceInfo } from "./types.ts";
+import { batchRefused, daysBefore, readName, refusalReason, readSoql, soqlDate, soqlDateTime, soqlString, soqlUpTo, unavailable, upToItsSecond, type ExtractContext, type Extractor, type Sourced, type SourceInfo } from "./types.ts";
 
 /** A stage's settings. `DefaultProbability` is null where it wasn't read, or the stage has none (DECISIONS.md 706). */
 export type StageRow = { ApiName: string; MasterLabel: string; IsActive: boolean; IsClosed: boolean; IsWon: boolean; SortOrder: number; DefaultProbability: number | null };
@@ -325,7 +325,7 @@ export function asAtTheRun(
 }
 
 function calibratedOpenStages(ctx: ExtractContext): string {
-  const open = ctx.calibration.stages.filter((s) => s.category === "open").map((s) => `'${s.name.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`);
+  const open = ctx.calibration.stages.filter((s) => s.category === "open").map((s) => soqlString(s.name));
   return open.length > 0 ? ` OR StageName IN (${open.join(", ")})` : "";
 }
 

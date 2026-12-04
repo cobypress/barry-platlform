@@ -111,7 +111,23 @@ export type Extractor<T = unknown> = {
 
 export function unavailable<T>(source: SourceInfo, err: unknown): Sourced<T> {
   if (isUnavailable(err)) return { status: "unavailable", reason: refusalReason(err, readName(source)), source };
+  if (isOurOwnRead(err)) return { status: "unavailable", reason: unsentReason(err, readName(source)), source };
   throw err;
+}
+
+/**
+ * An error that is no answer of Salesforce's but our own failure to make the read from what the org holds
+ * (DECISIONS.md 916): a value a URL can't carry, or one too large to put in a string. It costs that read alone,
+ * as a refused read does, never the run. A lost network, a lost session and our own guards keep stopping it.
+ */
+export function isOurOwnRead(err: unknown): err is URIError | RangeError {
+  return err instanceof URIError || err instanceof RangeError;
+}
+
+/** The reason a read we couldn't make takes: our sentence, the error's kind noted for our log and run.json. */
+function unsentReason(err: URIError | RangeError, what: string): string {
+  refusals.getStore()?.({ read: what, code: err instanceof URIError ? "LOCAL_URI_ERROR" : "LOCAL_RANGE_ERROR", status: 0 });
+  return refusalSentence(what, "unsent");
 }
 
 // Where a step's refused reads are noted while it runs (DECISIONS.md 702):
@@ -257,9 +273,19 @@ export function soqlUpTo(field: string, now: Date): string {
   return `${field} <= ${soqlDateTime(upToItsSecond(now))}`;
 }
 
-/** A SOQL string literal, quotes and all: a backslash or quote in the value can't end it early. */
+/** A UTF-16 half with no other half beside it: no text Salesforce keeps can hold one. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** Whether text holds no lone UTF-16 half, so it can be sent (String.prototype.isWellFormed, before ES2024's lib). */
+export const isWellFormed = (value: string): boolean => !new RegExp(LONE_SURROGATE.source).test(value);
+
+/**
+ * A SOQL string literal, quotes and all: a backslash or quote in the value can't end it early.
+ * A lone UTF-16 half becomes U+FFFD first (DECISIONS.md 916), as String.prototype.toWellFormed does:
+ * a URL can't encode one, and no value Salesforce keeps could match it.
+ */
 export function soqlString(value: string): string {
-  return `'${value.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+  return `'${value.replace(LONE_SURROGATE, "\uFFFD").replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
 }
 
 export function soqlDate(date: Date): string {
