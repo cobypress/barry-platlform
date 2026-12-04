@@ -3,6 +3,8 @@
 // passes it on. Salesforce's own message and code never reach these: they go
 // to run.json's readsRefused and the run's log, for us alone.
 
+import { aside, named } from "../engine/named.ts";
+
 /**
  * Why a read cost its checks, by the class the client's classifier gives it.
  * `unanswered`: Salesforce didn't answer the read as it should (it timed out,
@@ -122,9 +124,15 @@ export function pardotUnknown(reason: string | null): string {
   return `We couldn't tell whether Account Engagement is installed: Lead couldn't be described${reason !== null ? `: ${reason}` : ""}.`;
 }
 
+/**
+ * The two sentences below are made when the step reads, outside any rule, so
+ * their counts are named there (DECISIONS.md 909): a finding takes them only
+ * where its own text holds the sentence whole, and only the values the sentence
+ * writes (namedIn). "one" in "one at a time" is no figure.
+ */
 /** Too many flows to read one at a time through Tooling (DECISIONS.md 743). */
 export function tooManyFlows(n: number, max: number): string {
-  return `There are ${n} flows, more than the ${max} we read one at a time.`;
+  return aside(named(`There are ${n} flows, more than the ${max} we read one at a time.`, { flows: n, maxItemReads: max }), "one");
 }
 
 /** A flow Tooling gave back without its definition (DECISIONS.md 743). The flow's name is the org's. */
@@ -134,7 +142,7 @@ export function flowWithoutDefinition(name: string): string {
 
 /** Too many Workflow Rules and flows together to read one at a time through Tooling (DECISIONS.md 743). */
 export function tooManyRules(rules: number, flows: number, max: number): string {
-  return `There are ${rules} Workflow Rules and ${flows} flows, more than the ${max} we read one at a time.`;
+  return aside(named(`There are ${rules} Workflow Rules and ${flows} flows, more than the ${max} we read one at a time.`, { workflowRules: rules, flows, maxItemReads: max }), "one");
 }
 
 /** A Workflow Rule Tooling gave back without its definition (DECISIONS.md 743). The rule's name is the org's. */

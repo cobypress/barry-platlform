@@ -11,7 +11,8 @@ import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/au
 import { analyseExtracts, clone, loadExtracts, runFromRecording, tempDir } from "../../testing/harness.ts";
 import { syntheticProvider } from "../../testing/replay.ts";
 import { Simulator, type SimulatorOptions } from "../../testing/simulator.ts";
-import type { Transport, TransportRequest, TransportResponse } from "../../salesforce/transport.ts";
+import type { Transport } from "../../salesforce/transport.ts";
+import { ManyRules } from "../../testing/many-rules.ts";
 import { MAX_ITEM_READS } from "../../extract/metadata-tooling.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 import { loadWithStrict, strictOfAnalysis } from "../../testing/strict-folder.ts";
@@ -164,24 +165,6 @@ describe("the org's own words, hostile, on an automatic run (DECISIONS.md 743)",
   });
 });
 
-/** The simulator, with this many more Workflow Rules listed than it holds: as an org past the item reads' limit. */
-class ManyRules implements Transport {
-  readonly #inner: Simulator;
-  readonly #extra: number;
-  constructor(options: SimulatorOptions, extra: number) {
-    this.#inner = new Simulator(options);
-    this.#extra = extra;
-  }
-  async send(request: TransportRequest): Promise<TransportResponse> {
-    const r = await this.#inner.send(request);
-    if (!/FROM\+WorkflowRule(?!\+WHERE)/.test(request.url) && !/FROM WorkflowRule(?! WHERE)/.test(decodeURIComponent(request.url).replace(/\+/g, " "))) return r;
-    const body = JSON.parse(r.text) as { totalSize: number; records: unknown[] };
-    for (let i = 0; i < this.#extra; i++) body.records.push({ attributes: { type: "WorkflowRule" }, Id: `01Q${String(i).padStart(15, "0")}`, Name: `Rule_${i}`, TableEnumOrId: "Account", NamespacePrefix: null });
-    body.totalSize = body.records.length;
-    return { status: r.status, header: (name) => r.header(name), text: JSON.stringify(body) };
-  }
-}
-
 describe("Workflow Rules unread on the Tooling route, end to end (DECISIONS.md 743)", () => {
   // The Tooling route is the one a read-only or Professional Edition connection takes; both of its ways to leave
   // Workflow Rules unread are driven through the real reads, never an `unread` put in by hand.
@@ -192,16 +175,11 @@ describe("Workflow Rules unread on the Tooling route, end to end (DECISIONS.md 7
   };
   const served = (c: CheckedDigest, words: RegExp) => digestTextsAt(c.digest!).filter((t) => words.test(t.text));
 
-  test("more Workflow Rules and flows than we read one at a time: said, and held by the strict trace alone (909)", async () => {
+  test("more Workflow Rules and flows than we read one at a time: said, released, and traced whole by the strict trace (909)", async () => {
     const c = await automatic(new ManyRules({ readOnly: true }, MAX_ITEM_READS + 1));
-    // Before 909: released. The read's sentence ("There are N Workflow Rules and N flows, more than the N we read one at
-    // a time.") is made when the step reads, outside any rule, so its counts are named for no finding, and the strict
-    // trace can't trace them in the checks that give it as their reason. Left for a decision (reported with 909's sweep).
-    assert.deepEqual({ held: c.held, unmarked: c.unmarked, unmatched: c.unmatched, masks: c.masks, strictFailed: c.strictFailed }, { held: "digest_held", unmarked: 0, unmatched: 0, masks: 0, strictFailed: 0 });
-    assert.ok(c.strict > 0);
-    const untracedFigures = c.strictShadow?.ok ? new Set(c.strictShadow.shadow.figures.map((x) => x.figure)) : null;
-    const read = /There are (\d+) Workflow Rules and (\d+) flows, more than the (\d+) we read one at a time\./.exec(served(c, /we read one at a time/)[0]!.text)!;
-    assert.deepEqual(untracedFigures && [...untracedFigures].sort(), [read[1]!, read[2]!, read[3]!, "one"].sort(), "the read's sentence alone");
+    // The read's sentence is made when the step reads, outside any rule: its counts are named there, and "one" set aside.
+    released(c, "many rules");
+    assert.deepEqual({ strict: c.strict, strictFailed: c.strictFailed }, { strict: 0, strictFailed: 0 });
     assert.ok(served(c, /Workflow Rules and \d+ flows, more than the \d+ we read one at a time/).length > 0);
   });
 
