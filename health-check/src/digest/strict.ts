@@ -320,8 +320,13 @@ export function strictScope(digest: RunDigest, report: BuiltReport, t: DigestTex
   return [...RUN_WIDE];
 }
 
-/** The run's own sources: its dates, budget and API version, the summary's counts and the report's shape. */
-const RUN_WIDE: readonly string[] = [SOURCE.run, SOURCE.summary, SOURCE.structure, RUN_DATES];
+/**
+ * The run's own sources for a run-wide text: its dates (RUN_DATES), the summary's
+ * counts and the report's shape. Not the run's other figures (its API calls, the
+ * budget's share, the API version): no plan, value, score or edition sentence
+ * writes them, so a figure there equal to one of them never traces by chance.
+ */
+const RUN_WIDE: readonly string[] = [SOURCE.summary, SOURCE.structure, RUN_DATES];
 
 /** Whose a text is, for the shadow's references: its finding's rule, its metric, or the block. */
 export function ownerOf(digest: RunDigest, report: BuiltReport, t: DigestText): string {
