@@ -204,6 +204,89 @@ describe("queries", () => {
   });
 });
 
+// DECISIONS.md 908: Salesforce's Composite call, for REST queries and describes only.
+describe("compositeRead", () => {
+  type Sub = { method: string; url: string; referenceId: string };
+  const subsOf = (r: TransportRequest): Sub[] => (JSON.parse(r.body!) as { compositeRequest: Sub[] }).compositeRequest;
+  const answer = (sub: Sub, status = 200, body: unknown = { records: [{ n: 1 }], totalSize: 1 }) => ({ body, httpHeaders: {}, httpStatusCode: status, referenceId: sub.referenceId });
+  const reads = [{ referenceId: "count0", query: "SELECT COUNT(Id) n FROM Account" }, { referenceId: "describe0", describe: "Contact" }];
+
+  test("sends one POST to composite, allOrNone false, each read a bare GET, and is charged one call", async () => {
+    const transport = stub((r) => ({ json: { compositeResponse: subsOf(r).map((s) => answer(s)) } }));
+    const client = await connect(transport);
+    const out = await client.compositeRead(reads);
+    const sent = transport.requests.at(-1)!;
+    assert.equal(sent.method, "POST");
+    assert.match(sent.url, /\/services\/data\/v66\.0\/composite$/);
+    assert.deepEqual(JSON.parse(sent.body!), {
+      allOrNone: false,
+      compositeRequest: [
+        { method: "GET", url: `/services/data/v66.0/query?q=${encodeURIComponent("SELECT COUNT(Id) n FROM Account")}`, referenceId: "count0" },
+        { method: "GET", url: "/services/data/v66.0/sobjects/Contact/describe", referenceId: "describe0" },
+      ],
+    });
+    assert.equal(client.budget.callsMade, 1);
+    assert.deepEqual([...out.keys()], ["count0", "describe0"]);
+    assert.ok(out.get("count0")!.ok);
+  });
+
+  test("answers by referenceId, whatever order Salesforce gives them in", async () => {
+    const transport = stub((r) => ({ json: { compositeResponse: subsOf(r).map((s) => answer(s, 200, { id: s.referenceId })).reverse() } }));
+    const client = await connect(transport);
+    const out = await client.compositeRead(reads);
+    assert.deepEqual(out.get("describe0"), { ok: true, body: { id: "describe0" } });
+    assert.deepEqual(out.get("count0"), { ok: true, body: { id: "count0" } });
+  });
+
+  test("a failed subrequest is that read's error, made as queryBatch makes it", async () => {
+    const transport = stub((r) => ({ json: { compositeResponse: subsOf(r).map((s) => (s.referenceId === "describe0" ? answer(s, 404, [{ errorCode: "NOT_FOUND", message: "The requested resource does not exist" }]) : answer(s))) } }));
+    const client = await connect(transport);
+    const out = await client.compositeRead(reads);
+    const failed = out.get("describe0")!;
+    assert.ok(!failed.ok && failed.error instanceof SalesforceError && failed.error.status === 404 && failed.error.code === "NOT_FOUND" && isUnavailable(failed.error));
+    assert.ok(out.get("count0")!.ok);
+  });
+
+  test("the daily limit or a lost session inside a subrequest is the run's", async () => {
+    const limit = stub((r) => ({ json: { compositeResponse: subsOf(r).map((s) => answer(s, 403, [{ errorCode: "REQUEST_LIMIT_EXCEEDED", message: "TotalRequests Limit exceeded." }])) } }));
+    await assert.rejects((await connect(limit)).compositeRead(reads), BudgetStopError);
+    const lost = stub((r) => ({ json: { compositeResponse: subsOf(r).map((s) => answer(s, 401, [{ errorCode: "INVALID_SESSION_ID", message: "Session expired or invalid" }])) } }));
+    await assert.rejects((await connect(lost)).compositeRead(reads), (err: unknown) => err instanceof SalesforceError && err.code === "INVALID_SESSION_ID");
+  });
+
+  test("an answer that isn't exactly the reads sent is an error for the whole call, never a gap", async () => {
+    const shapes: Array<[string, (subs: Sub[]) => unknown]> = [
+      ["missing", () => ({})],
+      ["not a list", () => ({ compositeResponse: {} })],
+      ["short", (subs) => ({ compositeResponse: subs.slice(1).map((s) => answer(s)) })],
+      ["long", (subs) => ({ compositeResponse: [...subs, subs[0]!].map((s) => answer(s)) })],
+      ["an unknown referenceId", (subs) => ({ compositeResponse: subs.map((s, i) => answer(i ? s : { ...s, referenceId: "other" })) })],
+      ["a referenceId twice", (subs) => ({ compositeResponse: [answer(subs[0]!), answer(subs[0]!)] })],
+      ["no referenceId", (subs) => ({ compositeResponse: subs.map((s) => ({ body: {}, httpStatusCode: 200 })) })],
+      ["a null item", (subs) => ({ compositeResponse: subs.map(() => null) })],
+      ["null", () => null],
+    ];
+    for (const [name, shape] of shapes) {
+      const transport = stub((r) => ({ json: shape(subsOf(r)) }));
+      await assert.rejects((await connect(transport)).compositeRead(reads), (err: unknown) => err instanceof SalesforceError && err.code === "BAD_COMPOSITE_RESPONSE" && !isUnavailable(err), name);
+    }
+    const notJson = stub(() => ({ text: "<html>maintenance</html>" }));
+    await assert.rejects((await connect(notJson)).compositeRead(reads), (err: unknown) => err instanceof SalesforceError && err.code === "BAD_COMPOSITE_RESPONSE");
+  });
+
+  test("a Tooling query or another route can't be reached through it", async () => {
+    const transport = stub(() => ({ json: {} }));
+    const client = await connect(transport);
+    const before = transport.requests.length;
+    await assert.rejects(client.compositeRead([{ referenceId: "r0", describe: "Account/001000000000001AAA" }]), ForbiddenOperationError);
+    await assert.rejects(client.compositeRead([{ referenceId: "r0", query: "SELECT Id FROM Account FOR VIEW" }]), ForbiddenOperationError);
+    await assert.rejects(client.compositeRead(Array.from({ length: 6 }, (_, i) => ({ referenceId: `r${i}`, query: "SELECT COUNT(Id) n FROM Account" }))), ForbiddenOperationError);
+    await assert.rejects(client.compositeRead([{ referenceId: "r 0", describe: "Account" }]), ForbiddenOperationError);
+    assert.equal(transport.requests.length, before);
+    assert.equal(client.budget.callsMade, 0);
+  });
+});
+
 describe("connection failures", () => {
   test("refreshes once after a 401 and retries with the new token", async () => {
     let calls = 0;

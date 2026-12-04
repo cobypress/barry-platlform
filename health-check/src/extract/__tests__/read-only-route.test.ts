@@ -23,13 +23,20 @@ import { readBundleThroughTooling } from "../metadata-tooling.ts";
 // two routes can be compared like for like.
 
 type Finding = { id: string; ruleId: string; status: string; facts: unknown; notMeasurableReason: string | null };
-type Run = { dir: string; findings: Finding[]; requests: Array<{ method: string; url: string }> };
+type Run = { dir: string; findings: Finding[]; requests: Array<{ method: string; url: string; body?: string }> };
 
 async function run(readOnly: boolean): Promise<Run> {
   const transport = new Simulator({ readOnly });
   const result = await runHealthCheck({ provider: syntheticProvider, calibration: loadCalibration(), modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport, connectedUser: { id: CONNECTED_USER.id }, log: () => {} });
   return { dir: result.dir, findings: JSON.parse(readFileSync(join(result.dir, "findings.json"), "utf8")) as Finding[], requests: transport.requests };
 }
+
+/** A POST to Salesforce's Composite call whose every subrequest is a GET (DECISIONS.md 908): any other is not a read. */
+const compositeOfGets = (r: { method: string; url: string; body?: string }): boolean => {
+  if (r.method !== "POST" || !/\/composite$/.test(new URL(r.url).pathname)) return false;
+  const { compositeRequest } = JSON.parse(r.body ?? "{}") as { compositeRequest?: Array<{ method?: unknown }> };
+  return Array.isArray(compositeRequest) && compositeRequest.length > 0 && compositeRequest.every((sub) => sub.method === "GET");
+};
 
 const checkpoint = <T>(r: Run, id: string): T => JSON.parse(readFileSync(join(r.dir, "checkpoints", `${id}.json`), "utf8")) as T;
 
@@ -81,7 +88,7 @@ describe("the read-only route reads what the retrieve reads", () => {
 
   test("the run never asks the Metadata API more than once", () => {
     assert.equal(readOnly.requests.filter((r) => r.url.includes("/Soap/m/")).length, 3, "one retrieve each for automation, reports and the AI readiness settings, each refused");
-    assert.ok(readOnly.requests.every((r) => r.method === "GET" || r.url.includes("/composite/batch") || r.url.includes("/Soap/m/")));
+    assert.ok(readOnly.requests.every((r) => r.method === "GET" || r.url.includes("/composite/batch") || compositeOfGets(r) || r.url.includes("/Soap/m/")));
   });
 });
 

@@ -151,12 +151,16 @@ describe("a set-up only scope", () => {
   });
 });
 
-/** Every SOQL a request sends: its q, or each composite subrequest's. */
+/** Every SOQL a request sends: its q, or each composite batch or Composite subrequest's. */
 function soqlOf(request: { url: string; body?: string }): string[] {
   const url = new URL(request.url);
   if (url.pathname.endsWith("/composite/batch")) {
     const { batchRequests } = JSON.parse(request.body ?? "{}") as { batchRequests: Array<{ url: string }> };
     return batchRequests.map((b) => new URLSearchParams(b.url.split("?")[1]).get("q") ?? "");
+  }
+  if (url.pathname.endsWith("/composite")) {
+    const { compositeRequest } = JSON.parse(request.body ?? "{}") as { compositeRequest: Array<{ url: string }> };
+    return compositeRequest.filter((c) => c.url.includes("?")).map((c) => new URLSearchParams(c.url.split("?")[1]).get("q") ?? "");
   }
   const q = url.searchParams.get("q");
   return q ? [q] : [];
@@ -184,9 +188,9 @@ describe("what the inventory reads", () => {
     assert.ok(added.some((q) => /^SELECT COUNT\(Id\) n, COUNT\(Dispute_Reason__c\)/.test(q) || /COUNT\(Dispute_Reason__c\)/.test(q)));
   });
 
-  test("every request goes through a route the allowlist already had: query, describe, composite batch, the record counts or the limits", async () => {
+  test("every request goes through a route the allowlist already had, or the Composite call of queries and describes (DECISIONS.md 908): query, describe, composite batch, Composite, the record counts or the limits", async () => {
     const { transport } = await simulated();
-    const allowed = new Set(["rest.versions", "rest.limits", "rest.recordCount", "rest.query", "rest.queryMore", "rest.describeGlobal", "rest.describe", "tooling.query", "tooling.queryMore", "rest.compositeBatch", "metadata.retrieve", "metadata.checkRetrieveStatus"]);
+    const allowed = new Set(["rest.versions", "rest.limits", "rest.recordCount", "rest.query", "rest.queryMore", "rest.describeGlobal", "rest.describe", "tooling.query", "tooling.queryMore", "rest.compositeBatch", "rest.composite", "metadata.retrieve", "metadata.checkRetrieveStatus"]);
     for (const r of transport.requests) {
       const url = new URL(r.url);
       assert.ok(allowed.has(authorise({ method: r.method, path: `${url.pathname}${url.search}`, headers: r.headers, body: r.body })));
@@ -279,5 +283,7 @@ test("on an org with more objects than the cap, the core four come first, then t
   assert.deepEqual(objects.slice(0, 6), ["Account", "Contact", "Lead", "Opportunity", "Bulk_309__c", "Bulk_308__c"]);
   assert.ok(!objects.includes("Bulk_013__c"));
   assert.ok("notes" in inventory.fillRates && inventory.fillRates.notes.includes("14 more objects with records weren't counted: we count the 300 with the most records."));
-  assert.ok(!transport.requests.some((r) => r.url.includes("/sobjects/Bulk_013__c/")));
+  // Sent alone or inside a Composite call (DECISIONS.md 908), no describe of an object left out.
+  assert.ok(!transport.requests.some((r) => r.url.includes("/sobjects/Bulk_013__c/") || (r.body ?? "").includes("/sobjects/Bulk_013__c/")));
+  assert.ok(transport.requests.some((r) => (r.body ?? "").includes("/sobjects/Bulk_309__c/describe")));
 });
