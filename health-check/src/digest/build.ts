@@ -8,7 +8,7 @@ import { PILLARS, type Readiness } from "../narrative/readiness.ts";
 import { buildPlan, DOMAIN_LABELS, domainLabel, PHASE_TITLES } from "../narrative/select.ts";
 import type { Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import { knownPeople } from "../fix/prompt.ts";
-import { spansIfCurrent, textSha256, type OrgSpan } from "../engine/org-words.ts";
+import { saidMade, spansIfCurrent, textSha256, type OrgSpan } from "../engine/org-words.ts";
 import { engineOwn, orgValuesOf } from "../engine/automatic-words.ts";
 import { areaReasonFrom, areaReasonParts, AREA_REASON_TODAY, UNSCORED_RULES, unscoredVersion } from "../domains/scoring.ts";
 import { hasLoosened, hasTightened, issueUnder, passedUnder } from "../engine/loosened.ts";
@@ -550,8 +550,12 @@ const ENGINE_WORDS: SentenceOrgWords = { orgWordsMarked: true, orgWords: [] };
 let orgValues: ReadonlySet<string> = new Set();
 const engineWords = (text: string): SentenceOrgWords | undefined => (engineOwn(text, orgValues) ? ENGINE_WORDS : undefined);
 
-/** A step's note on the deals read, with its count (DECISIONS.md 920): ours while it is one whole and no value the org chose; else unknown. */
-const stepNoteWords = (text: string): SentenceOrgWords | undefined => (isStepNote(text) && !orgValues.has(text) ? ENGINE_WORDS : undefined);
+/**
+ * A step's note on the deals read, with its count (DECISIONS.md 920): ours while
+ * it is one whole, as engineOwn holds a text: not one said made here, whose own
+ * marks stand, and no value the org chose; else unknown.
+ */
+const stepNoteWords = (text: string): SentenceOrgWords | undefined => (isStepNote(text) && !saidMade(text) && !orgValues.has(text) ? ENGINE_WORDS : undefined);
 
 /** A sized value's unit and period marked (DECISIONS.md 693): the unit a currency code the org set, whole, or ours; the period the engine's. */
 function withValueWords(f: DigestFinding): DigestFinding {
@@ -575,16 +579,17 @@ function moreWords(d: Pick<RunDigest, "metrics" | "areas" | "overall" | "plan">,
   const metrics = d.metrics.map((m): DigestMetric => {
     const held = stored.get(m.id)?.orgWords;
     // Marks the run made stand, unknown included: the engine's own texts are read only for a metric with none (a consultant-led run's).
-    const mark = (text: string, kept: { spans: OrgSpan[]; textSha256: string } | null | undefined): SentenceOrgWords | undefined => {
+    // A step's note goes on a measured metric's assumptions alone (evaluate.ts, where the builder's notes are added), so only there is it read as one.
+    const mark = (text: string, kept: { spans: OrgSpan[]; textSha256: string } | null | undefined, note = false): SentenceOrgWords | undefined => {
       const spans = kept ? spansIfCurrent(text, kept) : null;
       if (spans) return { orgWordsMarked: true, orgWords: spans };
-      return held ? undefined : (engineWords(text) ?? stepNoteWords(text));
+      return held ? undefined : (engineWords(text) ?? (note ? stepNoteWords(text) : undefined));
     };
     const label = mark(m.label, held?.label);
     const definition = mark(m.definition, held?.definition);
-    const list = (texts: string[], marks: Array<{ spans: OrgSpan[]; textSha256: string } | null> | undefined) => texts.map((t, i) => mark(t, marks?.[i]) ?? null);
+    const list = (texts: string[], marks: Array<{ spans: OrgSpan[]; textSha256: string } | null> | undefined, note = false) => texts.map((t, i) => mark(t, marks?.[i], note) ?? null);
     const words = m.status === "measured"
-      ? { ...(label ? { label } : {}), ...(definition ? { definition } : {}), assumptions: list(m.assumptions, held?.assumptions), exclusions: list(m.exclusions, held?.exclusions) }
+      ? { ...(label ? { label } : {}), ...(definition ? { definition } : {}), assumptions: list(m.assumptions, held?.assumptions, true), exclusions: list(m.exclusions, held?.exclusions) }
       : { ...(label ? { label } : {}), ...(definition ? { definition } : {}), ...(mark(m.reason, held?.reason) ? { reason: mark(m.reason, held?.reason)! } : {}) };
     return { ...m, orgWords: words };
   });

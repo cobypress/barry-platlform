@@ -8,6 +8,7 @@ import { leftOutNotes } from "../../extract/opportunities.ts";
 import type { ReportInput } from "../../narrative/sections.ts";
 import { loadRun } from "../../render/render-run.ts";
 import { MASK } from "../../render/repair.ts";
+import { said, withOrgWords } from "../../engine/org-words.ts";
 import type { RunDigest } from "../../schemas/digest.ts";
 import { tempDir } from "../../testing/harness.ts";
 import { loadCalibration, syntheticProvider } from "../../testing/replay.ts";
@@ -102,6 +103,34 @@ describe("nothing from the org becomes servable", () => {
       assert.ok(c.digest!.metrics.some((m) => m.status === "measured" && m.assumptions.includes(MASK)));
     });
   }
+
+  // The engine puts a step's note on a measured metric's assumptions alone (evaluate.ts:529): anywhere else it is read as before.
+  test("the note as a metric's label, definition, exclusion or reason is withheld, as on the base", () => {
+    const measured = big.input.metrics.find((m) => m.status === "measured" && m.assumptions.includes(NOTE))!;
+    const notMeasured = big.input.metrics.find((m) => m.status === "not_measurable")!;
+    for (const change of [{ label: NOTE }, { definition: NOTE }, { exclusions: [NOTE] }] as Array<{ label?: string; definition?: string; exclusions?: string[] }>) {
+      const input = { ...big.input, metrics: big.input.metrics.map((m) => (m.id === measured.id ? { ...m, ...change, assumptions: m.assumptions.filter((a) => a !== NOTE) } : m)) };
+      const m = big.check(input).digest!.metrics.find((x) => x.id === measured.id);
+      const [key] = Object.keys(change) as Array<"label" | "definition" | "exclusions">;
+      // A label is never masked (909): one that can't be marked leaves its metric out whole.
+      const text = m === undefined ? undefined : key === "exclusions" ? (m.status === "measured" ? m.exclusions[0] : undefined) : m[key];
+      assert.notEqual(text, NOTE, key);
+    }
+    const input = { ...big.input, metrics: big.input.metrics.map((m) => (m.id === notMeasured.id ? { ...m, reason: NOTE } : m)) };
+    const m = big.check(input).digest!.metrics.find((x) => x.id === notMeasured.id);
+    assert.ok(m === undefined || (m.status === "not_measurable" && m.reason !== NOTE));
+  });
+
+  test("the note said in the analysis the digest is made in keeps said's own marks, as engineOwn holds it", () => {
+    // Never so in the worker, which makes the digest outside any analysis; here said's ledger holds the note, so it isn't read by its words.
+    const inside = withOrgWords(() => {
+      const made = said`1 deal has an Amount too large to be a real figure, so we count it as having no amount.`;
+      assert.equal(made, NOTE);
+      return big.check();
+    });
+    assert.equal(servedCount(inside.digest!, NOTE), 0);
+    assert.ok(inside.masks > big.checked.masks, `${inside.masks}`);
+  });
 
   test("the note itself, where the org chose a value equal to it, is withheld", () => {
     const input = { ...big.input, calibration: { ...big.input.calibration, stages: big.input.calibration.stages.map((s, i) => (i === 0 ? { ...s, name: NOTE } : s)) } };
