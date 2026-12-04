@@ -138,7 +138,7 @@ describe("one free scan per Salesforce org every 30 days (DECISIONS.md 610)", ()
     assert.equal((await connected.handle(connected.job, once)).outcome, "refused");
     assert.equal(stored(connected).reason, refusal("10 Dec 2026"), "the date counts from the connect");
     // And the store asks with the 15 character form whatever it holds.
-    assert.equal(await connected.deps.store.lastScanOfOrg(ORG15, RUN_ID, daysAgo(30)), daysAgo(10));
+    assert.equal(await connected.deps.store.lastScanOfOrg(ORG15, daysAgo(30)), daysAgo(10));
   });
 
   test("another org's scan, a sandbox's own id among them, doesn't count", async () => {
@@ -156,10 +156,23 @@ describe("one free scan per Salesforce org every 30 days (DECISIONS.md 610)", ()
     assert.equal(stored(f).state, "used");
   });
 
-  test("the scan's own run, connected before under another link, isn't counted against it", async () => {
+  test("a second link of a scan whose first link connected is a second scan: refused in the cap's words, revoked, nothing read (KAN-158)", async () => {
+    // The console's "Copy link" makes a new link for the same run; the first connected yesterday, and its run took the org.
     const f = await flow();
     connectedLink(f, RUN_ID, FAKE.orgId, 1);
-    assert.equal((await f.handle(f.job, once)).outcome, "connected");
+    f.deps.store.runs.get(RUN_ID)!.run.orgId = FAKE.orgId;
+    assert.equal((await f.handle(f.job, once)).outcome, "refused");
+    assert.equal(stored(f).reason, refusal("20 Dec 2026"));
+    assert.equal(f.deps.tokens.has(NAME), false);
+    assert.equal(f.fake.liveRefreshTokens(), 0, "revoked at Salesforce");
+    assert.equal(f.org.requests.length, 0, "nothing read from the org");
+  });
+
+  test("a second link of a scan whose first connected, by the link alone (its run's org not yet read back): still refused", async () => {
+    const f = await flow();
+    connectedLink(f, RUN_ID, FAKE.orgId, 1);
+    assert.equal((await f.handle(f.job, once)).outcome, "refused");
+    assert.equal(stored(f).reason, refusal("19 Dec 2026"));
   });
 
   test("a store that can't answer refuses the scan and revokes the tokens", async () => {
@@ -336,17 +349,18 @@ const DELETE = `DELETE FROM "HealthCheckOrgStages" WHERE "runId" = $1`;
 const INSERT = `INSERT INTO "HealthCheckOrgStages" ("runId", "readAt", "stages") VALUES ($1, $2::timestamp(3), $3::jsonb)`;
 
 describe("the Postgres store's connect checks", () => {
-  test("asks for the latest other scan by the 15 character id, leaving out the scan asking, from both runs and links", async () => {
+  test("asks for the latest scan by the 15 character id, from both runs and links, leaving no run out (KAN-158)", async () => {
     const pool = new FakePool();
     pool.handlers.push((text) => (text === LAST_SCAN_SQL ? { rows: [{ at: "2026-11-10T09:00:00.000Z" }], rowCount: 1 } : undefined));
     const store = new PostgresWorkerStore(pool);
-    assert.equal(await store.lastScanOfOrg(ORG15, RUN_ID, "2026-10-21T12:00:00.000Z"), "2026-11-10T09:00:00.000Z");
-    assert.deepEqual(pool.statements[0]!.values, [ORG15, RUN_ID, "2026-10-21T12:00:00.000Z"]);
+    assert.equal(await store.lastScanOfOrg(ORG15, "2026-10-21T12:00:00.000Z"), "2026-11-10T09:00:00.000Z");
+    assert.deepEqual(pool.statements[0]!.values, [ORG15, "2026-10-21T12:00:00.000Z"]);
     for (const half of LAST_SCAN_SQL.split(" UNION ALL ")) {
-      assert.match(half, /r\."product" = 'scan' AND r\."id" <> \$2 AND LEFT\(\w\."(orgId|connectedOrgId)", 15\) = \$1 AND \w\."(startedAt|usedAt)" > \$3::timestamp\(3\)/);
+      assert.match(half, /r\."product" = 'scan' AND LEFT\(\w\."(orgId|connectedOrgId)", 15\) = \$1 AND \w\."(startedAt|usedAt)" > \$2::timestamp\(3\)/);
     }
+    assert.doesNotMatch(LAST_SCAN_SQL, /<>/, "no run or link is left out");
     pool.handlers.unshift((text) => (text === LAST_SCAN_SQL ? { rows: [{ at: null }], rowCount: 1 } : undefined));
-    assert.equal(await store.lastScanOfOrg(ORG15, RUN_ID, "2026-10-21T12:00:00.000Z"), null);
+    assert.equal(await store.lastScanOfOrg(ORG15, "2026-10-21T12:00:00.000Z"), null);
   });
 
   test("the run's id reaches the connect job for every product", async () => {

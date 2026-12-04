@@ -23,7 +23,7 @@ import { safeReason, type Attempt, type JobOutcome, type WorkerDeps } from "./de
 import { withJobLock } from "./lock.ts";
 import { approvedFromConsole } from "./run-job.ts";
 import { automaticRefusal } from "./automatic.ts";
-import { ORG_AWAITING_CONNECT, ScanLockBusy, type AutomaticRunState } from "./types.ts";
+import { ORG_AWAITING_CONNECT, ScanLockBusy, type AutomaticRunState, type ScanLockScope } from "./types.ts";
 
 // A connect job: the admin came back from Salesforce, the console checked the
 // state and timing (completeAuthorisation), sealed the code and the pending
@@ -195,13 +195,15 @@ async function connectLocked(linkId: string, deps: WorkerDeps, attempt: Attempt)
      * first to hold it is the scan and every other finds its mark and is
      * refused before anything is kept or read. A redelivery whose tokens an
      * earlier delivery stored is checked again too: another connect may have
-     * won while this one was stopped. Its own run is left out of the check, so
-     * it is never refused as its own duplicate.
+     * won while this one was stopped. Its own earlier attempts never count:
+     * its run takes an org only when a link of it is marked used. A second
+     * link of a run already used is a second scan, and is refused. The mark
+     * goes through the lock's scope, so it is written under the lock itself.
      */
-    const admit = async (): Promise<{ stored: StoredConnection; client: SalesforceClient | undefined; note: string } | { done: JobOutcome }> => {
+    const admit = async (scope?: ScanLockScope): Promise<{ stored: StoredConnection; client: SalesforceClient | undefined; note: string } | { done: JobOutcome }> => {
       // One free scan per org every 30 days (DECISIONS.md 610), decided before the tokens are kept.
       if (job.scanRunId) {
-        const refusal = await scanCap(orgId, job.scanRunId, deps, log);
+        const refusal = await scanCap(orgId, deps, log);
         if (refusal) {
           if (tokens) await revokeQuietly(tokens, deps, log);
           throw new Refusal(refusal);
@@ -270,7 +272,7 @@ async function connectLocked(linkId: string, deps: WorkerDeps, attempt: Attempt)
       // used as before, so it adds no way for a connect to fail. Never logged.
       const instanceHost = myDomainHost(stored.instanceUrl);
       try {
-        await deps.store.markLinkUsed(linkId, { at: at(), orgId: stored.orgId, userId: stored.userId, note }, instanceHost);
+        await (scope ?? deps.store).markLinkUsed(linkId, { at: at(), orgId: stored.orgId, userId: stored.userId, note }, instanceHost);
       } catch {
         // Tokens for a link that isn't marked used must not stay usable, so they
         // go first, before anything that could fail or be retried.
@@ -284,7 +286,7 @@ async function connectLocked(linkId: string, deps: WorkerDeps, attempt: Attempt)
       return { stored, client, note };
     };
 
-    const admitted = job.scanRunId ? await underScanLock(orgId, tokens, deps, log, admit) : await admit();
+    const admitted = job.scanRunId ? await underScanLock(orgId, tokens, deps, log, admit) : await admit(undefined);
     if ("done" in admitted) return admitted.done;
     const { stored, client, note } = admitted;
     // The older connection's refresh token is left to lapse (30 days unused,
@@ -613,7 +615,7 @@ const CAP_UNCHECKED = `We couldn't check whether this Salesforce org has had a f
  * cap that couldn't be checked: refused, with fresh tokens revoked here and
  * stored ones by the refusal, as when the store can't answer.
  */
-async function underScanLock<T>(orgId: string, tokens: TokenSet | undefined, deps: WorkerDeps, log: (line: string) => void, work: () => Promise<T>): Promise<T> {
+async function underScanLock<T>(orgId: string, tokens: TokenSet | undefined, deps: WorkerDeps, log: (line: string) => void, work: (scope: ScanLockScope) => Promise<T>): Promise<T> {
   try {
     return await deps.store.withScanLock(orgId.slice(0, 15), work);
   } catch (err) {
@@ -627,15 +629,15 @@ const DAY_MS = 86_400_000;
 
 /**
  * The customer's refusal when another free scan was made for or connected to
- * this org in the last 30 days, or null. The scan asking is left out, so its
- * own earlier attempts never count. If the store can't say, the scan is refused
+ * this org in the last 30 days, or null, this scan's own run among them once a
+ * link of it has connected (KAN-158). If the store can't say, the scan is refused
  * too: the code is spent, so the tokens can't wait for a retry.
  */
-async function scanCap(orgId: string, scanRunId: string, deps: WorkerDeps, log: (line: string) => void): Promise<string | null> {
+async function scanCap(orgId: string, deps: WorkerDeps, log: (line: string) => void): Promise<string | null> {
   const now = (deps.now ?? (() => new Date()))();
   let last: string | null;
   try {
-    last = await deps.store.lastScanOfOrg(orgId.slice(0, 15), scanRunId, new Date(now.getTime() - SCAN_EVERY_DAYS * DAY_MS).toISOString());
+    last = await deps.store.lastScanOfOrg(orgId.slice(0, 15), new Date(now.getTime() - SCAN_EVERY_DAYS * DAY_MS).toISOString());
   } catch (err) {
     // Said, or a renamed console column would refuse every scan in silence. The SQLSTATE only: a driver's message can quote a value.
     const code = (err as { code?: unknown } | null)?.code;

@@ -13,7 +13,7 @@ import { readWorkerEnv, retiredStartLine, WORKER_ENV } from "../worker/env.ts";
 import { automaticStartLine } from "../worker/automatic.ts";
 import { stageModelStartLine } from "../worker/stage-answer.ts";
 import { atRunStartLine, workerAtRun } from "../worker/at-run.ts";
-import { PostgresWorkerStore, type SqlPool } from "../worker/postgres-store.ts";
+import { PostgresWorkerStore, watchPoolErrors, type SqlPool, type WatchedPool } from "../worker/postgres-store.ts";
 import { retentionSweep, SWEEP_INTERVAL_MS } from "../worker/retention.ts";
 import { createJobHandler, type JobHandler } from "../worker/worker.ts";
 import type { WorkerDeps } from "../worker/deps.ts";
@@ -34,7 +34,7 @@ and may take:
 ${Object.entries(WORKER_ENV.optional).map(([name, why]) => `  ${name.padEnd(24)} ${why}`).join("\n")}
 It also needs bullmq and pg installed beside the engine.`;
 
-export type PgModule = { Pool: new (options: { connectionString: string; max?: number }) => SqlPool & { end(): Promise<void> } };
+export type PgModule = { Pool: new (options: { connectionString: string; max?: number }) => SqlPool & WatchedPool & { end(): Promise<void> } };
 export type WorkerModules = { bull: BullModule; pg: PgModule };
 
 export async function loadWorkerModules(): Promise<WorkerModules> {
@@ -137,6 +137,8 @@ export async function workerCommand(
         : undefined;
   // One more for the heavy slot (DECISIONS.md 371).
   const pool = new pg.Pool({ connectionString: config.databaseUrl, max: config.concurrency + 3 });
+  // A connection ended under the worker is logged, never a crash (KAN-158).
+  watchPoolErrors(pool, log);
   const store = new PostgresWorkerStore(pool, { log });
   const locksDir = join(dirname(config.runsDir), `${basename(config.runsDir)}-locks`);
   // Only for a free scan, queued the moment its prospect connects.

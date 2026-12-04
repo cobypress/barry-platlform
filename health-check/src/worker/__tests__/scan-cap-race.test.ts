@@ -23,8 +23,11 @@ const REFUSED = "This Salesforce org had a free Barometer Scan in the last 30 da
 class Org implements Transport {
   readonly requests: TransportRequest[] = [];
   down = false;
+  /** Run once, part-way through a connect's reads: what happens elsewhere meanwhile. */
+  during: (() => Promise<void>) | undefined;
   async send(request: TransportRequest): Promise<TransportResponse> {
     if (this.down) throw new Error("socket hang up");
+    if (this.during) await this.during();
     this.requests.push(request);
     const url = new URL(request.url);
     const ok = (json: unknown): TransportResponse => ({ status: 200, header: () => null, text: JSON.stringify(json) });
@@ -146,6 +149,25 @@ describe("one free scan per org when connects of it arrive at once (KAN-158)", (
     assert.ok(w.deps.lines.includes("The free-scan cap couldn't be checked: another connect of the org held it too long"));
   });
 
+  test("the lock lost mid-work (memory store, as a dropped connection): the mark fails, the connect is refused and revoked, and the one that got in meanwhile is the only scan", async () => {
+    const w = world();
+    const a = scan(w, 0);
+    const b = scan(w, 1);
+    let bOutcome: string | undefined;
+    w.org.during = async () => {
+      w.org.during = undefined;
+      assert.equal(w.deps.store.loseScanLock(ORG15), true);
+      bOutcome = (await w.handle({ kind: "connect", linkId: b.linkId }, once)).outcome;
+    };
+    const outcome = await w.handle({ kind: "connect", linkId: a.linkId }, once);
+    assert.equal(bOutcome, "connected");
+    assert.equal(outcome.outcome, "refused");
+    assert.equal(w.deps.store.links.get(a.linkId)!.reason, "We connected, but couldn't record it, so we disconnected to be safe. Start again from the link.");
+    assert.equal(w.deps.tokens.has(a.name), false);
+    assert.equal(w.fake.liveRefreshTokens(), 1);
+    assert.deepEqual([...w.deps.store.links.values()].filter((l) => l.state === "used").map((l) => l.link.id), [b.linkId]);
+  });
+
   test("a paid run's connect takes no lock", async () => {
     const w = world();
     const s = scan(w, 0);
@@ -168,7 +190,17 @@ class LockingPool implements SqlPool {
   most = 0;
   failRollback = false;
   destroyed = 0;
+  /** Connections Postgres has ended: their locks are gone and every query on them throws. */
+  readonly dead = new Set<number>();
   #next = 0;
+  /** As the pooler or Postgres ending an idle transaction: the holder of `key` loses it and its connection. */
+  kill(key: string): number | undefined {
+    const conn = this.held.get(key);
+    if (conn === undefined) return undefined;
+    this.dead.add(conn);
+    for (const [k, by] of this.held) if (by === conn) this.held.delete(k);
+    return conn;
+  }
   async query(): Promise<SqlResult> {
     throw new Error("the lock is only taken on a connection of its own");
   }
@@ -181,6 +213,7 @@ class LockingPool implements SqlPool {
     };
     return {
       query: async (text: string, values?: unknown[]) => {
+        if (this.dead.has(conn)) throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "57P01" });
         this.statements.push({ conn, text, values });
         if (text === SCAN_LOCK_SQL) {
           const key = String(values![0]);
@@ -193,7 +226,7 @@ class LockingPool implements SqlPool {
           if (this.failRollback) throw new Error("connection lost");
           end();
         }
-        return { rows: [], rowCount: 0 };
+        return { rows: [], rowCount: text.startsWith("UPDATE") ? 1 : 0 };
       },
       release: (destroy?: boolean) => {
         this.open--;
@@ -208,12 +241,33 @@ class LockingPool implements SqlPool {
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 1));
 
+/**
+ * The memory store with Postgres's lock: the lock, and the mark's statements in
+ * its transaction, go to the fake pool; the memory store keeps the link's state,
+ * written only once the mark's COMMIT on the lock's connection has gone through.
+ */
+function throughPostgresLock(deps: Deps, pg: PostgresWorkerStore): void {
+  const memory = deps.store;
+  const markInMemory = memory.markLinkUsed.bind(memory);
+  memory.withScanLock = (org, work) =>
+    pg.withScanLock(org, (scope) =>
+      work({
+        markLinkUsed: async (linkId, connected, host) => {
+          await scope.markLinkUsed(linkId, connected, host);
+          await markInMemory(linkId, connected, host);
+        },
+      }),
+    );
+  // Outside the lock nothing marks a scan's link: every mark must come through the scope above.
+  memory.markLinkUsed = async () => assert.fail("a free scan's link was marked outside its lock");
+}
+
 describe("the Postgres store's free-scan lock (KAN-158)", () => {
   test("eight connects of one org at once through the advisory lock: exactly one connects", async () => {
     const pool = new LockingPool();
     const pg = new PostgresWorkerStore(pool, { sleep: tick });
     // Every other table as the memory store keeps it; the lock is Postgres's.
-    await eightAtOnce(world((deps) => (deps.store.withScanLock = (org, work) => pg.withScanLock(org, work))));
+    await eightAtOnce(world((deps) => throughPostgresLock(deps, pg)));
     assert.equal(pool.held.size, 0, "nothing is left holding the lock");
     assert.equal(pool.open, 0, "and every connection is back");
     assert.deepEqual(new Set(pool.statements.filter((s) => s.text === SCAN_LOCK_SQL).map((s) => s.values![0])), new Set([ORG15]), "keyed by the 15-character org id");
@@ -254,6 +308,45 @@ describe("the Postgres store's free-scan lock (KAN-158)", () => {
     pool.failRollback = true;
     await store.withScanLock(ORG15, async () => {});
     assert.equal(pool.destroyed, 1);
+    assert.equal(pool.held.size, 0);
+  });
+
+  test("the happy path writes the mark in the lock's transaction and commits it exactly once", async () => {
+    const pool = new LockingPool();
+    const pg = new PostgresWorkerStore(pool, { sleep: tick });
+    const w = world((deps) => throughPostgresLock(deps, pg));
+    const s = scan(w, 0);
+    assert.equal((await w.handle({ kind: "connect", linkId: s.linkId }, once)).outcome, "connected");
+    const lockConn = pool.statements.find((x) => x.text === SCAN_LOCK_SQL)!.conn;
+    const onLock = pool.statements.filter((x) => x.conn === lockConn).map((x) => x.text.split(" ").slice(0, 2).join(" "));
+    assert.deepEqual(onLock, ["BEGIN", "SELECT pg_try_advisory_xact_lock(hashtext('hc-free-scan'),", 'UPDATE "HealthCheckConnectLink"', 'UPDATE "HealthCheckRun"', "SAVEPOINT link_instance_host", 'UPDATE "HealthCheckConnectLink"', "RELEASE SAVEPOINT", "COMMIT"]);
+    assert.equal(pool.statements.filter((x) => x.text === "COMMIT").length, 1);
+    assert.equal(w.deps.store.writes.filter((x) => x.method === "markLinkUsed").length, 1);
+    assert.equal(pool.held.size, 0);
+    assert.equal(pool.open, 0);
+  });
+
+  test("the lock's connection dies mid-work: the mark fails, the connect is refused and revoked, and a connect that got in meanwhile is the only scan", async () => {
+    const pool = new LockingPool();
+    const pg = new PostgresWorkerStore(pool, { sleep: tick });
+    const w = world((deps) => throughPostgresLock(deps, pg));
+    const a = scan(w, 0);
+    const b = scan(w, 1);
+    let bOutcome: string | undefined;
+    // During A's read-only check, Postgres ends A's idle transaction; B then connects in full.
+    w.org.during = async () => {
+      w.org.during = undefined;
+      assert.notEqual(pool.kill(ORG15), undefined, "A held the lock");
+      bOutcome = (await w.handle({ kind: "connect", linkId: b.linkId }, once)).outcome;
+    };
+    const outcome = await w.handle({ kind: "connect", linkId: a.linkId }, once);
+    assert.equal(bOutcome, "connected");
+    assert.equal(outcome.outcome, "refused");
+    assert.equal(w.deps.store.links.get(a.linkId)!.reason, "We connected, but couldn't record it, so we disconnected to be safe. Start again from the link.");
+    assert.equal(w.deps.tokens.has(a.name), false);
+    assert.equal(w.deps.store.runs.get(a.runId)!.run.orgId, ORG_AWAITING_CONNECT, "A's scan doesn't take the org");
+    assert.deepEqual([...w.deps.store.links.values()].filter((l) => l.state === "used").map((l) => l.link.id), [b.linkId], "one scan of the org");
+    assert.equal(w.fake.liveRefreshTokens(), 1, "only B's grant is live");
     assert.equal(pool.held.size, 0);
   });
 
