@@ -221,7 +221,8 @@ describe("who made a change", () => {
     assert.match(text, /\n21 Oct 2026 at 09:30 UTC, Robin Vale: Flows {2}changedinteractiondef\nChanged flow Lead Router\n/);
     assert.match(text, /\n20 Oct 2026 at 09:30 UTC, no user recorded: Flows {2}changedinteractiondef\n/);
     assert.match(text, /\n22 Oct 2026 at 09:30 UTC, Jo Ellis: section not recorded\nSalesforce gave no description of this change\.\n/);
-    assert.match(text, /\n19 Oct 2026 at 09:30 UTC, Jo Ellis: Flows {2}changedinteractiondef\nRenamed flow to \[\[user:U0004\]\] Review(\n|$)/);
+    // A token typed into the trail is made plain text where the read enters the run (DECISIONS.md 915), so it never prints as a name.
+    assert.match(text, /\n19 Oct 2026 at 09:30 UTC, Jo Ellis: Flows {2}changedinteractiondef\nRenamed flow to \[ \[user:U0004\] \] Review(\n|$)/);
   });
 });
 

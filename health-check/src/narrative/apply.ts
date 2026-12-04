@@ -35,7 +35,8 @@ export async function applyNarrative(report: BuiltReport, client: NarrativeClien
       const cites = new Set(brief.sources.map((s) => s.id));
       const citesAmount = report.teamFindings.some((f) => f.amountsUnnamed && cites.has(f.id)) || report.metrics.some((m) => m.status === "measured" && m.unit === "currency" && cites.has(m.id));
       const plain = noCurrencyCode(report.input.calibration) ? { noCurrencyCode: true, ...(note && (engineBody.includes(note) || citesAmount) ? { amountsNote: note } : {}) } : {};
-      const result = await draftSection({ brief: report.input.run.reviewMode === "automatic" ? { ...brief, automatic: true, ...plain } : brief, dataset: report.dataset, client, pseudonyms });
+      const withEngine = { ...brief, engineText: engineBody };
+      const result = await draftSection({ brief: report.input.run.reviewMode === "automatic" ? { ...withEngine, automatic: true, ...plain } : withEngine, dataset: report.dataset, client, pseudonyms });
       if (result.status === "rejected" && result.unavailable) {
         rejections.push({ sectionId: section.id, reasons: result.reasons, unavailable: true });
         return rejections;
