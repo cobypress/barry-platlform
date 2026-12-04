@@ -6,7 +6,6 @@ import { SALES_CLOUD_MODULES } from "../../domains/index.ts";
 import { runHealthCheck } from "../../engine/run.ts";
 import { scoreCaveatFor } from "../../narrative/edition-note.ts";
 import { buildReport, type ReportInput } from "../../narrative/sections.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { METADATA_POINTER, refusalSentence } from "../../salesforce/refusal-words.ts";
 import { textSha256 } from "../../engine/org-words.ts";
 import type { RunDigest } from "../../schemas/digest.ts";
@@ -17,6 +16,7 @@ import { plainWords } from "../../render/format.ts";
 import { loadAnswers, syntheticProvider } from "../../testing/replay.ts";
 import { Simulator, type SimulatorOptions } from "../../testing/simulator.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
+import { loadWithStrict, strictOfAnalysis } from "../../testing/strict-folder.ts";
 
 // An area we couldn't score says why from its own checks' reasons (DECISIONS.md
 // 769; every analysis since 781). A run analysed before, without the marker, reads
@@ -39,7 +39,7 @@ const UNSPLIT = "Salesforce's setting can't tell lost from no decision for: Clos
 
 const calibration = await automaticSyntheticCalibration();
 const made = await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay(), log: () => {} });
-const loaded = loadRun(made.dir);
+const loaded = loadWithStrict(made.dir);
 const extracts = loadExtracts(made.dir);
 const template = loaded.input.findings.find((f) => f.status === "not_measurable")!;
 
@@ -121,7 +121,7 @@ function realCase(): Map<string, unknown> {
 const ordered: Calibration = { ...calibration, stages: [...calibration.stages.map((s) => (s.category === "open" && s.order !== undefined ? { ...s, order: s.order + (s.order >= 2 ? 1 : 0) } : s)), { name: "Qualified", category: "open", order: 2 }] };
 
 /** `on` the scores as made; `off` the same with each unscored area's reason as an engine before 769 said it, as a stored run has it. */
-type Case = { input: ReportInput; off: ReturnType<typeof scoreDomains>; on: ReturnType<typeof scoreDomains> };
+type Case = { input: ReportInput; off: ReturnType<typeof scoreDomains>; on: ReturnType<typeof scoreDomains>; strict: ReturnType<typeof strictOfAnalysis> };
 function constructed(changed: Map<string, unknown>, given: Calibration): Case {
   // The real run's closed stages were undecided: no name was read for them then, so none is here.
   const cal = { ...given, stages: given.stages.filter((x) => x.from !== "name") };
@@ -129,9 +129,9 @@ function constructed(changed: Map<string, unknown>, given: Calibration): Case {
   const input: ReportInput = { ...loaded.input, calibration: cal, findings: a.findings, metrics: a.metrics };
   const on = scoreDomains(loaded.input.run.modules, a.findings, loaded.input.run.ruleSetVersion);
   const off = on.map((s) => (s.status === "not_measurable" ? { ...s, reason: areaReasonFrom(s.domain, a.findings, s.reason)?.today ?? s.reason } : s));
-  return { input, off, on };
+  return { input, off, on, strict: strictOfAnalysis(a) };
 }
-const checked = (c: Case, scores: Case["on"]): CheckedDigest => checkedDigest({ input: { ...c.input, scores }, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT });
+const checked = (c: Case, scores: Case["on"]): CheckedDigest => checkedDigest({ input: { ...c.input, scores }, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT, ...c.strict });
 const unmarkedIn = (d: RunDigest | null): string[] => (d ? digestTextsAt(d).filter((t) => !marksOf(d, t)).map((t) => `${t.path}: ${t.text}`) : []);
 function released(c: CheckedDigest, what: string): void {
   assert.deepEqual({ held: c.held, unmarked: c.unmarked, unmatched: c.unmatched, masks: c.masks }, { held: null, unmarked: 0, unmatched: 0, masks: 0 }, `${what}\n${unmarkedIn(c.digest).join("\n")}`);
@@ -262,8 +262,8 @@ describe("through a run (DECISIONS.md 769, unconditional since 781)", () => {
   test("the simulator's connections: released", async () => {
     const VARIANTS: SimulatorOptions[] = [{ readOnly: true }, { organizationType: "Professional Edition" }, { readOnly: true, organizationType: "Professional Edition" }, { cpq: false, pardot: false }];
     for (const options of VARIANTS) {
-      const on = loadRun((await runHealthCheck({ provider: syntheticProvider, calibration, modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator(options), connectedUser: CONNECTED_USER, log: () => {}, reviewMode: "automatic" })).dir);
-      released(checkedDigest({ input: on.input, pseudonyms: on.pseudonyms, inventory: null, madeAt: MADE_AT }), JSON.stringify(options));
+      const on = loadWithStrict((await runHealthCheck({ provider: syntheticProvider, calibration, modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator(options), connectedUser: CONNECTED_USER, log: () => {}, reviewMode: "automatic" })).dir);
+      released(checkedDigest({ input: on.input, pseudonyms: on.pseudonyms, inventory: null, madeAt: MADE_AT, ...on.strict }), JSON.stringify(options));
     }
   });
 });
@@ -283,7 +283,7 @@ describe("a check's reason the name or id guard would change, and checks marking
   };
   const digestOf = (findings: Finding[]) => {
     const scores = scoreDomains(loaded.input.run.modules, findings, loaded.input.run.ruleSetVersion);
-    return { scores, c: checkedDigest({ input: { ...loaded.input, calibration, findings, metrics: a.metrics, scores }, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT }) };
+    return { scores, c: checkedDigest({ input: { ...loaded.input, calibration, findings, metrics: a.metrics, scores }, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT, ...strictOfAnalysis(a) }) };
   };
   for (const [what, name] of [["a person's name", "Priya Shah"], ["a Salesforce id", "00O000000000001AAA"]] as const) {
     test(`${what} in the checks' reason: the area says what it said before, ours, and the run is released`, async () => {
@@ -395,7 +395,10 @@ describe("two thin-data reasons are not said side by side (DECISIONS.md 796)", (
     const parts = areaReasonParts("historic_pipeline", findings, NONE)!;
     assert.deepEqual(areaReasonFrom("historic_pipeline", findings, said), { today: NONE, parts });
     assert.deepEqual(parts[0]!.findingIds, findings.filter((f) => f.notMeasurableReason === STAGED_AUTO).map((f) => f.id));
-    const c = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT });
+    // The reason put in its place is the one the rule writes with its counts named (DECISIONS.md 768): named here as the rule would name them, for the strict trace (909).
+    const strict = strictOfAnalysis(a);
+    const named = { ...strict.named, ...Object.fromEntries(findings.filter((f) => f.notMeasurableReason === CLOSED_AUTO).map((f) => [f.id, { ...strict.named[f.id], wonAndLost: 10, minSample: 20 }])) };
+    const c = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT, named, notFigures: strict.notFigures });
     released(c, "the owner's run");
     const historic = area(c.digest!, "historic_pipeline");
     assert.equal(historic.status === "not_measurable" && historic.reason, said);

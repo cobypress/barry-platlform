@@ -12,6 +12,7 @@ import type { WorkerStore } from "./types.ts";
 import type { AutomaticSwitch } from "./automatic.ts";
 import type { PortalDocumentsSwitch } from "./portal-documents.ts";
 import type { WorkerAtRun } from "./at-run.ts";
+import type { checkedDigest } from "../digest/checked.ts";
 
 export type WorkerDeps = {
   store: WorkerStore;
@@ -69,6 +70,8 @@ export type WorkerDeps = {
    * line is only logged: the engine has no Slack of its own yet.
    */
   alert?: (line: string) => Promise<void>;
+  /** Tests only: how the strict trace is worked out for an automatic run's or a gated pulse's digest (checkedDigest's own seam, DECISIONS.md 909). */
+  strictTrace?: Parameters<typeof checkedDigest>[0]["strict"];
   /** Tests only: prints without a browser. */
   renderReleased?: typeof renderReleased;
   /** Tests only: stands in for the org handbook's renderer, so a failing render can be seen. */

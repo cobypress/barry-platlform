@@ -197,6 +197,13 @@ export function sameAsLast(current: RunLosses | null, previous: RunLosses | null
 }
 
 /**
+ * A digest_held flag's counts: the loose check's, and the strict trace's two (DECISIONS.md 909), `strict` (figures
+ * it couldn't trace, in every kind but readiness and paths) and `strictFailed` (1 when it threw or ran out of time).
+ * Whole numbers only; the console reads a flag without the two as 0 of each.
+ */
+export const digestHeldCounts = (checked: CheckedDigest): FlagCounts => ({ masks: checked.masks, ceiling: HELD_FOR_US_MASKS, unmatched: checked.unmatched, unmarked: checked.unmarked, strict: checked.strict, strictFailed: checked.strictFailed });
+
+/**
  * Release or hold. Every check is made and each that fails is a flag, so a
  * person sees all of them; the first in HOLD_REASONS' order is the hold.
  * Release rows name nobody.
@@ -208,7 +215,7 @@ export function decideRelease(input: ReleaseInput): ReleaseDecision {
   const release = canRelease(sections, "automatic");
   if (!release.ok) fail("section_failed", { sections: sections.length, notChecked: sections.filter((s) => s.status !== "checked").length });
   if (!checked.digest) fail("no_digest", {});
-  else if (checked.held) fail("digest_held", { masks: checked.masks, ceiling: HELD_FOR_US_MASKS, unmatched: checked.unmatched, unmarked: checked.unmarked });
+  else if (checked.held) fail("digest_held", digestHeldCounts(checked));
   // The digest's own two counts ride with it, since the console shows a reads_lost run only when both are 0 (its
   // decision 713); with no digest there is nothing they could describe, so they are left out and Show stays refused.
   if (input.readsLost) {
@@ -264,7 +271,7 @@ export function decidePulse(input: { checked: CheckedDigest; findings: Finding[]
   const { checked } = input;
   const failed: Array<{ kind: PulseHoldReason; counts: FlagCounts }> = [];
   if (!checked.digest) failed.push({ kind: "no_digest", counts: {} });
-  else if (checked.held) failed.push({ kind: "digest_held", counts: { masks: checked.masks, ceiling: HELD_FOR_US_MASKS, unmatched: checked.unmatched, unmarked: checked.unmarked } });
+  else if (checked.held) failed.push({ kind: "digest_held", counts: digestHeldCounts(checked) });
   if (input.readsLost) failed.push({ kind: "reads_lost", counts: { lost: input.readsLost.lost, notMeasurable: unansweredRules(input.findings), ...(checked.digest ? { unmatched: checked.unmatched, unmarked: checked.unmarked } : {}) } });
   const unmeasured = unmeasuredRules(input.findings);
   if (unmeasured.notMeasurable * 2 > unmeasured.rules) failed.push({ kind: "mostly_unmeasured", counts: unmeasured });

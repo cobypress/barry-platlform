@@ -11,7 +11,6 @@ import { buildReport, type ReportInput } from "../../narrative/sections.ts";
 import { metricSource } from "../../narrative/prompt.ts";
 import { renderRawNotes } from "../../notes/raw-notes.ts";
 import { renderRawNotesDocx } from "../../render/raw-notes-docx.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { compareWithBaseline, type ProgressSide } from "../../progress/compare.ts";
 import { overallScore, scoreDomains } from "../scoring.ts";
 import { surveyMetrics, SURVEY } from "../../survey/summary.ts";
@@ -19,6 +18,7 @@ import { syntheticSurvey } from "../../testing/survey.ts";
 import { runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers, loadCalibration } from "../../testing/replay.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // A lead's first response and the team survey's three hours a week are typed
 // hours (DECISIONS.md 853, step 2): their raw notes say "hours", the number
@@ -33,7 +33,7 @@ const HOURS = [LEAD, ...SURVEY_HOURS];
 const MADE_AT = "2026-11-25T09:00:00.000Z";
 
 const { dir } = await runFromRecording({ answers: loadAnswers() });
-const loaded = loadRun(dir);
+const loaded = loadWithStrict(dir);
 const input: ReportInput = { ...loaded.input, survey: syntheticSurvey(12) };
 const report = buildReport(input);
 const byId = new Map(report.metrics.map((m) => [m.id, m]));
@@ -122,8 +122,8 @@ describe("every place their values print, with the unit once", () => {
       assert.equal("average" in m, false, `${id}: the survey keeps no average (DECISIONS.md 855)`);
     }
     const auto = await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() });
-    const autoRun = loadRun(auto.dir);
-    const checked = checkedDigest({ input: autoRun.input, pseudonyms: autoRun.pseudonyms, inventory: null, madeAt: MADE_AT });
+    const autoRun = loadWithStrict(auto.dir);
+    const checked = checkedDigest({ input: autoRun.input, pseudonyms: autoRun.pseudonyms, inventory: null, madeAt: MADE_AT, ...autoRun.strict });
     assert.equal(checked.held, null);
     assert.equal(checked.unmatched, 0);
     const autoLead = checked.digest!.metrics.find((m) => m.id === LEAD)!;

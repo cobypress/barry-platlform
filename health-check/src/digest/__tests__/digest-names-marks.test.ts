@@ -8,12 +8,12 @@ import { buildReport, type BuiltReport, type ReportInput } from "../../narrative
 import { DOMAIN_LABELS, teamLevelSteps } from "../../narrative/select.ts";
 import { findNames } from "../../privacy/names.ts";
 import { Pseudonymiser } from "../../privacy/pseudonymiser.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { NAMED_PEOPLE_SENTENCE, RunDigest } from "../../schemas/digest.ts";
 import type { Calibration } from "../../schemas/index.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { analyseExtracts, clone, loadExtracts, runFromRecording } from "../../testing/harness.ts";
 import { deals, orgWith, SKIPS, USUAL } from "./paths-orgs.ts";
+import { loadWithStrict, strictOfAnalysis } from "../../testing/strict-folder.ts";
 
 // DECISIONS.md 822: a user's name no longer holds an automatic run or blanks our
 // own sentences by accident, and the guard still never serves a person's name.
@@ -39,7 +39,7 @@ type Plant = {
 type Scenario = { checked: CheckedDigest; report: BuiltReport; input: ReportInput };
 
 function scenario(p: Plant): Scenario {
-  const loaded = loadRun(made.dir);
+  const loaded = loadWithStrict(made.dir);
   let changed = clone(extracts);
   let cal: Calibration = clone(calibration);
   for (const [from, to] of p.replace ?? []) {
@@ -62,7 +62,7 @@ function scenario(p: Plant): Scenario {
   const a = analyseExtracts(changed, { calibration: cal, markPeriods: true });
   const scores = scoreDomains(loaded.input.run.modules, a.findings, loaded.input.run.ruleSetVersion);
   const input = { ...loaded.input, calibration: cal, findings: a.findings, metrics: a.metrics, scores };
-  const checked = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: NOW });
+  const checked = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: NOW, ...strictOfAnalysis(a) });
   return { checked, report: buildReport(input), input };
 }
 
@@ -145,11 +145,11 @@ describe("rule 2: a text that is wholly ours is not put through the name guard",
 // insights, and one with too few for any, so the paths block's every text is there; and the synthetic
 // run's with the texts only some runs have put in (an edition note, the overall score's reason, the
 // plan's hours note, a currency note), each then replaced by the planted name, so only its place matters.
-const withPaths = loadRun((await orgWith([...deals(60, USUAL, 30, 60), ...deals(30, SKIPS, 25, 60)])).dir);
-const thin = loadRun((await orgWith(deals(1, USUAL, 1, 60))).dir);
+const withPaths = loadWithStrict((await orgWith([...deals(60, USUAL, 30, 60), ...deals(30, SKIPS, 25, 60)])).dir);
+const thin = loadWithStrict((await orgWith(deals(1, USUAL, 1, 60))).dir);
 // The synthetic org's automatic run, whose stage probability block names a stage (DECISIONS.md 845), so its every text is there too.
-const probability = loadRun((await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
-const digestOf = (l: ReturnType<typeof loadRun>): { digest: RunDigest; report: BuiltReport } => ({ digest: checkedDigest({ input: l.input, pseudonyms: l.pseudonyms, inventory: null, madeAt: NOW }).digest!, report: buildReport(l.input) });
+const probability = loadWithStrict((await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
+const digestOf = (l: ReturnType<typeof loadWithStrict>): { digest: RunDigest; report: BuiltReport } => ({ digest: checkedDigest({ input: l.input, pseudonyms: l.pseudonyms, inventory: null, madeAt: NOW, ...l.strict }).digest!, report: buildReport(l.input) });
 const shaped = ((): RunDigest => {
   const d = structuredClone(base.checked.digest!);
   // Each stand-in marked, so the only unmarked text in a test is the one it plants.
@@ -188,7 +188,7 @@ describe("rule 3: the guard's own sentence is ours wherever it lands", () => {
     reached.push(path);
     const { digest: d, report, t } = source as { digest: RunDigest; report: BuiltReport; t: DigestText };
     test(`done when 4: ${path} filled by the guard is marked, never counted unmarked or withheld`, () => {
-      const ps = loadRun(made.dir).pseudonyms;
+      const ps = loadWithStrict(made.dir).pseudonyms;
       ps.label("user", "005000000000950AAA", "Jane Doe", []);
       // The sets the release checks readiness and the paths against, so only the planted text can be withheld.
       const set = digestDataset(report, ps);

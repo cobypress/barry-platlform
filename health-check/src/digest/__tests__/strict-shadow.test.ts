@@ -13,12 +13,12 @@ import { scopeDataset } from "../../numbercheck/index.ts";
 import type { Finding } from "../../schemas/index.ts";
 import { keepStrictShadow, namedValuesOf } from "../../worker/run-job.ts";
 import { END_OF_SUPPORT, SUPPORT_ENDED_ON } from "../../domains/automation/notes.ts";
-import { automatic, base, MADE_AT } from "./readiness-scenarios.ts";
+import { automatic, base, folderStrict, MADE_AT } from "./readiness-scenarios.ts";
 
-// The strict per-finding check, in shadow (DECISIONS.md 768, KAN-102): each
-// finding's figures trace to its own computed values alone, never to its own
-// prose or another finding's; and the shadow changes nothing a run serves,
-// stores or decides, even when it fails.
+// The strict per-finding trace (DECISIONS.md 768, 909, KAN-102): each finding's
+// figures trace to its own computed values alone, never to its own prose or
+// another finding's. Since 909 a figure it can't trace holds the check, as a
+// trace that fails does; it still masks nothing and changes nothing served.
 
 const PLANTED = "We counted 4,321 widgets.";
 const issues = base.findings.filter((f) => f.status === "issue" && f.orgWords?.summary);
@@ -38,8 +38,10 @@ function summaryUntraced(input: ReportInput, id: string, named = {}, field: "sum
   return strictUntraced(t.text, digest.findings[at]!.orgWords![field]!.orgWords, scopeDataset(strict, strictScope(digest, report, t)!)).unmatched;
 }
 
-const check = (input: ReportInput, more: Partial<Parameters<typeof checkedDigest>[0]> = {}): CheckedDigest => checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, ...more });
+const check = (input: ReportInput, more: Partial<Parameters<typeof checkedDigest>[0]> = {}): CheckedDigest => checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, ...folderStrict, ...more });
 const served = ({ strictShadow: _s, ...rest }: CheckedDigest) => rest;
+/** What is served and counted, without the hold and the strict trace's own two counts: what the trace may never change (909). */
+const unheld = ({ strictShadow: _s, held: _h, strict: _t, strictFailed: _f, ...rest }: CheckedDigest) => rest;
 
 describe("the strict check traces a finding's figures to its own computed values alone", () => {
   test("a figure the finding's own prose writes, and no computed value holds, is untraced, though today's check traces it", () => {
@@ -232,7 +234,7 @@ describe("named values", () => {
   });
 });
 
-describe("the shadow changes nothing a run serves, stores or decides", () => {
+describe("the strict trace holds the check, and changes nothing served (DECISIONS.md 909; before it, \"the shadow changes nothing a run serves, stores or decides\")", () => {
   const input = inputWith((f) => (f.id === first.id ? withSummary(f, PLANTED) : f));
   const real = check(input);
 
@@ -243,17 +245,25 @@ describe("the shadow changes nothing a run serves, stores or decides", () => {
     assert.ok(shadow.untraced > 0 && shadow.byKind.summary!.untraced > 0);
   });
 
-  test("the digest, masks, unmatched, unmarked, withheld and hold are those of a run with no shadow at all", () => {
+  test("the digest, masks, unmatched, unmarked and withheld are those of a run with no trace at all; only the hold and its two counts follow the trace", () => {
     const none = check(input, { strict: () => ({ version: 1, checked: 0, untraced: 0, byKind: {}, figures: [] }) });
     const loud = check(input, { strict: () => ({ version: 1, checked: 9999, untraced: 9999, byKind: { summary: { checked: 9999, untraced: 9999 } }, figures: [] }) });
-    assert.deepEqual(served(real), served(none));
-    assert.deepEqual(served(loud), served(none));
+    // Before 909 these were equal whole, the hold included (null). Now the planted figure holds the run.
+    assert.deepEqual(unheld(real), unheld(none));
+    assert.deepEqual(unheld(loud), unheld(none));
+    assert.deepEqual([none.held, none.strict, none.strictFailed], [null, 0, 0]);
+    assert.deepEqual([real.held, real.strict, real.strictFailed], ["digest_held", 1, 0]);
+    assert.deepEqual([loud.held, loud.strict, loud.strictFailed], ["digest_held", 9999, 0]);
+    // Readiness and the path insights never hold, however many (742, 758).
+    const apart = check(input, { strict: () => ({ version: 1, checked: 20, untraced: 20, byKind: { readiness: { checked: 10, untraced: 10 }, paths: { checked: 10, untraced: 10 } }, figures: [] }) });
+    assert.deepEqual([apart.held, apart.strict], [null, 0]);
+    assert.deepEqual(unheld(apart), unheld(none));
   });
 
-  test("a shadow that reaches into the digest it is given can't change the one served", () => {
+  test("a trace that reaches into the digest it is given can't change the one served", () => {
     const meddling = check(input, {
-      strict: (digest, report, set, named) => {
-        const out = strictShadow(digest, report, set, named);
+      strict: (digest, report, set, named, b, n, nf) => {
+        const out = strictShadow(digest, report, set, named, b, n, nf);
         for (const f of digest.findings) f.summary = "(detail withheld)";
         return out;
       },
@@ -263,8 +273,8 @@ describe("the shadow changes nothing a run serves, stores or decides", () => {
 
   test("nor the report or the figure set it is given", () => {
     const meddling = check(input, {
-      strict: (digest, report, set, named) => {
-        const out = strictShadow(digest, report, set, named);
+      strict: (digest, report, set, named, b, n, nf) => {
+        const out = strictShadow(digest, report, set, named, b, n, nf);
         report.teamFindings.length = 0;
         report.metrics.length = 0;
         set.figures.length = 0;
@@ -275,23 +285,29 @@ describe("the shadow changes nothing a run serves, stores or decides", () => {
     assert.deepEqual(served(meddling), served(real));
   });
 
-  test("a shadow past its budget gives up with \"timeout\" inside its loop, and costs the run nothing", () => {
+  test("a trace past its budget gives up with \"timeout\" inside its loop, and holds the check: strictFailed 1, nothing else changed", () => {
     const report = buildReport(input);
     const digest = buildDigest({ report, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT });
     let t = 0;
     assert.throws(() => strictShadow(digest, report, digestDataset(report, automatic.pseudonyms), {}, 5, () => (t += 1)), ShadowTimeout);
-    const slow = check(input, { strict: (d, r, s, n) => strictShadow(d, r, s, n, 0, () => (t += 1)) });
+    // On a clean input too: unproven is not shown. Before 909 it was released as without the trace.
+    const clean = check(base);
+    assert.equal(clean.held, null);
+    const slow = check(base, { strict: (d, r, s, n) => strictShadow(d, r, s, n, 0, () => (t += 1)) });
     assert.deepEqual(slow.strictShadow, { ok: false, failed: "timeout" });
-    assert.deepEqual(served(slow), served(real));
+    assert.deepEqual([slow.held, slow.strict, slow.strictFailed], ["digest_held", 0, 1]);
+    assert.deepEqual(unheld(slow), unheld(clean));
   });
 
-  test("a shadow that throws costs the run nothing: the same result, and the failure by its name", () => {
-    const failing = check(input, {
+  test("a trace that throws holds the check: the failure by its name, strictFailed 1, nothing else changed", () => {
+    const clean = check(base);
+    const failing = check(base, {
       strict: () => {
         throw new RangeError("planted failure naming Acme Ltd");
       },
     });
-    assert.deepEqual(served(failing), served(real));
+    assert.deepEqual(unheld(failing), unheld(clean));
+    assert.deepEqual([failing.held, failing.strict, failing.strictFailed], ["digest_held", 0, 1]);
     assert.deepEqual(failing.strictShadow, { ok: false, failed: "RangeError" });
   });
 
@@ -300,7 +316,8 @@ describe("the shadow changes nothing a run serves, stores or decides", () => {
     const lines: string[] = [];
     keepStrictShadow(dir, "hc-run", real.strictShadow, (l) => lines.push(l), { masks: real.masks, held: real.held });
     assert.equal(lines.length, 2);
-    assert.match(lines[0]!, /^Run hc-run: strict trace would mask \d+ of \d+ figures .*; current check masks \d+; would hold: (?:yes|no)\.$/);
+    // Before 909: "strict trace would mask N of M figures (...); current check masks N; would hold: yes|no."
+    assert.match(lines[0]!, /^Run hc-run: Strict trace: \d+ of \d+ figures untraced .*; held: yes\.$/);
     assert.match(lines[1]!, /^Run hc-run: strict trace untraced by rule: /);
     assert.doesNotMatch(lines.join("\n"), /4,321/);
     lines.length = 1;
@@ -308,7 +325,7 @@ describe("the shadow changes nothing a run serves, stores or decides", () => {
     assert.ok(kept.figures.some((f) => f.figure === "4,321"));
     keepStrictShadow(dir, "hc-run", { ok: false, failed: "RangeError" }, (l) => lines.push(l));
     assert.equal(lines.length, 2);
-    assert.equal(lines[1], "Run hc-run: the strict check (shadow) couldn't be worked out (RangeError), and the run went on without it.");
+    assert.equal(lines[1], "Run hc-run: Strict trace: couldn't be worked out (RangeError); held: yes.");
     assert.equal(existsSync(join(dir, STRICT_SHADOW_FILE)), false);
     // A file kept by an earlier delivery goes when this one's can't be written.
     writeFileSync(join(dir, STRICT_SHADOW_FILE), "{}");
@@ -329,7 +346,7 @@ describe("the shadow changes nothing a run serves, stores or decides", () => {
     assert.ok(shadow.figures.some((f) => f.figure === "9,876"));
     // And an owner that isn't one of our ids, as if one slipped through: counted, never named.
     const lines = shadowLines("hc-run", { ...shadow, figures: [...shadow.figures, { ruleId: "Acme Holdings 4,321", kind: "summary", figure: "1" }] }, { masks: checked.masks, held: checked.held });
-    const idsAndCounts = /^Run hc-run: (?:strict trace would mask \d+ of \d+ figures(?: \((?:[a-zA-Z]+ \d+)(?:, [a-zA-Z]+ \d+)*\))?; current check masks \d+; would hold: (?:yes|no)|strict trace untraced by rule: (?:[a-z0-9._:#-]+ \d+)(?:, [a-z0-9._:#-]+ \d+)*)\.$/;
+    const idsAndCounts = /^Run hc-run: (?:Strict trace: \d+ of \d+ figures untraced(?: \((?:[a-zA-Z]+ \d+)(?:, [a-zA-Z]+ \d+)*\))?; held: (?:yes|no)|strict trace untraced by rule: (?:[a-z0-9._:#-]+ \d+)(?:, [a-z0-9._:#-]+ \d+)*)\.$/;
     for (const line of lines) {
       assert.match(line, idsAndCounts, line);
       assert.doesNotMatch(line, /Acme|Holdings|Stage9|4,321|9,876|of 12/);
@@ -341,8 +358,9 @@ describe("the shadow changes nothing a run serves, stores or decides", () => {
     const folded = ranked.length + 1 > 100 ? ranked.slice(99).reduce((n, x) => n + x, 0) : 0;
     assert.match(lines[1]!, new RegExp(`\\bother ${1 + folded}\\b`));
     assert.ok(lines[1]!.split(", ").length <= 100);
-    // Past the ceiling, were strict enforced, the run would be held.
-    assert.match(shadowLines("hc-run", { ...shadow, untraced: 11, byKind: { summary: { checked: 11, untraced: 11 } } }, { masks: 0, held: null })[0]!, /would hold: yes\.$/);
+    // One figure in a counted kind holds (909; before, only past the masks' ceiling); readiness and paths alone never do.
+    assert.match(shadowLines("hc-run", { ...shadow, untraced: 1, byKind: { summary: { checked: 1, untraced: 1 } } }, { masks: 0, held: null })[0]!, /held: yes\.$/);
+    assert.match(shadowLines("hc-run", { ...shadow, untraced: 2, byKind: { readiness: { checked: 1, untraced: 1 }, paths: { checked: 1, untraced: 1 } } }, { masks: 0, held: null })[0]!, /held: no\.$/);
   });
 
   test("an email, a link, a record id or a word with digits is recorded as \"(identifier)\", by its kind, never as written", () => {

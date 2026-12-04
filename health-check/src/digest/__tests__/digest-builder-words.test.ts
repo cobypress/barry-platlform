@@ -8,11 +8,12 @@ import { engineOwn } from "../../engine/automatic-words.ts";
 import { UNSCORED_RULES } from "../../domains/scoring.ts";
 import { OBJECT_INVENTORY } from "../../domains/configuration/inventory.ts";
 import type { ReportInput } from "../../narrative/sections.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { refusalSentence } from "../../salesforce/refusal-words.ts";
 import type { Finding, Metric } from "../../schemas/index.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { analyseExtracts, clone, loadExtracts, runFromRecording } from "../../testing/harness.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
+import { textSha256 } from "../../engine/org-words.ts";
 
 // The sentences the digest's builder writes itself, and the metric texts a rule
 // puts a count into, marked on an automatic run (DECISIONS.md 739). A real
@@ -23,19 +24,26 @@ import { analyseExtracts, clone, loadExtracts, runFromRecording } from "../../te
 
 const calibration = await automaticSyntheticCalibration();
 const made = await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() });
-const loaded = loadRun(made.dir);
-const check = (input: ReportInput) => checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: "2026-11-25T09:00:00.000Z" });
+const loaded = loadWithStrict(made.dir);
+// A finding put in beside the run's has the named values of the one it is made from, as the analysis would have named them (909).
+const check = (input: ReportInput, alsoNamed: Record<string, string> = {}) => {
+  const named = { ...loaded.strict.named, ...Object.fromEntries(Object.entries(alsoNamed).map(([id, from]) => [id, loaded.strict.named[from] ?? {}])) };
+  return checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: "2026-11-25T09:00:00.000Z", named, notFigures: loaded.strict.notFigures });
+};
 
 describe("the plan's hours note on an automatic run (DECISIONS.md 739)", () => {
   /** The synthetic org's findings with a code checker issue in the plan, as a real org with Apex has. */
+  const like = loaded.input.findings.find((f) => f.status === "issue" && f.effortHours)!;
   const withCodeChecker = (): ReportInput => {
-    const like = loaded.input.findings.find((f) => f.status === "issue" && f.effortHours)!;
-    const lint: Finding = { ...like, id: "f-00000000c0de", ruleId: [...UNSCORED_RULES][0]! };
+    // The hours' basis borrowed would be the other rule's, its counts from that rule's fix, which the strict trace reads
+    // by rule (909): a basis with no count stands in, marked as made, as nothing here is about it.
+    const basis = "The fix table's steps for this check.";
+    const lint: Finding = { ...like, id: "f-00000000c0de", ruleId: [...UNSCORED_RULES][0]!, effortHours: { ...like.effortHours!, basis }, orgWords: { ...like.orgWords, hoursBasis: { spans: [], textSha256: textSha256(basis) } } };
     return { ...loaded.input, findings: [...loaded.input.findings, lint] };
   };
 
   test("is served marked as ours, and the run is released, not held", () => {
-    const c = check(withCodeChecker());
+    const c = check(withCodeChecker(), { "f-00000000c0de": like.id });
     assert.equal(c.digest!.plan.hoursTotal?.note, PLAN_HOURS_APART);
     assert.deepEqual(c.digest!.plan.hoursTotal?.orgWords?.note, { orgWordsMarked: true, orgWords: [] });
     for (const t of digestTextsAt(c.digest!)) assert.ok(marksOf(c.digest!, t), t.path);

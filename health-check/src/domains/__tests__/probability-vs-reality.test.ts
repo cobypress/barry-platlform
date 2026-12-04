@@ -33,6 +33,7 @@ import { renderRawNotesDocx } from "../../render/raw-notes-docx.ts";
 import { strFromU8, unzipSync } from "fflate";
 import { dirname, join } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // Each open stage's probability in Salesforce against how often the closed
 // deals that reached it were won (DECISIONS.md 706), on deal histories built
@@ -726,7 +727,7 @@ const MADE_AT = "2026-11-24T09:00:00.000Z";
 describe("the synthetic org keeps the comparison in its files and serves none of it yet (decision 706)", async () => {
   const automatic = await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() });
 
-  type Loaded = ReturnType<typeof loadRun>;
+  type Loaded = ReturnType<typeof loadWithStrict>;
   /**
    * The checked digest as a string: whole, or for a digest checked by code apart
    * from its probability block (DECISIONS.md 845, 848, 849). Its strict shadow is
@@ -753,7 +754,8 @@ describe("the synthetic org keeps the comparison in its files and serves none of
       }
       return full;
     };
-    const result = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT, strict });
+    // The run folder's named values, as the worker gives them: the strict trace holds a check now (909).
+    const result = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT, strict, ...loaded.strict });
     if (!apart) return JSON.stringify(result);
     const { digest, probabilityWithheld: _w, strictShadow: shadow, ...counts } = result;
     const { probability: _p, ...others } = digest ?? {};
@@ -761,7 +763,7 @@ describe("the synthetic org keeps the comparison in its files and serves none of
   };
 
   test("the trap is caught, and only the trap: Negotiation, set to 90%", () => {
-    const loaded = loadRun(dir);
+    const loaded = loadWithStrict(dir);
     const ours = loaded.input.findings.filter((f) => f.ruleId === PROBABILITY_RULE);
     assert.equal(ours.length, 1);
     console.log(`synthetic org: ${ours.map((f) => `${f.status}: ${f.title} / ${f.summary}`).join(" | ")}`);
@@ -778,7 +780,7 @@ describe("the synthetic org keeps the comparison in its files and serves none of
 
   test("the digest of a consultant-led run and its ungated pulse is byte for byte the one without it, and an automatic run's and its gated pulse's are apart from their probability block", () => {
     for (const runDir of [dir, automatic.dir]) {
-      const loaded = loadRun(runDir);
+      const loaded = loadWithStrict(runDir);
       for (const input of [loaded.input, { ...loaded.input, run: { ...loaded.input.run, product: "pulse" as const } }]) {
         // A digest checked by code, the automatic run's and its gated pulse's, serves the comparison in its own probability block (DECISIONS.md 845, 848); everything else is unchanged.
         const apart = runDir === automatic.dir;
@@ -792,7 +794,7 @@ describe("the synthetic org keeps the comparison in its files and serves none of
   });
 
   test("apart from its probability block, anything else changed in an automatic run's digest or its shadow is caught", () => {
-    const loaded = loadRun(automatic.dir);
+    const loaded = loadWithStrict(automatic.dir);
     const without = checkedApart(withoutOurs(loaded.input), loaded, true);
     assert.equal(checkedApart(loaded.input, loaded, true), without);
     const other = loaded.input.findings.find((f) => f.ruleId !== PROBABILITY_RULE && f.status === "issue")!;
@@ -810,7 +812,7 @@ describe("the synthetic org keeps the comparison in its files and serves none of
       return [...xml.matchAll(/<w:p[ >].*?<\/w:p>/gs)].map((m) => [...m[0].matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map((t) => t[1]).join(""));
     };
     for (const [runDir, lines] of [[dir, 4], [automatic.dir, 3]] as const) {
-      const loaded = loadRun(runDir);
+      const loaded = loadWithStrict(runDir);
       // As the run's files would have been before 706: our rows out, and the stage read as it was.
       const before = JSON.parse(JSON.stringify(withoutOurs(loaded.input)).replaceAll(ENGINE_STAGES_SOQL, STAGES_SOQL)) as typeof loaded.input;
       const [now, then] = [await paragraphs(loaded.input, loaded.pseudonyms), await paragraphs(before, loaded.pseudonyms)];
@@ -822,13 +824,13 @@ describe("the synthetic org keeps the comparison in its files and serves none of
   });
 
   test("the automatic run's checked digest is not held", () => {
-    const loaded = loadRun(automatic.dir);
-    assert.equal(checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT }).held, null);
+    const loaded = loadWithStrict(automatic.dir);
+    assert.equal(checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT, ...loaded.strict }).held, null);
   });
 
   test("a consultant-led and an automatic run's documents leave it out, and are byte for byte what they'd be without it", () => {
     for (const runDir of [dir, automatic.dir]) {
-      const loaded = loadRun(runDir);
+      const loaded = loadWithStrict(runDir);
       const [withIt, without] = [buildReport(loaded.input), buildReport(withoutOurs(loaded.input))];
       assert.ok(loaded.input.findings.some((f) => f.ruleId === PROBABILITY_RULE) && loaded.input.metrics.some((m) => m.id === PROBABILITY_METRIC));
       assert.ok(!withIt.teamFindings.some((f) => f.ruleId === PROBABILITY_RULE) && !withIt.metrics.some((m) => m.id === PROBABILITY_METRIC));

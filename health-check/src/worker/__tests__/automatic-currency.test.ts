@@ -16,7 +16,7 @@ import { said } from "../../engine/org-words.ts";
 import { moneySaid } from "../../engine/said-forms.ts";
 import { fullReportHtml } from "../../render/full-report.ts";
 import { onePagerHtml } from "../../render/one-pager.ts";
-import { loadRun } from "../../render/render-run.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 import { Calibration, type Finding } from "../../schemas/index.ts";
 import { checkNumbers, type FigureSet } from "../../numbercheck/index.ts";
 import { AutomaticReplay, stagesOf } from "../../testing/automatic.ts";
@@ -37,7 +37,7 @@ const calibrate = (currency: Parameters<typeof automaticCalibration>[1]["currenc
 };
 const run = async (calibration: Calibration) => {
   const { dir } = await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() });
-  return { ...loadRun(dir), dir };
+  return { ...loadWithStrict(dir), dir };
 };
 
 const read = await run(calibrate("GBP"));
@@ -46,12 +46,12 @@ const unread = await run(calibrate(null));
 const NOTE = CURRENCY_NOT_NAMED;
 const NOTE_HTML = escapeXml(NOTE);
 const MADE = "2026-11-24T09:00:00.000Z";
-type Loaded = Pick<typeof read, "input" | "pseudonyms">;
+type Loaded = Pick<typeof read, "input" | "pseudonyms" | "strict">;
 
 /** Every text a run serves the customer, by where it is: never a currency's code, the codes kept in structural fields apart. */
 function served(loaded: Loaded): Array<[string, string]> {
   const report = buildReport(loaded.input);
-  const digest = checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE }).digest!;
+  const digest = checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE, ...loaded.strict }).digest!;
   // Codes held to their shape, never printed as text: a value's unit, the model's currency, the locale's suggestion (the console's contract).
   const STRUCTURAL = new Set(["unit", "currency", "currencySuggested"]);
   const walk = (v: unknown, path: string): Array<[string, string]> =>
@@ -155,7 +155,7 @@ describe("an automatic run on a single-currency org: amounts shown, no currency 
   });
 
   test("released, with the line and the locale's suggestion in the digest, each marked", () => {
-    const checked = checkedDigest({ input: single.input, pseudonyms: single.pseudonyms, inventory: null, madeAt: MADE });
+    const checked = checkedDigest({ input: single.input, pseudonyms: single.pseudonyms, inventory: null, madeAt: MADE, ...single.strict });
     assert.equal(checked.held, null);
     const value = checked.digest!.value;
     assert.equal(value.currency, NO_CURRENCY);
@@ -289,7 +289,7 @@ describe("the currency line, said once where it belongs (DECISIONS.md 700, fix r
 
   test("in the synthetic single-currency run: never in a finding, once as the digest's note, once per money metric, once per page and section with an amount", () => {
     const report = buildReport(single.input);
-    const digest = checkedDigest({ input: single.input, pseudonyms: single.pseudonyms, inventory: null, madeAt: MADE }).digest!;
+    const digest = checkedDigest({ input: single.input, pseudonyms: single.pseudonyms, inventory: null, madeAt: MADE, ...single.strict }).digest!;
     const flagged = single.input.findings.filter((f) => f.amountsUnnamed);
     // 17 since the closed stages are read from their names (DECISIONS.md 781): three more checks are measured and sized.
     assert.equal(flagged.length, 17);

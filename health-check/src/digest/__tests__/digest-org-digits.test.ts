@@ -6,10 +6,10 @@ import { buildReport, type BuiltReport, type ReportInput } from "../../narrative
 import { buildDataset, checkNumbers, extractFigures } from "../../numbercheck/index.ts";
 import { inOrgWords } from "../../numbercheck/extract.ts";
 import { orgFree } from "../../numbercheck/dataset.ts";
-import { loadRun } from "../../render/render-run.ts";
 import type { Finding } from "../../schemas/index.ts";
-import { automatic, base, MADE_AT } from "./readiness-scenarios.ts";
+import { automatic, base, folderStrict, MADE_AT } from "./readiness-scenarios.ts";
 import { deals, orgWith, SKIPS, USUAL } from "./paths-orgs.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // Digits in words the org chose never make a number in our words count as
 // traced in the digest (DECISIONS.md 764). A stage named "987654" put 987654
@@ -19,7 +19,7 @@ import { deals, orgWith, SKIPS, USUAL } from "./paths-orgs.ts";
 // checked, and the set holds nothing read from the org's words.
 
 const check = (input: ReportInput, build?: (i: ReportInput) => BuiltReport): CheckedDigest =>
-  checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, ...(build ? { build } : {}) });
+  checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, ...(build ? { build } : {}), ...folderStrict });
 
 /** Appends org words to a finding's sentence, marked as the org's, the marks made again for the new text. */
 function withOrgWords(f: Finding, key: "summary", words: string, at: "end" | { after: string } = "end"): Finding {
@@ -142,12 +142,12 @@ describe("digits in the org's words, on the synthetic org's automatic run", () =
 
 describe("digits in a stage's name, through the real analysis (paths-orgs.ts)", async () => {
   const skip = [...deals(60, USUAL, 30, 60), ...deals(30, SKIPS, 25, 60)];
-  const plain = loadRun((await orgWith(skip)).dir);
-  const planted = loadRun((await orgWith(skip, { stages: { Discovery: "987654" } })).dir);
+  const plain = loadWithStrict((await orgWith(skip)).dir);
+  const planted = loadWithStrict((await orgWith(skip, { stages: { Discovery: "987654" } })).dir);
   // The insight's own counts: 30 skipped Discovery, of 90 considered.
-  const thirty = loadRun((await orgWith(skip, { stages: { Discovery: "30" } })).dir);
-  const ninety = loadRun((await orgWith(skip, { stages: { Discovery: "Stage 90" } })).dir);
-  const run = (l: typeof plain, input = l.input, build?: (i: ReportInput) => BuiltReport) => checkedDigest({ input, pseudonyms: l.pseudonyms, inventory: null, madeAt: MADE_AT, ...(build ? { build } : {}) });
+  const thirty = loadWithStrict((await orgWith(skip, { stages: { Discovery: "30" } })).dir);
+  const ninety = loadWithStrict((await orgWith(skip, { stages: { Discovery: "Stage 90" } })).dir);
+  const run = (l: typeof plain, input = l.input, build?: (i: ReportInput) => BuiltReport) => checkedDigest({ input, pseudonyms: l.pseudonyms, inventory: null, madeAt: MADE_AT, ...(build ? { build } : {}), ...l.strict });
   const counts = (c: CheckedDigest) => [c.held, c.masks, c.unmatched, c.unmarked, c.pathsWithheld];
 
   test("a stage named 987654, 30 or Stage 90 is released as the plain org is, with the same counts", () => {

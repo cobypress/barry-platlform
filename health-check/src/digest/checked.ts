@@ -13,7 +13,7 @@ import { PATHS_CODE_PATHS } from "./paths.ts";
 import { leftOut, PROBABILITY_CODE_PATHS, type ProbabilitySteps } from "./probability.ts";
 import { spansIfCurrent, type MarkedSentence } from "../engine/org-words.ts";
 import type { NamedValues, NotFigures } from "../engine/named.ts";
-import { strictShadow, type StrictShadow } from "./strict.ts";
+import { strictCounted, strictShadow, type StrictShadow } from "./strict.ts";
 import { buildNamedWording, type NamedOutcome } from "./named.ts";
 
 // An automatic run's digest, checked before the run is released (DECISIONS.md
@@ -25,7 +25,12 @@ import { buildNamedWording, type NamedOutcome } from "./named.ts";
 // the digest made again from the masked data; and every sentence a finding
 // serves carries its org-word marks (655), so the portal can set the customer's
 // words apart from ours. Past the held-for-us ceiling, with a figure still
-// untraced, or with a sentence unmarked, the digest is held for a person.
+// untraced, or with a sentence unmarked, the digest is held for a person. A
+// finding's title and a metric's label are never masked (DECISIONS.md 909): a
+// figure there that doesn't trace stays as written, is counted unmatched, and
+// holds. And the strict trace (strict.ts) holds it too, masking nothing, when a
+// figure in any kind but readiness and paths doesn't trace to its own finding's
+// or metric's computed values, or when the trace fails or runs out of time (909).
 
 /** Why a checked digest can't be released. The console's HealthCheckRun."heldReason" words (migration 20261211). */
 export type DigestHold = "no_digest" | "digest_held";
@@ -61,11 +66,19 @@ export type CheckedDigest = {
    */
   probabilityWithheld?: number;
   /**
-   * What the strict per-finding check would have masked (DECISIONS.md 768), counted
-   * on the digest as first made and never applied: no mask, count or hold reads it.
-   * For the worker to log as counts and keep in the run folder's strict-shadow.json,
-   * never in the digest or a stored row. `failed` with the error's name when the
-   * shadow couldn't be worked out, which costs the run nothing. Absent with no digest.
+   * The strict trace's figures that don't trace (DECISIONS.md 768, 909), on the
+   * digest as first made, in every kind but readiness and paths: any holds the
+   * digest (digest_held), and none is masked. 0 with no digest.
+   */
+  strict: number;
+  /** 1 when the strict trace threw or ran past its budget, which holds the digest: unproven is not shown (909). Else 0. */
+  strictFailed: 0 | 1;
+  /**
+   * What the strict trace couldn't trace (DECISIONS.md 768, 909), counted on the
+   * digest as first made and never masked. For the worker to log as counts and keep
+   * in the run folder's strict-shadow.json, never in the digest; `strict` and
+   * `strictFailed` are what the hold reads of it. `failed` with the error's name
+   * when it couldn't be worked out. Absent with no digest.
    */
   strictShadow?: { ok: true; shadow: StrictShadow } | { ok: false; failed: string };
   /**
@@ -86,11 +99,11 @@ export type CheckedDigestFor = {
   madeAt: string;
   /** How a report is built from the data. buildReport unless a test says otherwise. */
   build?: (input: ReportInput) => BuiltReport;
-  /** The run folder's named values (named-values.json), for the strict shadow alone. */
+  /** The run folder's named values (named-values.json), for the strict trace alone. */
   named?: NamedValues;
-  /** The run folder's not-figures (not-figures.json), for the strict shadow alone (DECISIONS.md 773). */
+  /** The run folder's not-figures (not-figures.json), for the strict trace alone (DECISIONS.md 773). */
   notFigures?: NotFigures;
-  /** How the strict shadow is worked out. strictShadow unless a test says otherwise. */
+  /** How the strict trace is worked out. strictShadow unless a test says otherwise. */
   strict?: typeof strictShadow;
   /** How the stage probability block is made and marked (DECISIONS.md 849): the engine's own unless a test says otherwise. */
   probabilitySteps?: ProbabilitySteps;
@@ -514,10 +527,10 @@ function settledProbability(digest: RunDigest, report: BuiltReport, set: FigureS
   }
 }
 
-/** The strict shadow, caught whole: whatever goes wrong in it, the run goes on as it would without it (DECISIONS.md 768). */
+/** The strict trace, caught whole: whatever goes wrong in it is said as `failed`, which holds the digest (DECISIONS.md 768, 909). */
 function shadowOf(strict: typeof strictShadow, digest: RunDigest, report: BuiltReport, set: FigureSet, named: NamedValues, notFigures: NotFigures): NonNullable<CheckedDigest["strictShadow"]> {
   try {
-    // Copies of all it reads, so nothing the shadow does can reach the digest, report or set the run goes on with.
+    // Copies of all it reads, so nothing the trace does can reach the digest, report or set the run goes on with: it masks nothing.
     return { ok: true, shadow: strict(structuredClone(digest), structuredClone(report), structuredClone(set), structuredClone(named), undefined, undefined, structuredClone(notFigures)) };
   } catch (err) {
     // The error's name alone: a message can quote a text.
@@ -526,7 +539,7 @@ function shadowOf(strict: typeof strictShadow, digest: RunDigest, report: BuiltR
 }
 
 export function checkedDigest({ input, pseudonyms, inventory, madeAt, build = buildReport, named = {}, notFigures = {}, strict = strictShadow, wording = false, probabilitySteps }: CheckedDigestFor): CheckedDigest {
-  const none: CheckedDigest = { digest: null, masks: 0, unmatched: 0, unmarked: 0, held: "no_digest", readinessWithheld: 0 };
+  const none: CheckedDigest = { digest: null, masks: 0, unmatched: 0, unmarked: 0, held: "no_digest", readinessWithheld: 0, strict: 0, strictFailed: 0 };
   let report: BuiltReport;
   let digest: RunDigest;
   try {
@@ -537,15 +550,18 @@ export function checkedDigest({ input, pseudonyms, inventory, madeAt, build = bu
   }
   // The set the data as stored gives, so a mask never makes another figure untraceable (682).
   const set = digestDataset(report, pseudonyms);
-  // Counted on the digest as first made, before any mask, and read by nothing below (DECISIONS.md 768).
+  // Counted on the digest as first made, before any mask; only the hold reads it, and it masks nothing (DECISIONS.md 768, 909).
   const shadow = shadowOf(strict, digest, report, set, named, notFigures);
+  const strictCount = shadow.ok ? strictCounted(shadow.shadow) : 0;
+  const strictFailed = shadow.ok ? 0 : 1;
   // Every count reads the digest without AI readiness, so the block can never change one, nor what is masked (742).
   const raws = untraced(counted(digest), set);
   // The report the digest is finally made from, masks in it: the named wording reads its findings as stored (840).
   let final = report;
   if (raws.length > 0) {
     try {
-      const masked = build(maskInput(input, raws).input);
+      // A finding's title and a metric's label are never masked: a figure there stays, untraced, and holds (909).
+      const masked = build(maskInput(input, raws, { keepTitles: true }).input);
       final = masked;
       digest = remarked(digest, buildDigest({ report: masked, pseudonyms, inventory, madeAt, probabilitySteps }), raws);
     } catch {
@@ -567,8 +583,8 @@ export function checkedDigest({ input, pseudonyms, inventory, madeAt, build = bu
   // Each metric left out whole counts as one mask, as each "(detail withheld)" does.
   const masks = masksIn(counted(digest)) + enforced.dropped;
   const unmarked = enforced.unmarked;
-  const held = unmatched > 0 || masks > HELD_FOR_US_MASKS || unmarked > 0 ? "digest_held" : null;
-  return { digest, masks, unmatched, unmarked, held, readinessWithheld: settled.withheld, ...(hadPaths ? { pathsWithheld: paths.withheld } : {}), ...(hadProbability ? { probabilityWithheld: probability.withheld } : {}), strictShadow: shadow, ...(wording ? { named: namedOrNull(final, digest, pseudonyms, set) } : {}) };
+  const held = unmatched > 0 || masks > HELD_FOR_US_MASKS || unmarked > 0 || strictCount > 0 || strictFailed > 0 ? "digest_held" : null;
+  return { digest, masks, unmatched, unmarked, held, readinessWithheld: settled.withheld, strict: strictCount, strictFailed, ...(hadPaths ? { pathsWithheld: paths.withheld } : {}), ...(hadProbability ? { probabilityWithheld: probability.withheld } : {}), strictShadow: shadow, ...(wording ? { named: namedOrNull(final, digest, pseudonyms, set) } : {}) };
 }
 
 /** The named wording of an automatic run or gated pulse, caught whole: whatever goes wrong in it costs the wording only (840). */

@@ -12,6 +12,7 @@ import { loadRun } from "../../render/render-run.ts";
 import type { Finding, Metric } from "../../schemas/index.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { runFromRecording } from "../../testing/harness.ts";
+import { strictFromFolder } from "../../testing/strict-folder.ts";
 
 // The constructed inputs that reach every branch of readinessOf that writes a
 // reason (DECISIONS.md 742), shared by the tests that hold the digest's block to
@@ -20,11 +21,32 @@ import { runFromRecording } from "../../testing/harness.ts";
 
 export const MADE_AT = "2026-11-25T09:00:00.000Z";
 export const calibration = await automaticSyntheticCalibration();
-export const automatic = loadRun((await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
+export const automaticDir = (await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() })).dir;
+export const automatic = loadRun(automaticDir);
 export const base = automatic.input;
+/** The folder's named values and not-figures, as the worker gives the strict trace (DECISIONS.md 909). */
+export const folderStrict = strictFromFolder(automaticDir);
+
+/**
+ * The strict trace's material for a scenario: the folder's, and for each constructed issue (issue() below) what its
+ * rule would name: the values of the finding it was cloned from, and the count its title writes ("12 flows").
+ */
+const clones = new Map<string, { from: string; title: string }>();
+function strictFor(input: ReportInput): typeof folderStrict {
+  const named = { ...folderStrict.named };
+  const notFigures = { ...folderStrict.notFigures };
+  for (const f of input.findings) {
+    const c = clones.get(f.id);
+    if (!c) continue;
+    const count = /^(\d+) /.exec(c.title)?.[1];
+    named[f.id] = { ...(folderStrict.named[c.from] ?? {}), ...(count ? { titleCount: Number(count) } : {}) };
+    if (folderStrict.notFigures[c.from]) notFigures[f.id] = folderStrict.notFigures[c.from]!;
+  }
+  return { named, notFigures };
+}
 
 export const check = (input: ReportInput, pseudonyms: Pseudonymiser = automatic.pseudonyms, build?: (i: ReportInput) => BuiltReport): CheckedDigest =>
-  checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT, ...(build ? { build } : {}) });
+  checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT, ...strictFor(input), ...(build ? { build } : {}) });
 /** The same run checked as if the report had no readiness: what every count must equal. */
 export const withoutReadiness = (input: ReportInput, pseudonyms: Pseudonymiser = automatic.pseudonyms): CheckedDigest =>
   check(input, pseudonyms, (i) => {
@@ -59,10 +81,14 @@ let made = 0;
 export function issue(ruleId: string, domain: string, severity: Finding["severity"], t: Title): Finding {
   const start = t.org ? t.text.indexOf(t.org) : -1;
   const spans = t.org ? [{ start, end: start + t.org.length }] : [];
-  const { title: _t, ...marks } = like.orgWords ?? {};
+  // No hours or fix prompt: those are the fix table's, by rule, and these rules are made up, so the strict trace (909) could trace neither.
+  const { title: _t, hoursBasis: _h, fixPrompt: _p, ...marks } = like.orgWords ?? {};
+  const id = `f-00000000r${String(++made).padStart(3, "0")}`;
+  clones.set(id, { from: like.id, title: t.text });
+  const { effortHours: _e, fixPrompt: _f, ...copy } = structuredClone(like);
   return {
-    ...structuredClone(like),
-    id: `f-00000000r${String(++made).padStart(3, "0")}`,
+    ...copy,
+    id,
     ruleId,
     domain: domain as Finding["domain"],
     severity,

@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { checkedDigest, digestTextsAt, type CheckedDigest } from "../checked.ts";
 import { buildDigest, digestAttribution } from "../build.ts";
 import { buildReport, type BuiltReport, type ReportInput } from "../../narrative/sections.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { DigestAttribution, DIGEST_KEYS, RunDigest } from "../../schemas/digest.ts";
 import type { Finding } from "../../schemas/index.ts";
 import { scoreDomains } from "../../domains/scoring.ts";
@@ -11,14 +10,15 @@ import { runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers } from "../../testing/replay.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { unstorableAt } from "../../worker/inventory.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // The digest's attribution block (DECISIONS.md 865): what moved the score since the baseline, numbers and ids only.
 // It is stored, passes the checked digest and the strict shadow, and holds no automatic run: every count, mask and
 // hold is the same with it as without it.
 
 const MADE_AT = "2026-12-03T09:00:00.000Z";
-const automatic = loadRun((await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
-const consultant = loadRun((await runFromRecording({ answers: loadAnswers() })).dir);
+const automatic = loadWithStrict((await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
+const consultant = loadWithStrict((await runFromRecording({ answers: loadAnswers() })).dir);
 type Loaded = typeof automatic;
 
 const fix = (findings: Finding[], ...rules: string[]): Finding[] => findings.map((f) => (rules.includes(f.ruleId) && f.status === "issue" ? { ...f, status: "passed", value: { kind: "not_sized", reason: "Passed." } } : f));
@@ -43,7 +43,7 @@ const noBlock = (i: ReportInput): BuiltReport => {
   const { attribution: _a, ...progress } = r.progress;
   return { ...r, progress };
 };
-const check = (input: ReportInput, l: Loaded, build?: (i: ReportInput) => BuiltReport): CheckedDigest => checkedDigest({ input, pseudonyms: l.pseudonyms, inventory: null, madeAt: MADE_AT, ...(build ? { build } : {}) });
+const check = (input: ReportInput, l: Loaded, build?: (i: ReportInput) => BuiltReport): CheckedDigest => checkedDigest({ input, pseudonyms: l.pseudonyms, inventory: null, madeAt: MADE_AT, ...(build ? { build } : {}), ...l.strict });
 const keysOf = (value: unknown): string[] =>
   Array.isArray(value) ? value.flatMap(keysOf) : value && typeof value === "object" ? Object.entries(value).flatMap(([k, v]) => [k, ...(k === "alsoFor" ? [] : keysOf(v))]) : [];
 

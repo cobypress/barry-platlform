@@ -678,8 +678,8 @@ async function runLocked(runId: string, deps: WorkerDeps, attempt: Attempt, seen
     // A pulse's digest, from the report its result is made from, with its results (DECISIONS.md 632). A check's waits for its documents.
     // An automatic run's, checked, masked or held, written with its release (DECISIONS.md 693): its portal has nothing else to show.
     // The portal's named wording only with a key to seal it under (DECISIONS.md 840): it never changes the digest or the decision.
-    const { checkedOne, checkedPulse, shadowRecord } = checkedDigests({ runId, dir, reportInput, pseudonyms, inventory, automatic, gatedPulse, wording: Boolean(deps.micrositeKey), now, log });
-    // And its ids and counts on the run's row, for staff (DECISIONS.md 812): after the file, never on a consultant-led run.
+    const { checkedOne, checkedPulse, shadowRecord } = checkedDigests({ runId, dir, reportInput, pseudonyms, inventory, automatic, gatedPulse, wording: Boolean(deps.micrositeKey), now, log, ...(deps.strictTrace ? { strict: deps.strictTrace } : {}) });
+    // And the strict trace's ids and counts on the run's row, for staff (DECISIONS.md 812, 909): after the file, never on a consultant-led run.
     await noteStrictShadow(runId, shadowRecord, deps);
     const digest = input.run.product === "pulse" ? (checkedPulse ? checkedPulse.digest : digestOf(runId, () => buildDigest({ report, pseudonyms, inventory, madeAt: now().toISOString() }), log)) : (checkedOne?.digest ?? null);
     // Sealed here and nowhere else; an ungated pulse's made beside its digest, with marks as its digest has them (840).
@@ -822,9 +822,10 @@ export async function sectionsAfterEngine(o: {
 
 /**
  * An automatic check's digest, and an automatic customer's pulse's, checked
- * (DECISIONS.md 693, 746), with the strict check's shadow kept beside them in
- * the run folder (768). Shared by the worker and `hc run --automatic` (873).
- * Null for each that doesn't apply; never throws for the shadow.
+ * (DECISIONS.md 693, 746), each held by the strict trace as by the loose check
+ * (909), with the strict trace's figures kept beside them in the run folder
+ * (768). Shared by the worker and `hc run --automatic` (873). Null for each that
+ * doesn't apply; never throws for the strict trace.
  */
 export function checkedDigests(o: {
   runId: string;
@@ -838,20 +839,22 @@ export function checkedDigests(o: {
   wording: boolean;
   now: () => Date;
   log: (line: string) => void;
+  /** Tests only: how the strict trace is worked out (checkedDigest's own seam). */
+  strict?: Parameters<typeof checkedDigest>[0]["strict"];
 }): { checkedOne: CheckedDigest | null; checkedPulse: CheckedDigest | null; shadowRecord: StrictShadowAtRun | null } {
-  const { runId, dir, reportInput, pseudonyms, inventory, automatic, gatedPulse, wording, now, log } = o;
+  const { runId, dir, reportInput, pseudonyms, inventory, automatic, gatedPulse, wording, now, log, strict } = o;
   const named = automatic || gatedPulse ? namedValuesOf(dir) : {};
   const notFigures = automatic || gatedPulse ? notFiguresOf(dir) : {};
-  const checkedOne = automatic ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures, wording }) : null;
+  const checkedOne = automatic ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures, wording, ...(strict ? { strict } : {}) }) : null;
   // An automatic customer's pulse: its digest checked, marked and masked as an automatic check's, and released or held by the same checks (746).
-  const checkedPulse = gatedPulse ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures, wording }) : null;
-  // What the strict check would have masked, in shadow (DECISIONS.md 768): counts in the log, the figures in the run folder, nothing else.
+  const checkedPulse = gatedPulse ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures, wording, ...(strict ? { strict } : {}) }) : null;
+  // What the strict trace couldn't trace, and whether it held the check (DECISIONS.md 768, 909): counts in the log, the figures in the run folder.
   const shadowFor = checkedOne ?? checkedPulse;
   const shadowRecord = keepStrictShadow(dir, runId, shadowFor?.strictShadow, log, shadowFor ? { masks: shadowFor.masks, held: shadowFor.held } : undefined, now().toISOString());
   return { checkedOne, checkedPulse, shadowRecord };
 }
 
-/** The run folder's not-figures (DECISIONS.md 773), or none: a missing or unreadable file only makes the shadow count more. */
+/** The run folder's not-figures (DECISIONS.md 773), or none: a missing or unreadable file makes the strict trace count more, and so holds the check rather than shows it (909). */
 export function notFiguresOf(dir: string): NotFigures {
   try {
     const path = join(dir, NOT_FIGURES_FILE);
@@ -864,7 +867,7 @@ export function notFiguresOf(dir: string): NotFigures {
   }
 }
 
-/** The run folder's named values (DECISIONS.md 768), or none: a missing or unreadable file only makes the shadow count more. */
+/** The run folder's named values (DECISIONS.md 768), or none: a missing or unreadable file makes the strict trace count more, and so holds the check rather than shows it (909). */
 export function namedValuesOf(dir: string): NamedValues {
   try {
     const path = join(dir, NAMED_VALUES_FILE);
@@ -877,12 +880,13 @@ export function namedValuesOf(dir: string): NamedValues {
 }
 
 /**
- * The strict shadow's counts as one log line, and its figures in the run folder's
- * strict-shadow.json (DECISIONS.md 768): never the digest, never shown. A shadow
- * that failed is logged once, by the error's name; nothing here can cost the run
- * anything. Gives back the run row's record (812), made from the same summary as
- * the lines: the counts once the lines are said, or the failure's word as the
- * line gives it; null where no shadow was worked out (a consultant-led run).
+ * The strict trace's counts as one log line, and its figures in the run folder's
+ * strict-shadow.json (DECISIONS.md 768, 909): never the digest, never shown. A
+ * trace that failed is logged once, by the error's name, and has held the check
+ * already (checkedDigest); nothing here changes a hold or a release. Gives back
+ * the run row's record (812), made from the same summary as the lines: the
+ * counts once the lines are said, or the failure's word as the line gives it;
+ * null where no trace was worked out (a consultant-led run).
  */
 export function keepStrictShadow(dir: string, runId: string, shadow: CheckedDigest["strictShadow"], log: (line: string) => void, current?: { masks: number; held: string | null }, at: string = new Date().toISOString()): StrictShadowAtRun | null {
   if (!shadow) return null;
@@ -891,7 +895,7 @@ export function keepStrictShadow(dir: string, runId: string, shadow: CheckedDige
     if (!shadow.ok) {
       const failed = shadowFailedWord(shadow.failed);
       record = StrictShadowAtRun.parse({ version: 1, at, failed });
-      log(`Run ${runId}: the strict check (shadow) couldn't be worked out (${failed}), and the run went on without it.`);
+      log(`Run ${runId}: Strict trace: couldn't be worked out (${failed}); held: yes.`);
       rmSync(join(dir, STRICT_SHADOW_FILE), { force: true });
       return record;
     }
@@ -902,7 +906,7 @@ export function keepStrictShadow(dir: string, runId: string, shadow: CheckedDige
     if (parsed.success) record = parsed.data;
     writeFileSync(join(dir, STRICT_SHADOW_FILE), `${JSON.stringify(shadow.shadow, null, 2)}\n`, { mode: 0o600 });
     if (!parsed.success) {
-      log(`Run ${runId}: the strict check (shadow) couldn't be recorded on the run (invalid), and the run went on without it.`);
+      log(`Run ${runId}: the strict trace couldn't be recorded on the run (invalid), so its row goes without it; the hold or release stands.`);
       return { version: 1, at, failed: "invalid" };
     }
   } catch (err) {
@@ -913,7 +917,7 @@ export function keepStrictShadow(dir: string, runId: string, shadow: CheckedDige
       // Nothing more to do: the log says it wasn't kept.
     }
     const failed = shadowFailedWord(err instanceof Error ? err.name : typeof err);
-    log(`Run ${runId}: the strict check (shadow) couldn't be kept (${failed}), and the run went on without it.`);
+    log(`Run ${runId}: the strict trace couldn't be kept (${failed}), so the run folder goes without it; the hold or release stands.`);
     // Counts already said in the log stay the record; otherwise the failure's word, as this line gives it.
     return record ?? { version: 1, at, failed };
   }
@@ -921,7 +925,7 @@ export function keepStrictShadow(dir: string, runId: string, shadow: CheckedDige
 }
 
 /**
- * The shadow's record on the run's row (DECISIONS.md 812), raced against the
+ * The strict trace's record on the run's row (DECISIONS.md 812), raced against the
  * same timer as the worker's own row. A courtesy: never throws, and a store
  * without the column says so itself and the run goes on.
  */
@@ -936,10 +940,10 @@ async function noteStrictShadow(runId: string, record: StrictShadowAtRun | null,
   try {
     const write = deps.store.recordRunStrictShadow(runId, record);
     write.catch(() => {});
-    if ((await Promise.race([write, timedOut])) === "timeout") log(`Run ${runId}'s record of the strict check's shadow wasn't saved within ${limit / 1000} seconds, so the run went on without it.`);
+    if ((await Promise.race([write, timedOut])) === "timeout") log(`Run ${runId}'s record of the strict trace wasn't saved within ${limit / 1000} seconds, so the run went on without it.`);
   } catch {
     // Only our own words: the error's text could name a value.
-    log(`Run ${runId}'s record of the strict check's shadow couldn't be saved, so the run went on without it.`);
+    log(`Run ${runId}'s record of the strict trace couldn't be saved, so the run went on without it.`);
   } finally {
     clearTimeout(timer);
   }

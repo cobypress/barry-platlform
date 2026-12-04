@@ -23,7 +23,7 @@ import { automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { loadRecording, ReplayTransport } from "../../testing/replay.ts";
 import { Simulator } from "../../testing/simulator.ts";
 import { ORG_ID } from "../../testing/synthetic-org.ts";
-import { automatic, base, MADE_AT } from "../../digest/__tests__/readiness-scenarios.ts";
+import { automatic, base, folderStrict, MADE_AT } from "../../digest/__tests__/readiness-scenarios.ts";
 import { PostgresWorkerStore, RUN_STRICT_SHADOW_MIGRATION, RUN_STRICT_SHADOW_SQL, type SqlPool, type SqlResult } from "../postgres-store.ts";
 import { keepStrictShadow } from "../run-job.ts";
 import { STRICT_SHADOW_COLUMN_MAX, StrictShadowAtRun } from "../strict-at-run.ts";
@@ -54,7 +54,7 @@ function hostileRun() {
   const first = base.findings.filter((f) => f.status === "issue" && f.orgWords?.summary)[0]!;
   const text = `${HOSTILE} has 9,876 open deals.`;
   const input = { ...base, findings: base.findings.map((f) => (f.id === first.id ? { ...f, summary: text, orgWords: { ...f.orgWords, summary: markSentence(text, [{ start: 0, end: HOSTILE.length }])! } } : f)) };
-  return checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT });
+  return checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, ...folderStrict });
 }
 const hostile = hostileRun();
 const hostileShadow = (hostile.strictShadow as { ok: true; shadow: StrictShadow }).shadow;
@@ -153,12 +153,14 @@ describe("the record is the log lines: made from one summary (DECISIONS.md 812)"
     const r = counts(record);
     assert.deepEqual(lines, shadowLines("hc-run", hostileShadow, { masks: hostile.masks, held: hostile.held }));
     assert.deepEqual(lines, linesOf("hc-run", summaryOf(record)));
-    // The first line, read back into the record's own fields.
-    const [, untraced, checked, kinds, masks, hold] = lines[0]!.match(/^Run hc-run: strict trace would mask (\d+) of (\d+) figures(?: \(([^)]*)\))?; current check masks (\d+); would hold: (yes|no)\.$/)!;
+    // The first line, read back into the record's own fields. Before 909 it was "strict trace would mask N of M figures (...);
+    // current check masks N; would hold: yes|no." The loose check's masks are in the record (currentMasks) and the hold's counts, not the line.
+    const [, untraced, checked, kinds, hold] = lines[0]!.match(/^Run hc-run: Strict trace: (\d+) of (\d+) figures untraced(?: \(([^)]*)\))?; held: (yes|no)\.$/)!;
     assert.equal(r.untraced, Number(untraced));
     assert.equal(r.checked, Number(checked));
-    assert.equal(r.currentMasks, Number(masks));
+    assert.equal(r.currentMasks, hostile.masks);
     assert.equal(r.wouldHold, hold === "yes");
+    assert.equal(r.wouldHold, hostile.held === "digest_held" && hostile.strict > 0);
     const lineKinds = (kinds ?? "").split(", ").filter(Boolean).map((p) => p.split(" "));
     assert.deepEqual(lineKinds, STRICT_KINDS.filter((k) => r.byKind[k]?.untraced).map((k) => [k, String(r.byKind[k]!.untraced)]));
     // Every kind the shadow read is in the record, with both counts, and no other.
@@ -196,7 +198,7 @@ describe("the record is the log lines: made from one summary (DECISIONS.md 812)"
     }
     assert.deepEqual(lines, linesOf("hc-run", summaryOf(r)));
     assert.doesNotMatch(JSON.stringify(r) + lines.join("\n"), /Acme|4,321|q3|xxxx/);
-    // Readiness and the path insights settle apart, as the line counts them: 2 masks + the summary's, past 10.
+    // Held by the strict trace: any figure in a kind but readiness and paths (909; before, the masks added to the current check's past 10).
     assert.equal(r.wouldHold, true);
     assert.equal(counts(keepStrictShadow(mkdtempSync(join(tmpdir(), "hc-shadow-row-")), "hc-run", { ok: true, shadow: { ...shadow, byKind: { readiness: { checked: 99, untraced: 99 }, paths: { checked: 9, untraced: 9 } } } }, () => {}, { masks: 2, held: null }, AT)!).wouldHold, false);
   });
@@ -246,7 +248,7 @@ describe("a shadow that failed, or none at all (DECISIONS.md 812)", () => {
       const lines: string[] = [];
       const record = keepStrictShadow(mkdtempSync(join(tmpdir(), "hc-shadow-row-")), "hc-run", { ok: false, failed }, (l) => lines.push(l), undefined, AT);
       assert.deepEqual(record, { version: 1, at: AT, failed: word });
-      assert.deepEqual(lines, [`Run hc-run: the strict check (shadow) couldn't be worked out (${word}), and the run went on without it.`]);
+      assert.deepEqual(lines, [`Run hc-run: Strict trace: couldn't be worked out (${word}); held: yes.`]);
     }
     const lines: string[] = [];
     assert.equal(keepStrictShadow(mkdtempSync(join(tmpdir(), "hc-shadow-row-")), "hc-run", undefined, (l) => lines.push(l)), null);
@@ -346,7 +348,7 @@ describe("the worker writes it on an automatic run and a gated pulse, never on a
     assert.equal(outcome.outcome, "done", outcome.detail);
     const record = deps.store.strictShadowAtRun.get(RUN_ID)!;
     assert.ok(record, "recorded");
-    const said = deps.lines.filter((l) => l.startsWith(`Run ${RUN_ID}: strict trace`));
+    const said = deps.lines.filter((l) => l.toLowerCase().startsWith(`run ${RUN_ID}: strict trace`));
     assert.ok(said.length >= 1);
     assert.deepEqual(said, linesOf(RUN_ID, summaryOf(record)));
     // The worker's own clock.
@@ -379,7 +381,7 @@ describe("the worker writes it on an automatic run and a gated pulse, never on a
     await deps.tokens.save(syntheticConnection());
     assert.equal((await createJobHandler(deps)({ kind: "run", runId: RUN_ID }, { final: false })).outcome, "done");
     assert.equal(deps.store.strictShadowAtRun.size, 0);
-    assert.ok(!deps.lines.some((l) => /strict trace|strict check's shadow/.test(l)));
+    assert.ok(!deps.lines.some((l) => /strict trace|strict check's shadow/i.test(l)));
   });
 
   test("an automatic customer's pulse: recorded, as its lines say", async () => {
@@ -396,6 +398,6 @@ describe("the worker writes it on an automatic run and a gated pulse, never on a
     assert.equal((await handle({ kind: "run", runId: PULSE }, { final: true })).outcome, "done");
     const record = deps.store.strictShadowAtRun.get(PULSE)!;
     assert.ok(record, "recorded");
-    assert.deepEqual(deps.lines.filter((l) => l.startsWith(`Run ${PULSE}: strict trace`)), linesOf(PULSE, summaryOf(record)));
+    assert.deepEqual(deps.lines.filter((l) => l.toLowerCase().startsWith(`run ${PULSE.toLowerCase()}: strict trace`)), linesOf(PULSE, summaryOf(record)));
   });
 });

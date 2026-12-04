@@ -6,7 +6,6 @@ import { checkedDigest } from "../../digest/checked.ts";
 import { CURRENCY_NOT_NAMED, currencyStanding, NO_CURRENCY } from "../../engine/currency.ts";
 import { fullReportHtml } from "../../render/full-report.ts";
 import { buildReport } from "../../narrative/sections.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { Calibration, CURRENCY_CODES, currencyShaped, isCurrencyCode } from "../../schemas/calibration.ts";
 import { COUNTRY_CURRENCY } from "../../connect/locale-currency.ts";
 import { AutomaticReplay, stagesOf } from "../../testing/automatic.ts";
@@ -14,6 +13,7 @@ import { runFromRecording } from "../../testing/harness.ts";
 import { HOURS_IN_POUNDS, valueCurrency } from "../../value/model.ts";
 import { calibrationFromRow, calibrationRow, CUSTOMER_CURRENCY_SQL, PostgresWorkerStore, type SqlClient, type SqlPool, type SqlResult } from "../postgres-store.ts";
 import { MemoryWorkerStore } from "../memory-store.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // The currency a customer names in the portal (KAN-41): an "answer to unlock".
 // It names an automatic run's amounts only where connect read that the org
@@ -179,7 +179,7 @@ describe("a run made with the customer's currency (synthetic org)", async () => 
     assert.ok(b.ok);
     return b.calibration;
   };
-  const run = async (calibration: Calibration) => loadRun((await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
+  const run = async (calibration: Calibration) => loadWithStrict((await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
   const answered = await run(calibrate({ kind: "single", suggested: "GBP" }, "EUR"));
   const read = await run(calibrate("EUR"));
   const MADE = "2026-11-25T09:00:00.000Z";
@@ -193,12 +193,12 @@ describe("a run made with the customer's currency (synthetic org)", async () => 
   });
 
   test("its digest names the currency and carries no note and no suggestion", () => {
-    const d = checkedDigest({ input: answered.input, pseudonyms: answered.pseudonyms, inventory: null, madeAt: MADE });
+    const d = checkedDigest({ input: answered.input, pseudonyms: answered.pseudonyms, inventory: null, madeAt: MADE, ...answered.strict });
     assert.equal(d.held, null);
     assert.equal(d.digest!.value.currency, "EUR");
     assert.equal(d.digest!.value.currencyNote, undefined);
     assert.equal(d.digest!.value.currencySuggested, undefined);
-    assert.deepEqual(d.digest!.value, checkedDigest({ input: read.input, pseudonyms: read.pseudonyms, inventory: null, madeAt: MADE }).digest!.value);
+    assert.deepEqual(d.digest!.value, checkedDigest({ input: read.input, pseudonyms: read.pseudonyms, inventory: null, madeAt: MADE, ...read.strict }).digest!.value);
     const html = fullReportHtml(buildReport(answered.input), answered.pseudonyms);
     assert.ok(!html.includes("which you haven't told us yet"));
     assert.ok(!html.includes(CURRENCY_NOT_NAMED.replace("'", "&#39;")) && !html.includes(CURRENCY_NOT_NAMED));
