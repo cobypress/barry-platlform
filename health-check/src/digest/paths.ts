@@ -173,7 +173,8 @@ type Made = { text: string; marks: SentenceOrgWords | null | undefined };
 type MadeInsight = { insight: Omit<DigestPathInsight, "orgWords">; words: { stages: Made[]; title: Made; summary: Made; recommendation: Made } };
 type MadeBlock = { insights: MadeInsight[]; notStated?: { kind: NotStatedKind; reason: Made; unlock?: Made }; relatedFindingIds: string[] };
 
-function made(report: BuiltReport): MadeBlock | null {
+/** The block as the engine made it, before the guard: its texts and their marks. Read again by the named wording (923). */
+export function made(report: Pick<BuiltReport, "pathInsights" | "teamFindings">): MadeBlock | null {
   const all = report.pathInsights ?? [];
   if (all.length === 0) return null;
   const raised = insightOrder(all.filter((f) => f.status === "issue"));

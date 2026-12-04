@@ -4,12 +4,14 @@ import { spansFit, spansIfCurrent } from "../engine/org-words.ts";
 import { cat, ours, replaceMarked, theirs, unknown, type Marked } from "../fix/marked.ts";
 import { sealPages } from "../microsite/seal.ts";
 import { namedOf, type BuiltReport } from "../narrative/sections.ts";
-import { orgFree } from "../numbercheck/dataset.ts";
+import { buildDataset, orgFree } from "../numbercheck/dataset.ts";
 import { checkNumbers, type FigureSet } from "../numbercheck/index.ts";
 import { isIdLabelled, tokenSource, type CustomerWords, type Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import { printableName } from "../render/page-dataset.ts";
-import type { RunDigest } from "../schemas/digest.ts";
+import { NAMED_PEOPLE_SENTENCE, PATH_FIGURES, PROBABILITY_FIGURES, type RunDigest, type SentenceOrgWords } from "../schemas/digest.ts";
 import { holdsPersonOrSecret, SALESFORCE_ID } from "./build.ts";
+import { made as pathsMade } from "./paths.ts";
+import { made as probabilityMade } from "./probability.ts";
 
 // The portal's own named wording (DECISIONS.md 840). The digest names no one,
 // and every reader of it (the connector, the chat, Jira, Slack, the alerts)
@@ -37,17 +39,73 @@ const NamedText = z.strictObject({
   orgWords: z.array(z.strictObject({ start: z.number().int(), end: z.number().int() })).optional(),
 });
 const NamedFields = z.strictObject({ title: NamedText.optional(), summary: NamedText.optional(), recommendation: NamedText.optional() });
-/** The plaintext, exactly as the contract's item 6 has it. */
+
+// The overview's two blocks (DECISIONS.md 923): each text of the stage
+// probability and paths blocks that the guarded digest replaced with its
+// named-people sentence, as the engine made it before the guard, marked as the
+// digest marks its own, addressed by its place in the digest's block and what
+// proves it is that row. The contract is word for word at the top of
+// src/digest/__tests__/portal-wording-blocks.test.ts and of the console's
+// portal-named-rows.test.ts.
+/** At most this many rows or cards in a block's wording. */
+export const NAMED_BLOCK_ROWS_MAX = 100;
+const BlockText = z
+  .strictObject({ text: z.string().min(1).max(NAMED_TEXT_MAX), orgWords: z.strictObject({ orgWordsMarked: z.literal(true), orgWords: z.array(z.strictObject({ start: z.number().int().min(0), end: z.number().int().min(1) })) }) })
+  .refine((t) => spansFit(t.text, t.orgWords.orgWords), "spans that don't fit");
+const BlockId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/);
+const AT_MAX = 999;
+const PROBABILITY_FIGURES_MAX = 20;
+const PATH_FIGURES_MAX = 40;
+const At = z.number().int().min(0).max(AT_MAX);
+const ascending = (rows: ReadonlyArray<{ at: number }>) => rows.every((r, i) => i === 0 || r.at > rows[i - 1]!.at);
+const NamedProbability = z
+  .strictObject({
+    stages: z
+      .array(z.strictObject({ at: At, direction: z.enum(["set_higher", "set_lower"]), sentence: BlockText, figures: z.array(z.strictObject({ name: z.enum(PROBABILITY_FIGURES), value: z.number().finite() })).max(PROBABILITY_FIGURES_MAX).optional() }))
+      .min(1)
+      .max(NAMED_BLOCK_ROWS_MAX)
+      .refine(ascending)
+      .optional(),
+    headline: BlockText.optional(),
+    note: BlockText.optional(),
+    reason: BlockText.optional(),
+  })
+  .refine((p) => Object.keys(p).length > 0);
+const NamedPaths = z
+  .strictObject({
+    insights: z
+      .array(
+        z
+          .strictObject({ at: At, id: BlockId, title: BlockText.optional(), summary: BlockText.optional(), recommendation: BlockText.optional(), figures: z.array(z.strictObject({ name: z.enum(PATH_FIGURES), value: z.number().finite() })).max(PATH_FIGURES_MAX).optional() })
+          .refine((c) => c.title !== undefined || c.summary !== undefined || c.recommendation !== undefined),
+      )
+      .min(1)
+      .max(NAMED_BLOCK_ROWS_MAX)
+      .refine(ascending)
+      .optional(),
+    headline: z
+      .strictObject({ text: z.string().min(1).max(NAMED_TEXT_MAX), orgWords: z.strictObject({ orgWordsMarked: z.literal(true), orgWords: z.array(z.strictObject({ start: z.number().int().min(0), end: z.number().int().min(1) })) }), insightId: BlockId })
+      .refine((t) => spansFit(t.text, t.orgWords.orgWords), "spans that don't fit")
+      .optional(),
+    reason: BlockText.optional(),
+  })
+  .refine((p) => Object.keys(p).length > 0);
+
+/** The plaintext, exactly as the contract's item 6 has it, with decision 923's two optional keys. */
 export const NamedWording = z
   .strictObject({
     version: z.literal(NAMED_WORDING_VERSION),
     runId: z.string().min(1),
     digestMadeAt: z.string().min(1),
     findings: z.record(z.string(), NamedFields),
+    probability: NamedProbability.optional(),
+    paths: NamedPaths.optional(),
   })
   .superRefine((w, ctx) => {
     const entries = Object.entries(w.findings);
     if (entries.length > NAMED_FINDINGS_MAX) ctx.addIssue({ code: "custom", message: "too many findings" });
+    // A wording names a finding or a block's row, never nothing: the console refuses one that names neither.
+    if (entries.length === 0 && w.probability === undefined && w.paths === undefined) ctx.addIssue({ code: "custom", message: "nothing named" });
     for (const [id, fields] of entries) {
       const kept = (["title", "summary", "recommendation"] as const).filter((k) => fields[k] !== undefined);
       if (kept.length === 0) ctx.addIssue({ code: "custom", path: ["findings", id], message: "a finding with no field" });
@@ -75,7 +133,8 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const NEUTRAL = "someone";
 
 export type NamedFor = {
-  report: Pick<BuiltReport, "namedFindings" | "teamFindings">;
+  /** With the run's stage and path insights and its calibration's stages where it has them: the two blocks' texts are read from them (923). */
+  report: Pick<BuiltReport, "namedFindings" | "teamFindings"> & Partial<Pick<BuiltReport, "probabilityInsights" | "pathInsights">> & { input?: { calibration?: { stages?: ReadonlyArray<{ name: string }> } } };
   digest: RunDigest;
   pseudonyms: Pseudonymiser;
   /** The digest's own set (digestDataset): what its figures trace against. */
@@ -122,10 +181,137 @@ export function buildNamedWording({ report, digest, pseudonyms, set, marksRequir
     }
     if (Object.keys(fields).length > 0) findings[df.id] = fields;
   }
-  if (Object.keys(findings).length === 0) return { wording: null, kept: 0, leftOut };
+  // The two blocks' texts the guard replaced (923): each made, judged and checked on its own, and counted with the rest.
+  const blocks = namedBlocks({ report, digest, pseudonyms, set, marksRequired }, leftOut);
+  kept += blocks.kept;
+  if (Object.keys(findings).length === 0 && !blocks.probability && !blocks.paths) return { wording: null, kept: 0, leftOut };
   // Held to the contract before it leaves here: a wording the console couldn't read is no wording.
-  const parsed = NamedWording.safeParse({ version: NAMED_WORDING_VERSION, runId: digest.runId, digestMadeAt: digest.madeAt, findings });
+  const parsed = NamedWording.safeParse({
+    version: NAMED_WORDING_VERSION,
+    runId: digest.runId,
+    digestMadeAt: digest.madeAt,
+    findings,
+    ...(blocks.probability ? { probability: blocks.probability } : {}),
+    ...(blocks.paths ? { paths: blocks.paths } : {}),
+  });
   return parsed.success ? { wording: parsed.data, kept, leftOut } : { wording: null, kept: 0, leftOut };
+}
+
+type BlockText = { text: string; orgWords: SentenceOrgWords };
+type Made = { text: string; marks: SentenceOrgWords | null | undefined };
+type Blocks = { probability?: NonNullable<NamedWording["probability"]>; paths?: NonNullable<NamedWording["paths"]>; kept: number };
+
+/** What a stage label the text marks as the org's is read as for the name check (923): a word that is nobody's name. */
+const STAGE_NEUTRAL = "stage";
+/** A token's brackets, an address, an id's shape or a control character: never let through as a stage, whatever the org called it. */
+const unsafeLabel = (label: string): boolean => /\[\[/.test(label) || label.includes("@") || SALESFORCE_ID.test(label) || CONTROL.test(label);
+
+/**
+ * The stage probability and paths blocks' texts that the guarded digest
+ * replaced with its named-people sentence (DECISIONS.md 923), each as the
+ * engine made it before the guard (the blocks' own `made`, from the same report
+ * the digest was made from), only where the row it claims is the digest's row
+ * at that place: a stage's direction, an insight's id. Each judged by
+ * blockText; one that fails is left out and counted, and the portal counts its
+ * row as decision 922 does.
+ */
+function namedBlocks({ report, digest, pseudonyms, set }: NamedFor, leftOut: Record<LeftOutReason, number>): Blocks {
+  const out: Blocks = { kept: 0 };
+  const stages = new Set((report.input?.calibration?.stages ?? []).map((s) => s.name));
+  const judged = (m: Made | undefined, own: FigureSet): BlockText | undefined => {
+    if (!m) return undefined;
+    const made = blockText(m, { pseudonyms, stages, set: own, free: orgFree(own) });
+    if ("out" in made) {
+      leftOut[made.out]++;
+      return undefined;
+    }
+    out.kept++;
+    return made.text;
+  };
+  const replaced = (text: string | undefined): boolean => text === NAMED_PEOPLE_SENTENCE;
+
+  const p = digest.probability;
+  const pm = p && report.probabilityInsights ? probabilityMade(report as Pick<BuiltReport, "probabilityInsights">) : null;
+  if (p && pm && pm.findingId === p.findingId) {
+    const own = withFindings(set, report.probabilityInsights ?? []);
+    const rows = p.stages.flatMap((s, at) => {
+      const was = pm.stages[at];
+      if (!replaced(s.sentence) || !was || was.stage.direction !== s.direction || at > AT_MAX) return [];
+      const sentence = judged(was.words.sentence, own);
+      return sentence ? [{ at, direction: s.direction, sentence, ...(was.stage.figures && was.stage.figures.length <= PROBABILITY_FIGURES_MAX ? { figures: was.stage.figures } : {}) }] : [];
+    });
+    const headline = replaced(p.headline?.text) ? judged(pm.headline, own) : undefined;
+    const note = replaced(p.note) ? judged(pm.note, own) : undefined;
+    const reason = replaced(p.notStated?.reason) ? judged(pm.notStated?.reason, own) : undefined;
+    const block = { ...(rows.length ? { stages: rows.slice(0, NAMED_BLOCK_ROWS_MAX) } : {}), ...(headline ? { headline } : {}), ...(note ? { note } : {}), ...(reason ? { reason } : {}) };
+    // A block the contract would refuse costs only itself, never the findings' names beside it.
+    if (Object.keys(block).length && NamedProbability.safeParse(block).success) out.probability = block;
+  }
+
+  const q = digest.paths;
+  const qm = q && report.pathInsights ? pathsMade(report as Pick<BuiltReport, "pathInsights" | "teamFindings">) : null;
+  if (q && qm) {
+    const own = withFindings(set, report.pathInsights ?? []);
+    const cards = q.insights.flatMap((i, at) => {
+      const was = qm.insights[at];
+      if (!was || was.insight.id !== i.id || at > AT_MAX) return [];
+      const title = replaced(i.title) ? judged(was.words.title, own) : undefined;
+      const summary = replaced(i.summary) ? judged(was.words.summary, own) : undefined;
+      const recommendation = replaced(i.recommendation) ? judged(was.words.recommendation, own) : undefined;
+      if (!title && !summary && !recommendation) return [];
+      // The figures go with the summary the digest dropped them with (758).
+      return [{ at, id: i.id, ...(title ? { title } : {}), ...(summary ? { summary } : {}), ...(recommendation ? { recommendation } : {}), ...(summary && was.insight.figures && was.insight.figures.length <= PATH_FIGURES_MAX ? { figures: was.insight.figures } : {}) }];
+    });
+    const first = qm.insights[0];
+    const head = q.headline && replaced(q.headline.text) && first && first.insight.id === q.headline.insightId ? judged(first.words.title, own) : undefined;
+    const reason = replaced(q.notStated?.reason) ? judged(qm.notStated?.reason, own) : undefined;
+    const block = { ...(cards.length ? { insights: cards.slice(0, NAMED_BLOCK_ROWS_MAX) } : {}), ...(head ? { headline: { ...head, insightId: q.headline!.insightId } } : {}), ...(reason ? { reason } : {}) };
+    if (Object.keys(block).length && NamedPaths.safeParse(block).success) out.paths = block;
+  }
+  return out;
+}
+
+/** The set a block's texts trace against, as the checked digest settles them: the digest's, and the block's own findings' (758, 845). */
+function withFindings(set: FigureSet, findings: Parameters<typeof buildDataset>[0]["findings"]): FigureSet {
+  const own = buildDataset({ findings, metrics: [] });
+  return { figures: [...set.figures, ...own.figures], dates: [...set.dates, ...own.dates], identifiers: [...set.identifiers, ...own.identifiers], tokens: [...set.tokens, ...own.tokens], labels: [...set.labels, ...own.labels] };
+}
+
+/**
+ * One block text judged (923). Marks are required: the portal shows no other.
+ * A span the text marks as the org's that is exactly one of the org's stage
+ * labels is read as a neutral word for the name check, and only for it: one
+ * holding a token's brackets, an address, an id's shape or a control character
+ * fails whatever it is. The rest of the text is judged as namedField judges a
+ * finding's, holdsPersonOrSecret on what is left, then customerWords with its
+ * marks carried through, and every figure traced; except that a text holding
+ * any token is left out. These texts are our words and the org's stage labels,
+ * so a token in one is something the pseudonymiser took out of a stage label
+ * (an id, an address, a name): putting a person back there would print what the
+ * org never wrote, and the brief's planted id in a label must stay out.
+ * Exported for the tests' hostile labels.
+ */
+export function blockText(m: Made, c: { pseudonyms: Pseudonymiser; stages: ReadonlySet<string>; set: FigureSet; free: FigureSet }): { text: BlockText } | { out: LeftOutReason } {
+  const spans = m.marks?.orgWords;
+  if (!spans || !spansFit(m.text, spans)) return { out: "marks" };
+  let blanked = "";
+  let at = 0;
+  for (const s of spans) {
+    const label = m.text.slice(s.start, s.end);
+    if (!c.stages.has(label)) continue;
+    if (unsafeLabel(label)) return { out: "name" };
+    blanked += `${m.text.slice(at, s.start)}${STAGE_NEUTRAL}`;
+    at = s.end;
+  }
+  blanked += m.text.slice(at);
+  if (ANY_TOKEN.test(m.text) || holdsPersonOrSecret(blanked, c.pseudonyms)) return { out: "name" };
+  const words = c.pseudonyms.customerWords();
+  const restored = restoreMarked({ text: m.text, spans: spans.map((s) => ({ start: s.start, end: s.end })) }, c.pseudonyms, words);
+  if (restored.text !== words(m.text)) return { out: "restore" };
+  if (restored.spans === null) return { out: "marks" };
+  if (restored.text.length > NAMED_TEXT_MAX) return { out: "long" };
+  if (checkNumbers(restored.text, c.free, { orgWords: restored.spans }).unmatched.length > 0) return { out: "figures" };
+  return { text: { text: restored.text, orgWords: { orgWordsMarked: true, orgWords: restored.spans.map((s) => ({ start: s.start, end: s.end })) } } };
 }
 
 type FieldContext = {

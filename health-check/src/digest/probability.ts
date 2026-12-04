@@ -206,7 +206,8 @@ function madeStages(f: Finding): { stages: MadeStage[]; note?: Made } | null {
   return { stages: stages as MadeStage[], note: { text: cut.note.text, marks: asMarks(cut.note.spans) } };
 }
 
-function made(report: BuiltReport): MadeBlock | null {
+/** The block as the engine made it, before the guard: its texts and their marks. Read again by the named wording (923). */
+export function made(report: Pick<BuiltReport, "probabilityInsights">): MadeBlock | null {
   // One finding per run: the rule names every stage in it.
   const f = report.probabilityInsights?.[0];
   if (!f) return null;
