@@ -349,7 +349,7 @@ export class ShadowTimeout extends Error {
  * served as traced (withheld whole, or the run held) whatever it holds.
  */
 /** The id whose word() marks a text may use: its finding's, metric's or insight's. */
-function wordsOwner(digest: RunDigest, t: DigestText): string | null {
+export function wordsOwner(digest: RunDigest, t: DigestText): string | null {
   const at = t.at[0]!;
   if (t.path.startsWith("findings[].")) return digest.findings[at]!.id;
   if (t.path.startsWith("metrics[].")) return digest.metrics[at]!.id;
