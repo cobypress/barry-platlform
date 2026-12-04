@@ -298,9 +298,9 @@ describe("prompt size is bounded", () => {
     assert.ok(sent.every((p) => p.length <= PROMPT_MAX_CHARS));
   });
 
-  test("on the made-up 500-user org, its two widest sections keep our text and every other is drafted", async () => {
-    assert.equal(PROMPT_MAX_CHARS, 600_000);
-    // All 500 users, few records each: the width is the metrics' segments, one row a rep, as at full size.
+  test("on the made-up 500-user org, every section is drafted, the widest well under the ceiling (decision 917)", async () => {
+    assert.equal(PROMPT_MAX_CHARS, 300_000);
+    // All 500 users, few records each: the width was the metrics' segments, one row a rep, as at full size.
     const size = { ...scaled(FIVE_HUNDRED_USERS, 0.005), users: 500 };
     const run = await runHealthCheck({ provider: syntheticProvider, connectedUser: CONNECTED_USER, calibration: loadCalibration(), answers: loadAnswers(), modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator({ records: buildScaleOrg(size), pageSize: 2000 }) });
     assert.ok(run.output, "the run completes");
@@ -314,10 +314,13 @@ describe("prompt size is bounded", () => {
       },
     };
     const rejections = await applyNarrative(report, client, pseudonyms);
-    const section = (id: string): string => id.split(":").pop()!;
-    assert.deepEqual(rejections.map((r) => [section(r.sectionId), r.reasons, r.unavailable ?? false]).sort(), [["domain_historic_pipeline", [PROMPT_TOO_LONG], false], ["pipeline_deep_dive", [PROMPT_TOO_LONG], false]]);
-    assert.equal(sent.length, report.briefs.size - 2, "one prompt for every other section");
-    assert.ok(sent.every((p) => p.length <= PROMPT_MAX_CHARS));
+    assert.deepEqual(rejections, []);
+    assert.equal(sent.length, report.briefs.size, "one prompt for every section");
+    const deepDive = sent.find((p) => p.startsWith("Section: Pipeline deep dive\n"))!;
+    assert.ok(deepDive.length < 150_000, `the pipeline deep dive is ${deepDive.length}`);
+    assert.match(deepDive, /"segmentsLeftOut"/);
+    // The ceiling is twice the widest, so an org with a wider metadata or more findings still has room.
+    assert.ok(Math.max(...sent.map((p) => p.length)) * 2 <= PROMPT_MAX_CHARS);
   });
 });
 
