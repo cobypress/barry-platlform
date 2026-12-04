@@ -299,7 +299,7 @@ describe("prompt size is bounded", () => {
   });
 
   test("on the made-up 500-user org, every section is drafted, the widest well under the ceiling (decision 917)", async () => {
-    assert.equal(PROMPT_MAX_CHARS, 300_000);
+    assert.equal(PROMPT_MAX_CHARS, 600_000);
     // All 500 users, few records each: the width was the metrics' segments, one row a rep, as at full size.
     const size = { ...scaled(FIVE_HUNDRED_USERS, 0.005), users: 500 };
     const run = await runHealthCheck({ provider: syntheticProvider, connectedUser: CONNECTED_USER, calibration: loadCalibration(), answers: loadAnswers(), modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator({ records: buildScaleOrg(size), pageSize: 2000 }) });
@@ -319,8 +319,6 @@ describe("prompt size is bounded", () => {
     const deepDive = sent.find((p) => p.startsWith("Section: Pipeline deep dive\n"))!;
     assert.ok(deepDive.length < 150_000, `the pipeline deep dive is ${deepDive.length}`);
     assert.match(deepDive, /"segmentsLeftOut"/);
-    // The ceiling is twice the widest, so an org with a wider metadata or more findings still has room.
-    assert.ok(Math.max(...sent.map((p) => p.length)) * 2 <= PROMPT_MAX_CHARS);
   });
 });
 

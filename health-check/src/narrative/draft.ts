@@ -6,7 +6,7 @@ import { tokenSource, type Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import type { NarrativeClient } from "./client.ts";
 import { guardDeep, holdsNameOrSecret, PromptRefused, sendPrompt } from "./guard.ts";
 import { AUTOMATIC_SYSTEM_PROMPT, claimsAPerson, buildPrompt, DRAFT_SCHEMA, PROMPT_MAX_CHARS, SYSTEM_PROMPT, type PromptSource } from "./prompt.ts";
-import { steeringProblems } from "./steering.ts";
+import { segmentRankProblems, steeringProblems } from "./steering.ts";
 
 /** Sent back to Claude, and kept as the reason if no draft passes. */
 export const AUTOMATIC_CLAIM = "Nobody reviews this report before the customer reads it, so don't mention a consultant, a review of this report, or walking anyone through it.";
@@ -129,6 +129,7 @@ export async function draftSection(input: { brief: SectionBrief; dataset: Figure
   const sources = guardDeep(brief.sources, pseudonyms);
   // The tokens this section's own prompt holds, before any feedback: the only ones a draft may write.
   const sent = new Set(`${JSON.stringify(sources)}\n${brief.title}\n${brief.purpose}`.match(ANY_TOKEN) ?? []);
+  const segmentsCut = sources.some((s) => "segmentsLeftOut" in s);
   let feedback: string[] = [];
   let reasons: string[] = [];
   // The last draft whose only fault was its length. If nothing better comes,
@@ -167,6 +168,8 @@ export async function draftSection(input: { brief: SectionBrief; dataset: Figure
     if (brief.amountsNote && !paragraphs.some((p) => p.includes(brief.amountsNote!))) problems.push(keepAmountsNote(brief.amountsNote));
     // On every run: a draft that tells the reader to skip part of the report, gives the org a clean bill the engine didn't, or quotes its instructions.
     problems.push(...steeringProblems(paragraphs, brief.engineText ?? "", system));
+    // Only where a metric's segments were cut short: a rank against the rest, or an "only", can't be true of what it saw (DECISIONS.md 917).
+    if (segmentsCut) problems.push(...segmentRankProblems(paragraphs));
     if (problems.length === 0) {
       const words = wordCount(paragraphs);
       const accepted: DraftResult = { status: "accepted", body: paragraphs.join("\n\n"), model: reply.model, attempts: attempt, words };

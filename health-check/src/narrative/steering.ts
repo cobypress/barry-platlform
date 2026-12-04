@@ -85,6 +85,33 @@ export function echoesSystem(text: string, system: string): boolean {
 
 const holds = (patterns: readonly RegExp[], text: string, read: string): boolean => patterns.some((p) => p.test(text) || p.test(read));
 
+/** Sent back when a section's metrics had segments left out and its draft ranks one against them all (DECISIONS.md 917). */
+export const SEGMENT_RANK = "Some segments were left out of your sources: don't rank a segment against the rest, call it the only one, or compare it with every other.";
+
+/**
+ * A rank or a claim about the whole set, which a draft can't make true when the
+ * prompt held only some of a metric's segments (DECISIONS.md 917): it has the
+ * highest and the lowest of each kind, never the second, and never "every
+ * other". Checked only on a section whose prompt said segmentsLeftOut, so no
+ * other section's draft is touched. Wide on purpose, as the patterns above: a
+ * draft refused here is asked again once, then the engine's own text stands.
+ */
+export const RANK_PATTERNS: readonly RegExp[] = [
+  // "the second lowest", "3rd-highest", "the next largest"
+  /\b(?:second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|next|\d{1,3}(?:st|nd|rd|th))[\s-]+(?:highest|lowest|largest|smallest|biggest|best|worst|most|fewest|least)\b/i,
+  /\bevery\s+other\b/i,
+  /\ball\s+(?:the\s+)?others?\b/i,
+  /\bno\s+other\b/i,
+  /\bthe\s+only\b/i,
+  /\bnone\s+of\s+the\s+others?\b/i,
+];
+
+/** The reason to send back, once, if any paragraph ranks a segment against a set the prompt didn't hold whole. */
+export function segmentRankProblems(paragraphs: readonly string[]): string[] {
+  return paragraphs.some((text) => holds(RANK_PATTERNS, text, readerText(text))) ? [SEGMENT_RANK] : [];
+}
+
+
 /**
  * What a draft's paragraphs do to steer the reader, as the reasons to send
  * back: each at most once. `engineText` is the section's own text before the
