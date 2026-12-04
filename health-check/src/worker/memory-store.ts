@@ -13,7 +13,7 @@ import { assertChecks, CONSOLE_CHECKS } from "./console-checks.ts";
 import { WorkerAtRun } from "./at-run.ts";
 import { StrictShadowAtRun } from "./strict-at-run.ts";
 import { PULSE_HOLD_REASONS, readLosses, type RunLosses } from "./release.ts";
-import { CODE_CLEARED_BY, pulseShowAudit, pulseShowRefusal, type KeptPulse } from "./postgres-store.ts";
+import { CODE_CLEARED_BY, pulseShowAudit, pulseShowRefusal, strictCountsOf, type KeptPulse } from "./postgres-store.ts";
 import { storedFromRow, waitingRow, type ConsoleSummariesRow, type SummariesToSave } from "../handbook/summary-row.ts";
 import { DISCONNECT_STEP, ORG_AWAITING_CONNECT, RunClosedError, SCAN_REVOKE_NOT_CONFIRMED, type ConnectJobInput, type DocumentsJobInput, type DocumentsJobReads, type DriveShare, type ShareJobInput, type DocumentsMade, type LinkConnected, type LinkState, type PulseRun, type ReleasedRun, type RunJobInput, type RunOutputRecord, type RunProgress, type WorkerStore, type CurrencyWas, type RunLineage, type PulseState, type RunDelivery, type AutomaticOutcome, type AutomaticRunState, RUN_FAILED_FLAG, STOPPED_BUDGET_FLAG, DOCUMENTS_HELD_FLAG, type PortalDocumentRow } from "./types.ts";
 
@@ -235,7 +235,8 @@ export class MemoryWorkerStore implements WorkerStore {
   async showHeldPulse(runId: string, by: string, at: string): Promise<{ ok: true; flagsCleared: string[] } | { ok: false; why: string }> {
     const run = this.runs.get(runId);
     const state = run ? await this.pulseState(runId) : null;
-    const why = pulseShowRefusal(run && state ? { product: run.run.product, source: run.calibration?.source ?? null, ...state } : null);
+    const open = state ? state.openFlags.map((kind) => ({ kind, counts: this.flags.get(`${runId}|${kind}`)?.counts })) : [];
+    const why = pulseShowRefusal(run && state ? { product: run.run.product, source: run.calibration?.source ?? null, ...state, strict: strictCountsOf(open) } : null);
     if (why) return { ok: false, why };
     const kept = this.keptPulses.get(runId)!;
     const flags = state!.openFlags.map((kind) => ({ kind, counts: this.flags.get(`${runId}|${kind}`)!.counts }));

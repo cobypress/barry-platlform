@@ -282,13 +282,29 @@ export const RELEASED_PULSE_CLEAR_FLAGS_SQL = `UPDATE "HealthCheckRunFlag" SET "
 /** The console's audit source for a person's actions on an automatic run (its person-store.ts AUDIT_SOURCE). */
 export const PERSON_AUDIT_SOURCE = "health-check";
 
-/** Why a held pulse can't be shown, or null when it can (746). One rule for both stores. */
-export function pulseShowRefusal(f: { product: string; source: string | null; kept: boolean; hasResult: boolean; openFlags: readonly string[] } | null): string | null {
+/** The strict trace's two counts on an open digest_held flag (DECISIONS.md 909): a key absent, or not a whole number, is 0. */
+export function strictCountsOf(flags: ReadonlyArray<{ kind: string; counts: unknown }>): { strict: number; strictFailed: number } {
+  const counts = numbersOnlyOf(flags.find((f) => f.kind === "digest_held")?.counts);
+  const whole = (n: number | undefined): number => (n !== undefined && Number.isSafeInteger(n) && n > 0 ? n : 0);
+  return { strict: whole(counts.strict), strictFailed: whole(counts.strictFailed) };
+}
+
+/** The console's Show refusals for a strict hold (DECISIONS.md 909 item 5), word for word: running again won't clear a figure we wrote that doesn't trace. */
+export const STRICT_SHOW_REFUSAL = "A figure in its results summary doesn't trace to the measurement it belongs to. That is a fault in our wording, so running it again won't clear it: tell the engineering side, and run it again once it is fixed.";
+export const STRICT_FAILED_SHOW_REFUSAL = "The check of its figures didn't finish, so it can't be shown. Run it again.";
+
+/** Why a held pulse can't be shown, or null when it can (746). One rule for both stores. `strict`: the open digest_held flag's strict counts (909). */
+export function pulseShowRefusal(f: { product: string; source: string | null; kept: boolean; hasResult: boolean; openFlags: readonly string[]; strict?: { strict: number; strictFailed: number } } | null): string | null {
   if (!f) return "There's no such run.";
   if (f.product !== "pulse" || f.source !== "org_settings") return "Only an automatic customer's monthly scan is shown this way.";
   if (f.hasResult) return "This monthly scan is already shown.";
   if (f.openFlags.length === 0) return "This monthly scan isn't held.";
-  if (!f.openFlags.every((k) => (SHOWABLE_PULSE_HOLDS as readonly string[]).includes(k))) return "This monthly scan's details didn't pass our checks, so it can't be shown: run it again.";
+  if (!f.openFlags.every((k) => (SHOWABLE_PULSE_HOLDS as readonly string[]).includes(k))) {
+    // A strict hold says why running again won't help, or that it may; the loose cases keep their sentence.
+    if (f.strict && f.strict.strict > 0) return STRICT_SHOW_REFUSAL;
+    if (f.strict && f.strict.strictFailed > 0) return STRICT_FAILED_SHOW_REFUSAL;
+    return "This monthly scan's details didn't pass our checks, so it can't be shown: run it again.";
+  }
   // Kept once, and dropped by a later save of the run's progress: the content passed, but there's nothing to publish.
   if (!f.kept) return "Nothing was kept to show for this monthly scan: run it again.";
   return null;
@@ -1036,7 +1052,7 @@ export class PostgresWorkerStore implements WorkerStore {
       };
       const flags = row ? flagsOf(row.openFlags) : [];
       const kept = row ? keptPulseOf(row.kept) : null;
-      const facts = row ? { product: String(row.product), source: typeof row.source === "string" ? row.source : null, kept: kept !== null, hasResult: row.hasResult === true, openFlags: flags.map((f) => f.kind) } : null;
+      const facts = row ? { product: String(row.product), source: typeof row.source === "string" ? row.source : null, kept: kept !== null, hasResult: row.hasResult === true, openFlags: flags.map((f) => f.kind), strict: strictCountsOf(flags) } : null;
       const why = pulseShowRefusal(facts);
       if (why) return { ok: false as const, why };
       // The held attempt's own time, so a month shown late never reads as the latest.
