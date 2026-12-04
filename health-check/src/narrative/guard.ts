@@ -73,8 +73,10 @@ export function promptProblems(request: Pick<NarrativeRequest, "system" | "promp
  * result independently, the way the number check treats a draft: anything left
  * of a known name stops the send, and the caller records it as a rejection.
  */
-export async function sendPrompt(client: NarrativeClient, request: NarrativeRequest, pseudonyms: Pseudonymiser): Promise<NarrativeReply> {
+export async function sendPrompt(client: NarrativeClient, request: NarrativeRequest, pseudonyms: Pseudonymiser, limit?: { chars: number; reason: string }): Promise<NarrativeReply> {
   const guarded = { ...request, prompt: guardPrompt(request.prompt, pseudonyms) };
+  // Measured on what would be sent, after the guard: a name becomes a longer token (DECISIONS.md 915).
+  if (limit && guarded.prompt.length > limit.chars) throw new PromptRefused([limit.reason]);
   const problems = promptProblems(guarded, pseudonyms);
   if (problems.length) throw new PromptRefused(problems);
   return client.complete(guarded);

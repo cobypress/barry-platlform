@@ -383,11 +383,11 @@ export function findNames(text: string, pseudonyms: Pseudonymiser): NameLeak[] {
   // reported too, so the guard never lets through an address the scrub knows (DECISIONS.md 856). It reads a
   // look-alike dot exactly as the scrub does, not everywhere, so Japanese prose with an at sign passes (859).
   else if (!scrubEmailSpans(text.replace(TOKEN, (t) => " ".repeat(t.length))).next().done) leaks.set("email", { token: "[[email]]", what: "email" });
-  // Written so a word check misses it (DECISIONS.md 915): a name run into a capital ("AMorgan"), spelt in spaced or
-  // dotted letters ("A l e x", "m.o.r.g.a.n") or backwards ("nagroM"). Only parts that are no ordinary word, so
-  // "UnitPrice" stays; a word that is a name part backwards ("deer" for Reed) is refused, a false alarm we accept
-  // since it only keeps the engine's text. Looked for in the same pass over the words, and each letter of a spaced
-  // run a fixed number of times, so the check stays linear.
+  // Written so a word check misses it (DECISIONS.md 915): a name run into a capital ("AMorgan") or spelt in spaced
+  // or dotted letters ("A l e x", "m.o.r.g.a.n"). Only parts that are no ordinary word, so "UnitPrice" stays. Names
+  // spelt backwards are not looked for: too many are ordinary words (Liam is "mail", Neil "lien"), and refusing them
+  // cost an org its written sections. Looked for in the same pass over the words, and each letter of a spaced run a
+  // fixed number of times, so the check stays linear.
   const flag = (key: string, derivedToo: boolean): void => {
     const slot = index.atoms.get(key);
     if (!slot || slot.strict || isStrictWord(key) || (!derivedToo && slot.tokens === slot.derived)) return;
@@ -396,7 +396,6 @@ export function findNames(text: string, pseudonyms: Pseudonymiser): NameLeak[] {
   };
   for (const m of folded.matchAll(/\p{L}+/gu)) {
     const key = m[0].toLowerCase();
-    if (key.length >= 4 && key.length <= SPACED_LONGEST) flag([...key].reverse().join(""), false);
     if (key.length > 1 && /\p{Ll}\p{Lu}|\p{Lu}\p{Lu}\p{Ll}/u.test(m[0])) for (const piece of m[0].matchAll(/\p{Lu}+(?!\p{Ll})|\p{Lu}?\p{Ll}+/gu)) if (piece[0] !== m[0]) flag(piece[0].toLowerCase(), true);
     const slot = index.atoms.get(key);
     if (!slot) continue;
