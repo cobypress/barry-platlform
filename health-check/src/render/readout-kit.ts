@@ -1,5 +1,5 @@
 import { AlignmentType, Document, Footer, HeadingLevel, Packer, PageNumber, Paragraph, TextRun } from "docx";
-import { wordSafe } from "../handbook/docx.ts";
+import { xmlSafe } from "./xml-text.ts";
 import { againstWords, comparisonId, formatFigure } from "../benchmark/compare.ts";
 import { colour, font } from "../design/tokens.ts";
 import { INVESTMENT } from "../money/investment.ts";
@@ -224,8 +224,8 @@ const hex = (value: string): string => value.replace("#", "");
 
 /** The kit as a Word document, so a consultant can add to it before the readout. Names come back here, as in the raw notes. */
 export async function renderReadoutKitDocx(report: BuiltReport, pseudonyms: Pseudonymiser): Promise<Buffer> {
-  // wordSafe, as the handbook: one character XML can't hold makes the file unopenable (DECISIONS.md 916).
-  const say = (text: string): string => wordSafe(plainWords(ukDates(pseudonyms.restore(text))));
+  // xmlSafe: one character XML can't hold makes the file unopenable (DECISIONS.md 916).
+  const say = (text: string): string => xmlSafe(plainWords(ukDates(pseudonyms.restore(text))));
   const run = (text: string, options: { bold?: boolean; colour?: string; size?: number } = {}): TextRun => new TextRun({ text: say(text), bold: options.bold, font: font.family, size: options.size ?? 21, color: options.colour ?? hex(colour.carbon) });
   const heading = (text: string, level: 1 | 2 | 3): Paragraph =>
     new Paragraph({ heading: { 1: HeadingLevel.HEADING_1, 2: HeadingLevel.HEADING_2, 3: HeadingLevel.HEADING_3 }[level], keepNext: true, spacing: { before: level === 3 ? 160 : 320, after: 80 }, children: [run(text, { bold: true, size: { 1: 32, 2: 26, 3: 21 }[level] })] });
