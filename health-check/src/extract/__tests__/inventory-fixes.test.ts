@@ -57,11 +57,17 @@ const fillCounts = (r: TransportRequest): string[] =>
 /** Every describe a request makes: the GET itself, or inside a Composite call. */
 const describes = (r: TransportRequest): string[] => [new URL(r.url).pathname, ...subrequests(r)].filter((u) => /\/sobjects\/[A-Za-z0-9_]+\/describe$/.test(u));
 
-/** The simulator, with the first composite call of fill-rate counts timing out as fetch's own timeout does. */
+/**
+ * The simulator, with every call holding the first batch's fill-rate counts timing out as fetch's own timeout
+ * does: a call of those counts and describes, then the counts alone (DECISIONS.md 908).
+ */
 class SlowFirstBatch extends Simulator {
   slowed = 0;
+  first: string | undefined;
   override async send(request: TransportRequest): Promise<TransportResponse> {
-    if (this.slowed === 0 && fillCounts(request).length > 0) {
+    const counts = fillCounts(request);
+    this.first ??= counts.length ? JSON.stringify(counts) : undefined;
+    if (counts.length && JSON.stringify(counts) === this.first) {
       this.slowed++;
       this.requests.push(request);
       throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
@@ -88,10 +94,12 @@ describe("[1] the inventory never fails a run", () => {
     assert.ok(rows.find((r) => r.object === "Lead")?.fields);
     assert.equal(first.run.steps.find((s) => s.id === fillRatesExtractor.id)!.status, "done");
 
-    const timedOut = slow.requests.find((r) => fillCounts(r).length > 0)!;
+    // Tried with the describes that rode it, then alone, and no more.
+    assert.equal(slow.slowed, 2);
+    const timedOut = slow.first!;
     const again = new Simulator();
     await runHealthCheck({ provider: syntheticProvider, calibration: loadCalibration(), modules: ALL_MODULES, outDir, now: new Date(AS_OF), transport: again, connectedUser: CONNECTED_USER, inventory: true, resume: first.run.id });
-    assert.ok(!again.requests.some((r) => r.body === timedOut.body), "the batch that timed out was sent again");
+    assert.ok(!again.requests.some((r) => JSON.stringify(fillCounts(r)) === timedOut), "the batch that timed out was sent again");
   });
 
   test("a step stopped part way keeps the objects whose counts failed, so its next try moves past them", async () => {

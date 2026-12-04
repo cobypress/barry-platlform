@@ -1,6 +1,6 @@
 import { redactSecrets } from "../privacy/secrets.ts";
 import { BudgetStopError } from "../salesforce/budget.ts";
-import { classifyError, isUnavailable, lastDelivery, runStoppedWords, SalesforceError, type CompositeAnswer, type CompositeRead, type OrgLimit } from "../salesforce/client.ts";
+import { classifyError, isUnavailable, runStoppedWords, SalesforceError, type CompositeAnswer, type CompositeRead, type OrgLimit } from "../salesforce/client.ts";
 import { INVENTORY_VERSION, NAME_MAX, type ConnectedAppRow, type FillRateObject, type Inventory, type LimitRow, type PackageRow, type RiskyPermissionHoldersRow, type RiskyPermissionRow } from "../schemas/inventory.ts";
 import type { Calibration } from "../schemas/index.ts";
 import { lapse, onIntegrationLicence } from "../domains/logins.ts";
@@ -11,7 +11,7 @@ import { orgDocumentationExtractor, type ConnectedAppRow as AppSetting } from ".
 import { accessExtractor, holding, holdersOf, PRIVILEGED_RULES, privilegedHolding, privilegedPermissionsExtractor, type AccessData, type AccessAssignment, type Holding, type PrivilegedPermission, type PrivilegedPermissions } from "./security.ts";
 import { accessOf, isPartlyHidden, recordTypeUseExtractor } from "./record-types.ts";
 import { licencesExtractor, loginsExtractor, usersExtractor, type LoginSummary, type PackageLicenseRow, type UserRow } from "./users.ts";
-import { daysBefore, limitsReadingOf, noteRouteRefused, readableReason, readName, readSoql, refusalReason, type ExtractContext, type Extractor, type Sourced, type SourceInfo } from "./types.ts";
+import { daysBefore, limitsReadingOf, logForUs, readableReason, readName, readSoql, refusalReason, type ExtractContext, type Extractor, type Sourced, type SourceInfo } from "./types.ts";
 
 // The org's inventory (DECISIONS.md 603 to 605): the whole picture of fields,
 // packages, connected apps, risky permissions and limits, kept as data for the
@@ -170,7 +170,11 @@ export const FILL_RATE_DESCRIBES = 20;
  * the reads (DECISIONS.md 908): the step reads the rest the way it did before.
  */
 const ROUTE_REFUSED: ReadonlySet<number> = new Set([400, 403, 404, 405]);
-export const COMPOSITE_ROUTE = "Salesforce's Composite call for the fill rates";
+/** Our log's line when the route is refused or answers in a shape we don't read: no reason a customer reads changes. */
+export const routeRefusedLine = (code: string, status: number): string => `Salesforce refused its Composite call (${code.replace(/[^A-Za-z0-9_]/g, "").slice(0, 60) || "UNKNOWN"}, HTTP ${status}), so the fill rates were read the older way.`;
+export const routeUnreadLine = (status: number): string => `Salesforce's Composite call answered in a shape we don't read (HTTP ${status}), so the fill rates were read the older way.`;
+/** A describe subrequest's failure a direct GET would have been sent again for: read again that way before anything is lost. */
+const sendAgain = (err: SalesforceError): boolean => err.status === 429 || err.status >= 500 || classifyError(err) === "instance_unavailable";
 
 /** What an object's describe gives the counts: the fields counted, those skipped with why, and the queries. */
 function planOf(object: string, described: { fields: DescribeField[] }): Planned {
@@ -228,12 +232,6 @@ function finished(group: Group, counts: Map<string, number>): FillRateObject[] {
     out.push({ object: plan.object, records, fields, skipped: [...plan.skipped, ...notMeasured] });
   }
   return out;
-}
-
-/** A whole call's failure that stops the step, as a failed read does (DECISIONS.md 702): a budget stop, or an outage before the last delivery. */
-function stopsTheStep(err: unknown): void {
-  if (err instanceof BudgetStopError) throw err;
-  if (classifyError(err) === "instance_unavailable" && lastDelivery.getStore() !== true) throw err;
 }
 
 export const fillRatesExtractor: Extractor<Sourced<FillRateData>> = {
@@ -301,8 +299,8 @@ export const fillRatesExtractor: Extractor<Sourced<FillRateData>> = {
       if (--chunk.group.left === 0) keep(finished(chunk.group, counts));
     };
 
-    // The route before 908, kept for an org that refuses the Composite call: one describe a call, and counts
-    // through Composite Batch, each count charged as a call (DECISIONS.md 609).
+    // The route before 908, kept for an org that refuses the Composite call or answers it in a shape we don't
+    // read: one describe a call, and counts through Composite Batch, each count charged as a call (DECISIONS.md 609).
     const countBatch = async (chunk: Chunk): Promise<void> => {
       ctx.client.budget.assertCanSpend(chunk.queries.length);
       const results: Counted[] = [];
@@ -330,9 +328,19 @@ export const fillRatesExtractor: Extractor<Sourced<FillRateData>> = {
 
     // Each Composite call carries the next chunk's counts and the describes of the next objects without one,
     // so describes run ahead of the counts they feed (DECISIONS.md 908). A call to a big object's counts
-    // carries nothing else. A describe in a call that failed whole is tried once more, then costs its object.
+    // carries nothing else. The new route never leaves fewer fill rates than the old would for the same
+    // answers, so a call that fails whole is never blamed on what rode with it: its describes are asked again
+    // in a call with no counts, then each by a direct GET as the old route asks it; its counts are asked again
+    // in a call with nothing else, and only a call of counts alone that fails costs its objects, as the old
+    // route's batch of those counts did.
     let composite = true;
-    const tries = new Map<string, number>();
+    let again: string[] = [];
+    let alone = false;
+    const older = (line: string): void => {
+      composite = false;
+      again = [];
+      logForUs(line);
+    };
     advance();
     while (chunks.length || next < todo.length) {
       if (!composite) {
@@ -341,8 +349,11 @@ export const fillRatesExtractor: Extractor<Sourced<FillRateData>> = {
         advance();
         continue;
       }
-      const chunk = chunks[0];
-      const describes = chunk?.big ? [] : todo.slice(next).filter((o) => !plans.has(o)).slice(0, FILL_RATE_DESCRIBES);
+      const retrying = again.length > 0;
+      const chunk = retrying ? undefined : chunks[0];
+      const describes = retrying ? again : chunk?.big || alone ? [] : todo.slice(next).filter((o) => !plans.has(o)).slice(0, FILL_RATE_DESCRIBES);
+      again = [];
+      if (chunk) alone = false;
       const reads: CompositeRead[] = [...(chunk?.queries ?? []).map((query, i) => ({ referenceId: `count${i}`, query })), ...describes.map((object, i) => ({ referenceId: `describe${i}`, describe: object }))];
       // One call, whatever it holds: Salesforce charges a Composite call once (DECISIONS.md 908).
       ctx.client.budget.assertCanSpend(1);
@@ -350,22 +361,27 @@ export const fillRatesExtractor: Extractor<Sourced<FillRateData>> = {
       try {
         answers = await ctx.client.compositeRead(reads);
       } catch (err) {
-        // Refused whole, the route is: this chunk and the rest go the old way, and the log says so once.
-        if (err instanceof SalesforceError && ROUTE_REFUSED.has(err.status)) {
-          composite = false;
-          noteRouteRefused(COMPOSITE_ROUTE, err);
+        // Refused whole, or answered in a shape we don't read, the route is no use: this call's reads and
+        // the rest go the old way, and our log says so once.
+        if (err instanceof SalesforceError && err.code === "BAD_COMPOSITE_RESPONSE") {
+          older(routeUnreadLine(err.status));
           continue;
         }
-        stopsTheStep(err);
-        if (chunk) {
+        if (err instanceof SalesforceError && ROUTE_REFUSED.has(err.status)) {
+          older(routeRefusedLine(err.code, err.status));
+          continue;
+        }
+        if (err instanceof BudgetStopError) throw err;
+        if (chunk && describes.length) {
+          // Counts and describes together: each asked again apart, the counts after the describes.
+          again = describes;
+          alone = true;
+        } else if (chunk) {
+          // Counts alone, as the old route's batch: too slow, Salesforce's reason, or thrown to be read again (DECISIONS.md 702).
           const reason = failedCount(err, "This information");
           answered(chunk, chunk.queries.map(() => ({ ok: false as const, reason })));
-        }
-        for (const object of describes) {
-          const tried = (tries.get(object) ?? 0) + 1;
-          tries.set(object, tried);
-          if (tried >= 2) describeFailed(object, err);
-        }
+        } else if (retrying) for (const object of describes) await describeOne(object);
+        else again = describes;
         advance();
         continue;
       }
@@ -379,11 +395,13 @@ export const fillRatesExtractor: Extractor<Sourced<FillRateData>> = {
           }),
         );
       }
-      describes.forEach((object, i) => {
+      for (const [i, object] of describes.entries()) {
         const a = answers.get(`describe${i}`)!;
         if (a.ok) plans.set(object, planOf(object, a.body as { fields: DescribeField[] }));
+        // One Salesforce might answer next time is read again alone, with the client's own retries.
+        else if (sendAgain(a.error)) await describeOne(object);
         else describeFailed(object, a.error);
-      });
+      }
       advance();
     }
     const counted = objects.map((o) => done.get(o)!);

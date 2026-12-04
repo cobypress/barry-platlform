@@ -535,8 +535,11 @@ describe("706's stage read with 702's retry (merge check)", () => {
     await w.deliver(2);
     assert.equal(w.stored().run.status, "released");
     assert.ok(!(runJson(w.deps.runsDir).readsRefused ?? []).some((r) => r.step === "opportunity-stages"));
-    const stages = JSON.parse(readFileSync(join(w.deps.runsDir, RUN_ID, "checkpoints", "opportunity-stages.json"), "utf8")) as { output?: { probabilityRefused?: unknown; missingFields?: unknown } };
-    assert.equal(stages.output?.probabilityRefused, undefined);
-    assert.equal(stages.output?.missingFields, undefined);
+    // The checkpoint is the read itself: its keys at the top, the stages under data.
+    const stages = JSON.parse(readFileSync(join(w.deps.runsDir, RUN_ID, "checkpoints", "opportunity-stages.json"), "utf8")) as { status: string; data?: unknown[]; probabilityRefused?: unknown; missingFields?: unknown };
+    assert.equal(stages.status, "ok");
+    assert.ok(Array.isArray(stages.data) && stages.data.length > 0);
+    assert.equal(stages.probabilityRefused, undefined);
+    assert.equal(stages.missingFields, undefined);
   });
 });

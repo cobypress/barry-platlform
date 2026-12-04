@@ -224,6 +224,21 @@ describe("composite batch", () => {
   test("an empty batch", () => blocked(composite([])));
   test("an unexpected top-level key", () => blocked(composite([sub(select)], { allOrNone: true })));
   test("a body that isn't JSON", () => blocked({ method: "POST", path: `${V}/composite/batch`, body: "not json" }));
+  // A key given twice is read as its last copy here; Salesforce's parser may take another. Only the plain
+  // form JSON.stringify writes is let through (DECISIONS.md 908), and this route's rule changed with it.
+  describe("a body only in its plain form", () => {
+    const raw = (body: string): SfRequest => ({ method: "POST", path: `${V}/composite/batch`, body });
+    const url = JSON.stringify(select);
+    test("the plain form passes", () => assert.equal(authorise(raw(`{"haltOnError":false,"batchRequests":[{"method":"GET","url":${url}}]}`)), "rest.compositeBatch"));
+    test("a duplicate method", () => blocked(raw(`{"haltOnError":false,"batchRequests":[{"method":"POST","method":"GET","url":${url}}]}`)));
+    test("a duplicate url", () => blocked(raw(`{"haltOnError":false,"batchRequests":[{"method":"GET","url":"v66.0/sobjects/Account","url":${url}}]}`)));
+    test("a duplicate batchRequests", () => blocked(raw(`{"haltOnError":false,"batchRequests":[{"method":"POST","url":"v66.0/sobjects/Account"}],"batchRequests":[{"method":"GET","url":${url}}]}`)));
+    test("insignificant whitespace", () => {
+      blocked(raw(`{"haltOnError": false,"batchRequests":[{"method":"GET","url":${url}}]}`));
+      blocked(raw(`${JSON.stringify({ haltOnError: false, batchRequests: [sub(select)] })}\n`));
+      blocked(raw(JSON.stringify({ haltOnError: false, batchRequests: [sub(select)] }, null, 2)));
+    });
+  });
 });
 
 // DECISIONS.md 908: Salesforce's Composite call, for the fill-rate step's counts and describes. Each
@@ -302,6 +317,20 @@ describe("composite", () => {
     blocked(compositeCall([sub(select, "r0"), sub(describeAccount, "r0")]));
     for (const id of ["", "a b", "a-b", "a.b", "@{x}", "x".repeat(41), "é"]) blocked(compositeCall([sub(select, id)]));
     blocked(compositeCall([{ method: "GET", url: select, referenceId: 1 }]));
+  });
+  // As on composite batch: only the plain form JSON.stringify writes, so no key is read one way here and another by Salesforce.
+  describe("a body only in its plain form", () => {
+    const raw = (body: string): SfRequest => ({ method: "POST", path: `${V}/composite`, body });
+    const url = JSON.stringify(select);
+    test("the plain form passes", () => assert.equal(authorise(raw(`{"allOrNone":false,"compositeRequest":[{"method":"GET","url":${url},"referenceId":"r0"}]}`)), "rest.composite"));
+    test("a duplicate method", () => blocked(raw(`{"allOrNone":false,"compositeRequest":[{"method":"PATCH","method":"GET","url":${url},"referenceId":"r0"}]}`)));
+    test("a duplicate url", () => blocked(raw(`{"allOrNone":false,"compositeRequest":[{"method":"GET","url":"${V}/sobjects/Account/001000000000001AAA","url":${url},"referenceId":"r0"}]}`)));
+    test("a duplicate compositeRequest", () => blocked(raw(`{"allOrNone":false,"compositeRequest":[{"method":"POST","url":"${V}/sobjects/Account","referenceId":"r0"}],"compositeRequest":[{"method":"GET","url":${url},"referenceId":"r0"}]}`)));
+    test("insignificant whitespace", () => {
+      blocked(raw(`{"allOrNone":false, "compositeRequest":[{"method":"GET","url":${url},"referenceId":"r0"}]}`));
+      blocked(raw(`${JSON.stringify({ allOrNone: false, compositeRequest: [sub(select)] })}\n`));
+      blocked(raw(JSON.stringify({ allOrNone: false, compositeRequest: [sub(select)] }, null, 2)));
+    });
   });
   test("6 queries", () => blocked(compositeCall(subs(6, select))));
   test("26 subrequests", () => blocked(compositeCall(subs(26))));

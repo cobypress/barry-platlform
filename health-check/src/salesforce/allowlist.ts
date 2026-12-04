@@ -114,13 +114,25 @@ function assertSoql(soql: string): void {
   }
 }
 
-function authoriseComposite(body: string | undefined): string {
+/**
+ * A Composite body, only in the plain form JSON.stringify writes. A duplicated
+ * key is read as its last copy here, and Salesforce's parser may read another,
+ * so a body that isn't exactly what it parses to could ask Salesforce for what
+ * was never checked. Our client writes every body this way (DECISIONS.md 908).
+ */
+function plainJson(body: string | undefined): unknown {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body ?? "");
   } catch {
     throw new ForbiddenOperationError("composite body is not JSON");
   }
+  if (body !== JSON.stringify(parsed)) throw new ForbiddenOperationError("composite body isn't in its plain form");
+  return parsed;
+}
+
+function authoriseComposite(body: string | undefined): string {
+  const parsed = plainJson(body);
   const batch = parsed as { batchRequests?: unknown };
   const keys = Object.keys(batch ?? {});
   if (!Array.isArray(batch?.batchRequests) || keys.some((k) => k !== "batchRequests" && k !== "haltOnError")) {
@@ -152,12 +164,7 @@ function authoriseComposite(body: string | undefined): string {
  * Composite call can read only what direct GETs already may, and less.
  */
 function authoriseCompositeCall(pathVersion: string, body: string | undefined): string {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body ?? "");
-  } catch {
-    throw new ForbiddenOperationError("composite body is not JSON");
-  }
+  const parsed = plainJson(body);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new ForbiddenOperationError("composite body has an unexpected shape");
   const call = parsed as { compositeRequest?: unknown; allOrNone?: unknown };
   if (Object.keys(call).some((k) => k !== "compositeRequest" && k !== "allOrNone") || !Array.isArray(call.compositeRequest)) {
