@@ -105,7 +105,7 @@ export const NamedWording = z
     const entries = Object.entries(w.findings);
     if (entries.length > NAMED_FINDINGS_MAX) ctx.addIssue({ code: "custom", message: "too many findings" });
     // A wording names a finding or a block's row, never nothing: the console refuses one that names neither.
-    if (entries.length === 0 && w.probability === undefined && w.paths === undefined) ctx.addIssue({ code: "custom", message: "nothing named" });
+    if (entries.length === 0 && w.probability === undefined && w.paths === undefined) ctx.addIssue({ code: "custom", path: ["findings"] });
     for (const [id, fields] of entries) {
       const kept = (["title", "summary", "recommendation"] as const).filter((k) => fields[k] !== undefined);
       if (kept.length === 0) ctx.addIssue({ code: "custom", path: ["findings", id], message: "a finding with no field" });
