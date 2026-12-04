@@ -296,12 +296,18 @@ describe("the paths block: a card whose stage was caught", () => {
 
 describe("the digest is byte for byte as before (the brief's item 7)", () => {
   // Hashed on the base (9a6755a9, before decision 923's engine half) with these runs, this time and these users, the
-  // run's id put as one fixed word, and the same here: the digest is untouched.
+  // run's id put as one fixed word, and the same here: the digest is untouched. Moved once, by decision 924 alone: it
+  // stopped marking a worked-out date as the org's ("2026-08-02" in sec.self-authorised-connected-apps' and
+  // sec.personal-integration-accounts' summary and fix prompt, the date in adoption.monthly_active_users' and
+  // monthly_active_share's first assumption), so only those orgWords spans differ; every text and every other value is
+  // the same. Before 924, after 924:
+  //   automatic fe2789679e32... -> 00c23b570d6e..., consultant 20c9e131e0f1... -> 9df0d8302719...,
+  //   Demo a638e40f7ae0... -> 6e1e1def0875..., Proposal/Price Quote bedb102ac2f5... -> 95cea7620b42...
   const BASE = {
-    automatic: "fe2789679e322ac65151e341cdc277c72d4d87cf56e64cdc5b8c8d9064dfb901",
-    consultant: "20c9e131e0f1425c53b54dde447c22de87ff2263b64745529ccc99b9186aa614",
-    Demo: "a638e40f7ae01d0bbdca0b85e5d9d608296f72fb6363c23fb20f7d0ef2a2545d",
-    "Proposal/Price Quote": "bedb102ac2f53c2b7652ae9c090e90f9f45ab228419ba4b7bb8aef1ae4615d63",
+    automatic: "00c23b570d6e4406f1f079960bfd1b26f98ffb0095d52b3eb14cc71ce2f52287",
+    consultant: "9df0d830271992c29dc6cac9e27e896bbf2dc60997df5acc35c987ae709face4",
+    Demo: "6e1e1def08755298ca693d95f9c6d6cdb021d890688dbba66ec5a110fdca58a1",
+    "Proposal/Price Quote": "95cea7620b420350979d5477b7624aade63d231548e07b5ec0f7a9cf134d279d",
   };
   const on = (wording: boolean) => checkedDigest({ input: automatic.input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, named: automatic.strict.named, notFigures: automatic.strict.notFigures, wording }).digest;
   test("the synthetic org's automatic run, with the wording and without it; a consultant-led run's", () => {
