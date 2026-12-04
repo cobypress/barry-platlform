@@ -515,6 +515,8 @@ const SIGNED_OFF: string[] = [
   "src/domains/historic-pipeline/index.ts: gap",
   "src/domains/historic-pipeline/index.ts: metric.value",
   "src/domains/historic-pipeline/index.ts: missing.length",
+  // How many stages a long list leaves unnamed past the 20 it names (DECISIONS.md 918): a typed count.
+  "src/domains/historic-pipeline/index.ts: more",
   "src/domains/historic-pipeline/index.ts: unflagged.length",
   "src/domains/historic-pipeline/index.ts: unflagged.length",
   "src/domains/historic-pipeline/index.ts: orgFiscal",
