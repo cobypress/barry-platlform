@@ -268,10 +268,11 @@ function lostFrom(ctx: Ctx, data: Ready): Metric[] {
     ...(closedStages.length > 1 ? [...groupBy(lost, (d) => d.StageName)].sort(([, a], [, b]) => b.length - a.length).map(([key, group]) => ({ dimension: "closed as", key, n: group.length, value: group.length, notMeasurableReason: null })) : []),
   ];
   const metrics = [measured({ ...countDefinition, exclusions }, { value: lost.length, n: lost.length, dateRange: ctx.window, segments: countSegments })];
+  // Counted once: the sentence says it, and the strict trace reads it as this metric's own (DECISIONS.md 909).
+  const blank = lost.filter((d) => d.Amount === null).length;
   if (data.multiCurrency) metrics.push(notMeasurable({ ...valueDefinition, exclusions }, MULTI_CURRENCY));
-  else if (tooManyBlank(lost)) metrics.push(notMeasurable({ ...valueDefinition, exclusions }, named(said`${lost.filter((d) => d.Amount === null).length} of ${lost.length} lost deals have no amount, so the value lost would mislead.`, { lost: lost.length })));
+  else if (tooManyBlank(lost)) metrics.push(notMeasurable({ ...valueDefinition, exclusions }, named(said`${blank} of ${lost.length} lost deals have no amount, so the value lost would mislead.`, { noAmount: blank, lost: lost.length })));
   else {
-    const blank = lost.filter((d) => d.Amount === null).length;
     metrics.push(measured({ ...valueDefinition, exclusions, assumptions: [...valueDefinition.assumptions, ...(blank ? [named(said`${blank} lost deals with no amount count as zero`, { blank, countedAs: NO_AMOUNT })] : [])] }, { value: total(lost), n: lost.length, dateRange: ctx.window, segments: byStage.map(([key, group]) => ({ dimension: "stage left", key, n: group.length, value: total(group), notMeasurableReason: null })) }));
   }
   return metrics;
