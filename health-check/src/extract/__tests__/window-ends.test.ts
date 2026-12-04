@@ -251,8 +251,10 @@ test("no step whose read gained an end changed its version, so runs in flight ke
   // The opportunities went from 4 to 5 on purpose (465): a checkpoint from 4
   // may hold deals read late as they are now, which a re-read winds back. The
   // next steps went from 1 to 2 (466): a checkpoint from 1 lists only the deals
-  // open when it was read, so one closed since reads as having none.
+  // open when it was read, so one closed since reads as having none. The
+  // opportunities went to 6 for DECISIONS.md 916: a checkpoint from 5 may hold
+  // an Amount past 1e15 as read, which a re-read reads as none.
   const versions = Object.fromEntries(collectExtractors(ALL_MODULES).map((e) => [e.id, e.version]));
-  const touched = { opportunities: 5, "next-steps": 2, activity: 2, "async-jobs": 1, leads: 3, "pardot-leads": 2, "cpq-quotes": 1, logins: 4, "login-activity": 1, "field-usage": 1, "service-setup": 1, "service-cases": 2, "service-activity": 2, "setup-audit": 2 };
+  const touched = { opportunities: 6, "next-steps": 2, activity: 2, "async-jobs": 1, leads: 3, "pardot-leads": 2, "cpq-quotes": 1, logins: 4, "login-activity": 1, "field-usage": 1, "service-setup": 1, "service-cases": 2, "service-activity": 2, "setup-audit": 2 };
   assert.deepEqual(Object.fromEntries(Object.keys(touched).map((id) => [id, versions[id]])), touched);
 });
