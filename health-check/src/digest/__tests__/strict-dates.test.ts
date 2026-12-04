@@ -7,7 +7,7 @@ import type { NamedValues } from "../../engine/named.ts";
 import type { Finding, Metric } from "../../schemas/index.ts";
 import { analyseExtracts, clone, loadExtracts, runFromRecording } from "../../testing/harness.ts";
 import { journeyRecords, richSpecs, withJourney } from "../../testing/lead-journey-org.ts";
-import { quotasExtractor } from "../../extract/forecast.ts";
+import { quotaRead, quotasExtractor } from "../../extract/forecast.ts";
 import { ALL_MODULES, SERVICE_CLOUD_MODULES } from "../../domains/index.ts";
 import { caseRecords, withCases } from "../../testing/case-paths-org.ts";
 
@@ -109,6 +109,39 @@ describe("cur.coverage and forecast.commit_against_quota: no deal owner has a qu
     assert.equal(SAID.exec(reasonOf(metric))?.[1], day);
     assert.deepEqual(untraced(metric, reasonOf(metric), metric.orgWords?.reason?.spans ?? [], out.named ?? {}, SYNTHETIC_DAYS), []);
   });
+});
+
+describe("cur.coverage and forecast.commit_against_quota: the quotas left can't be used, once one that can't be a real figure is dropped (DECISIONS.md 919)", () => {
+  /** The synthetic quotas, each revenue quota set by `set`, then read as the step reads them. */
+  function quotasOut(set: (q: { QuotaOwnerId: string; QuotaAmount: number | null; ForecastingTypeId: string | null }, i: number) => void) {
+    const changed = clone(extracts);
+    const q = changed.get(quotasExtractor.id) as { quotas: { data: Array<{ QuotaOwnerId: string; QuotaAmount: number | null; ForecastingTypeId: string | null }> } };
+    const revenue = q.quotas.data.filter((r) => r.QuotaAmount !== null && r.QuotaAmount > 100);
+    revenue.forEach(set);
+    q.quotas.data = q.quotas.data.map((r) => quotaRead(r as Parameters<typeof quotaRead>[0]));
+    return analyseExtracts(changed);
+  }
+  const cases = [
+    { name: "every quota of a deal owner can't be a real figure", set: (q: { QuotaAmount: number | null }) => void (q.QuotaAmount = 2e15), said: /^No deal owner has a revenue quota we can use for the quarter starting (\d{4}-\d{2}-\d{2})\. \d+ quotas have an amount that can't be a real figure, so we count them as not set\.$/ },
+    { name: "the others are 0", set: (q: { QuotaAmount: number | null }, i: number) => void (q.QuotaAmount = i === 0 ? 2e15 : 0), said: /^The revenue quotas we can use for the quarter starting (\d{4}-\d{2}-\d{2}) set no target to measure against\. 1 quota has an amount that can't be a real figure, so we count it as not set\.$/ },
+  ];
+  for (const c of cases) {
+    test(`${c.name}: the quarter's first day traces to each one's own named date, and a date not filed doesn't`, () => {
+      const out = quotasOut(c.set);
+      const f = out.findings.find((x) => x.ruleId === "cur.coverage")!;
+      assert.equal(f.status, "not_measurable");
+      const day = c.said.exec(f.notMeasurableReason ?? "")?.[1];
+      assert.ok(day, f.notMeasurableReason ?? "");
+      assert.ok(!SYNTHETIC_DAYS.includes(day));
+      for (const text of [f.notMeasurableReason!, f.summary]) assert.deepEqual(untraced(f, text, [], out.named ?? {}, SYNTHETIC_DAYS), [], text);
+      assert.equal(out.named![f.id]!["quarterStart@date"], Number(day.replaceAll("-", "")));
+      const metric = out.metrics.find((x) => x.id === "forecast.commit_against_quota")!;
+      assert.equal(reasonOf(metric), f.notMeasurableReason);
+      assert.deepEqual(untraced(metric, reasonOf(metric), metric.orgWords?.reason?.spans ?? [], out.named ?? {}, SYNTHETIC_DAYS), []);
+      const other = f.notMeasurableReason!.replace(day, "2026-07-01");
+      assert.deepEqual(untraced(f, other, [], out.named ?? {}, SYNTHETIC_DAYS), ["2026-07-01"]);
+    });
+  }
 });
 
 describe("the lead funnel: changes to Lead Status found only from a late day, and too few leads after it", () => {

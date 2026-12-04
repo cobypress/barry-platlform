@@ -1,7 +1,7 @@
 import { fieldDescribeExtractor, missingFieldReason } from "../../extract/fields.ts";
 import { named } from "../../engine/named.ts";
 import { schemaExtractor } from "../../extract/configuration.ts";
-import { forecastExtractor, quotasExtractor, revenueForecastType, type ForecastItemRow } from "../../extract/forecast.ts";
+import { forecastExtractor, forecastRowDropped, forecastRowsTooLargeNote, quotasExtractor, quotasTooLargeNote, revenueForecastType, type ForecastItemRow } from "../../extract/forecast.ts";
 import { opportunitiesExtractor, stagesExtractor } from "../../extract/opportunities.ts";
 import { daysBefore, type SourceInfo } from "../../extract/types.ts";
 import { usersExtractor } from "../../extract/users.ts";
@@ -12,7 +12,7 @@ import { fiscalStartOf, pushesOf } from "../historic-pipeline/metrics.ts";
 import { localDay, todayIn, zoneNote, zoneOf } from "../time-zone.ts";
 import type { Evidence, Metric } from "../../schemas/index.ts";
 import type { DomainModule } from "../types.ts";
-import { passedOn, said, type Said, word } from "../../engine/org-words.ts";
+import { joinSaid, passedOn, said, type Said, word } from "../../engine/org-words.ts";
 import { grouped } from "../../engine/said-forms.ts";
 
 // Every title, summary, recommendation and reason is written with `said`, so
@@ -112,10 +112,14 @@ const adjustmentsRule: Rule = {
     if (items.status === "ok" && items.truncated) return { outcome: "not_measurable", reason: cutOff(items.data.length), evidence: [ctx.ev(items.source, { count: items.data.length })] };
     const rows = state.items.filter((r) => r.ForecastCategoryName === COMMIT && r.AmountWithoutAdjustments != null && r.ForecastAmount !== null);
     const evidence = [ctx.ev(items.source, { count: rows.length, exclusions: ["Forecast categories other than Commit", "Rows with no amount"] })];
-    if (rows.length === 0) return { outcome: "not_measurable", reason: said`There are no Commit forecast rows with amounts to compare.`, evidence };
+    // A Commit row that would have been compared but for an amount that couldn't be a real figure, read as none (DECISIONS.md 919), is said.
+    const tooLargeNote = forecastRowsTooLargeNote(state.items.filter((r) => r.ForecastCategoryName === COMMIT && forecastRowDropped(r)).length);
+    if (rows.length === 0) return { outcome: "not_measurable", reason: tooLargeNote ? joinSaid([said`There are no Commit forecast rows with amounts we can compare.`, tooLargeNote], " ") : said`There are no Commit forecast rows with amounts to compare.`, evidence };
+    if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const before = rows.reduce((sum, r) => sum + r.AmountWithoutAdjustments!, 0);
     const moved = rows.reduce((sum, r) => sum + Math.abs(r.ForecastAmount! - r.AmountWithoutAdjustments!), 0);
-    if (before === 0) return { outcome: "not_measurable", reason: named(said`Commit forecast rows are all zero before adjustment.`, { before }), evidence };
+    // With a row left out, "all zero" would be untrue of the rows Salesforce holds, so that case says which rows.
+    if (before === 0) return { outcome: "not_measurable", reason: tooLargeNote ? joinSaid([named(said`The Commit forecast rows we can compare are all zero before adjustment.`, { before }), tooLargeNote], " ") : named(said`Commit forecast rows are all zero before adjustment.`, { before }), evidence };
     const share = pct(moved, before);
     const adjusted = rows.filter((r) => r.HasAdjustment && r.ForecastAmount !== r.AmountWithoutAdjustments);
     const segments = [{ dimension: "forecast owner", segments: new Set(rows.map((r) => r.OwnerId)).size }];
@@ -160,7 +164,13 @@ const quotaGaps: Rule = {
     const owners = [...new Set(data.deals.filter((d) => d.category === "open" && active.has(d.OwnerId)).map((d) => d.OwnerId))];
     const earliest = periods.data.map((p) => p.StartDate).sort()[0];
     const latest = periods.data.map((p) => p.EndDate).sort().at(-1);
-    const holders = new Set(quotas.data.filter((q) => q.ForecastingTypeId === state.typeId && q.QuotaAmount !== null && earliest !== undefined && latest !== undefined && q.StartDate >= earliest && q.StartDate <= latest).map((q) => q.QuotaOwnerId));
+    const inPeriod = quotas.data.filter((q) => q.ForecastingTypeId === state.typeId && earliest !== undefined && latest !== undefined && q.StartDate >= earliest && q.StartDate <= latest);
+    const holders = new Set(inPeriod.filter((q) => q.QuotaAmount !== null).map((q) => q.QuotaOwnerId));
+    // A quota whose amount couldn't be a real figure was read as none (DECISIONS.md 919). Said only where that leaves
+    // an owner of open deals with no quota: an owner with another quota this period is counted the same either way.
+    const owning = new Set(owners);
+    const tooLargeNote = quotasTooLargeNote(inPeriod.filter((q) => q.QuotaAmountTooLarge && owning.has(q.QuotaOwnerId) && !holders.has(q.QuotaOwnerId)).length);
+    if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const evidence = [ctx.ev(quotas.source, { count: holders.size, exclusions: ["Inactive deal owners, which the data quality checks cover"] })];
     if (owners.length === 0) return { outcome: "pass", summary: said`No active user owns an open deal.`, evidence, segmentExemptReason: "There are no owners to segment." };
     const result = segmentRate(owners, (id) => !holders.has(id), { team: (id) => active.get(id)!.UserRole?.Name ?? "No role" }, { segmentLimit: 50, minSegment: MIN_TEAM });
