@@ -228,15 +228,15 @@ export const PROMPT_SUBJECTS = 12;
 /** The most characters of one subject's label or type, or of one org-chosen phrase, a prompt carries. Salesforce allows 255 in a label. */
 export const PROMPT_TEXT_CHARS = 120;
 /**
- * The longest prompt sent, in characters, measured after the guard: twice the
- * longest any fixture sends. That is the scale org's (the size of our largest
- * first customers), 968,777, almost all of it metrics' segments, one row a rep.
- * The synthetic org's longest is 94,470 and the tests' longest real section
- * 106,179. 400,000 was the aim, and is the line to come back to once segments
- * are cut short in a prompt. Past it the section keeps the engine's text
- * (DECISIONS.md 915).
+ * The longest prompt sent, in characters, measured after the guard: about
+ * 100,000 tokens, so a section costs at most that a try, and it has two. The
+ * longest real section prompt across the fixtures is 106,179 (the synthetic
+ * org's 94,470). The made-up 500-user scale org's two widest sections, the
+ * pipeline deep dive (968,653) and historic pipeline (777,944), almost all of
+ * it metrics' segments, one row a rep, go over it: they keep the engine's own
+ * text and the sections after them are still drafted (DECISIONS.md 915).
  */
-export const PROMPT_MAX_CHARS = 1_937_554;
+export const PROMPT_MAX_CHARS = 400_000;
 
 /**
  * Text cut to PROMPT_TEXT_CHARS at a word's end, never inside a word or a token:

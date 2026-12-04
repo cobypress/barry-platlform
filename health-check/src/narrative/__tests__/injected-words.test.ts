@@ -14,9 +14,13 @@ import { fullReportHtml } from "../../render/full-report.ts";
 import { loadRun } from "../../render/render-run.ts";
 import type { Transport, TransportRequest, TransportResponse } from "../../salesforce/transport.ts";
 import type { Finding } from "../../schemas/index.ts";
+import { ALL_MODULES } from "../../domains/index.ts";
+import { runHealthCheck } from "../../engine/run.ts";
 import { runFromRecording, tempDir } from "../../testing/harness.ts";
-import { loadAnswers, loadRecording, ReplayTransport } from "../../testing/replay.ts";
-import { usersTable } from "../../testing/synthetic-org.ts";
+import { loadAnswers, loadCalibration, loadRecording, ReplayTransport, syntheticProvider } from "../../testing/replay.ts";
+import { buildScaleOrg, FIVE_HUNDRED_USERS, scaled } from "../../testing/scale-org.ts";
+import { Simulator } from "../../testing/simulator.ts";
+import { AS_OF, CONNECTED_USER, usersTable } from "../../testing/synthetic-org.ts";
 import { applyNarrative } from "../apply.ts";
 import type { NarrativeClient, NarrativeRequest } from "../client.ts";
 import { draftSection, PROMPT_TOO_LONG, unsentToken, type SectionBrief } from "../draft.ts";
@@ -282,6 +286,28 @@ describe("prompt size is bounded", () => {
     assert.deepEqual(own, { sectionId: first, reasons: [PROMPT_TOO_LONG] });
     assert.ok(rejections.every((r) => !r.unavailable));
     assert.ok(rest.length > 0 && sent.length >= rest.length, `${sent.length} prompts for ${rest.length} later sections`);
+    assert.ok(sent.every((p) => p.length <= PROMPT_MAX_CHARS));
+  });
+
+  test("on the made-up 500-user org, its two widest sections keep our text and every other is drafted", async () => {
+    assert.equal(PROMPT_MAX_CHARS, 400_000);
+    // All 500 users, few records each: the width is the metrics' segments, one row a rep, as at full size.
+    const size = { ...scaled(FIVE_HUNDRED_USERS, 0.005), users: 500 };
+    const run = await runHealthCheck({ provider: syntheticProvider, connectedUser: CONNECTED_USER, calibration: loadCalibration(), answers: loadAnswers(), modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator({ records: buildScaleOrg(size), pageSize: 2000 }) });
+    assert.ok(run.output, "the run completes");
+    const { input, pseudonyms } = loadRun(run.dir);
+    const report = buildReport(input);
+    const sent: string[] = [];
+    const client: NarrativeClient = {
+      async complete(r) {
+        sent.push(r.prompt);
+        return { text: JSON.stringify({ paragraphs: [{ text: "We looked at this.", sources: [] }] }), model: "claude-test", stopReason: "end_turn" };
+      },
+    };
+    const rejections = await applyNarrative(report, client, pseudonyms);
+    const section = (id: string): string => id.split(":").pop()!;
+    assert.deepEqual(rejections.map((r) => [section(r.sectionId), r.reasons, r.unavailable ?? false]).sort(), [["domain_historic_pipeline", [PROMPT_TOO_LONG], false], ["pipeline_deep_dive", [PROMPT_TOO_LONG], false]]);
+    assert.equal(sent.length, report.briefs.size - 2, "one prompt for every other section");
     assert.ok(sent.every((p) => p.length <= PROMPT_MAX_CHARS));
   });
 });
