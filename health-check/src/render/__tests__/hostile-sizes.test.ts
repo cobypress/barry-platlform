@@ -35,24 +35,33 @@ test("printed takes 400 KB of unclosed tags in a line's time", () => {
 });
 
 /** Characters XML 1.0 can't hold. One in a part makes Word call the file corrupt. */
-const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-const BAD = "A\u0001B\u000BC\u001FD￾E￿F\uD800G\uDC00H";
+const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const BAD = "A\u0001B\u000BC\u001FD\uFFFEE\uFFFFF\uD800G\uDC00H";
 
 test("the raw notes and the readout kit open, whatever characters a label holds", async () => {
   const { input, pseudonyms } = loadRun((await runFromRecording({ answers: loadAnswers() })).dir);
-  const hostile = { ...input, findings: input.findings.map((f, i) => (f.status === "issue" ? { ...f, title: `Title ${BAD}`, summary: `Summary ${BAD}.` } : f)) };
+  // In a title and a summary, and in a query, which the raw notes print as code, exactly as it ran.
+  const hostile = {
+    ...input,
+    findings: input.findings.map((f) =>
+      f.status === "issue" ? { ...f, title: `Title ${BAD}`, summary: `Summary ${BAD}.`, evidence: f.evidence.map((e) => (e.kind === "soql" ? { ...e, query: `${e.query} /*Q${BAD}*/` } : e)) } : f,
+    ),
+  };
   const report = buildReport(hostile);
   for (const [name, bytes] of [["raw notes", await renderRawNotesDocx(report, pseudonyms)], ["readout kit", await renderReadoutKitDocx(report, pseudonyms)]] as const) {
     let seen = false;
+    let code = false;
     for (const [part, data] of Object.entries(unzipSync(new Uint8Array(bytes)))) {
       if (!part.endsWith(".xml") && !part.endsWith(".rels")) continue;
       // Strict: bytes that aren't UTF-8 throw, and so does a character XML can't hold.
       const xml = new TextDecoder("utf-8", { fatal: true }).decode(data);
       assert.doesNotMatch(xml, NOT_XML, `${name} ${part}`);
       assert.equal(XMLValidator.validate(xml), true, `${name} ${part}`);
-      seen ||= xml.includes("A�B�C�D�E�F�G�H");
+      seen ||= xml.includes("A\uFFFDB\uFFFDC\uFFFDD\uFFFDE\uFFFDF\uFFFDG\uFFFDH");
+      code ||= xml.includes("/*QA\uFFFDB\uFFFDC\uFFFDD\uFFFDE\uFFFDF\uFFFDG\uFFFDH*/");
     }
     assert.ok(seen, `${name}: each bad character shows as a replacement, none dropped`);
+    if (name === "raw notes") assert.ok(code, "the raw notes' query, printed as code, shows each bad character as a replacement");
   }
 });
 
@@ -66,7 +75,7 @@ test("an amount past 1e15, or no number at all, is never printed as a figure", (
   }
   // Up to the limit, every whole unit is a figure as before.
   assert.equal(money(1e15, "GBP"), "£1,000,000,000,000,000");
-  assert.equal(compactMoney(-1e15, "GBP"), "£-1000000000000000");
+  assert.equal(money(-1e15, "GBP"), "£-1,000,000,000,000,000");
   assert.equal(compactMoney(1e15, "GBP"), "£1000000000m");
   assert.equal(String(moneySaid(999_999_999_999_999, "GBP")), "£999,999,999,999,999");
 });

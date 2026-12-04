@@ -472,6 +472,8 @@ const SIGNED_OFF: string[] = [
   // Rows left out for their shape, counted (DECISIONS.md 702).
   "src/extract/opportunities.ts: grouped(deals)",
   "src/extract/opportunities.ts: grouped(history)",
+  // Deals whose Amount was too large to be a real figure, counted (DECISIONS.md 916).
+  "src/extract/opportunities.ts: grouped(tooLarge)",
   "src/domains/forecast/index.ts: grouped(read.data.length)",
   "src/domains/forecast/index.ts: plural(facts.adjustedOwners, \"person\", \"people\")",
   "src/domains/forecast/index.ts: plural(new Set(rows.map((r) => r.OwnerId)).size, \"person\", \"people\")",

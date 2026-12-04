@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { said, type Said } from "../engine/org-words.ts";
 import { grouped } from "../engine/said-forms.ts";
+import { printableMoney } from "../engine/money-limit.ts";
 import { named } from "../engine/named.ts";
 import { DEALS_UNREAD, lossFieldUnusable, tooManyUnfit } from "../salesforce/refusal-words.ts";
 import { schemaExtractor } from "./configuration.ts";
@@ -84,6 +85,8 @@ export const OpportunityRow = z.object({
   CurrencyIsoCode: z.string().nullable(),
   LossReason: z.string().nullable(),
   AccountId: z.string().nullable().optional(),
+  /** The deal's Amount was past MONEY_LIMIT, so it is read as none (DECISIONS.md 916). Absent otherwise. */
+  AmountTooLarge: z.literal(true).optional(),
 });
 export type OpportunityRow = z.infer<typeof OpportunityRow>;
 
@@ -94,6 +97,8 @@ export const HistoryRow = z.object({
   Amount: z.number().nullable(),
   CloseDate: z.string(),
   CreatedDate: z.string(),
+  /** This entry's Amount was past MONEY_LIMIT, so it is read as none (DECISIONS.md 916). Absent otherwise. */
+  AmountTooLarge: z.literal(true).optional(),
 });
 export type HistoryRow = z.infer<typeof HistoryRow>;
 
@@ -175,9 +180,13 @@ function rowsThatFit<T>(raw: unknown[], parse: (row: any) => { success: true; da
 }
 
 /** What every figure from the deals says when rows were left out (DECISIONS.md 702). Nothing when none were. */
-export function leftOutNotes(extract: Pick<OpportunityExtract, "leftOut">): Said[] {
+export function leftOutNotes(extract: Pick<OpportunityExtract, "leftOut" | "amountsTooLarge">): Said[] {
   const { deals = 0, history = 0 } = extract.leftOut ?? {};
   const notes: Said[] = [];
+  // Read as no amount, as a deal with a blank Amount is, and said wherever the deals are read (DECISIONS.md 916).
+  const tooLarge = extract.amountsTooLarge ?? 0;
+  if (tooLarge === 1) notes.push(named(said`1 deal has an Amount too large to be a real figure, so we count it as having no amount.`, { amountsTooLarge: tooLarge }));
+  else if (tooLarge > 1) notes.push(named(said`${grouped(tooLarge)} deals have an Amount too large to be a real figure, so we count them as having no amount.`, { amountsTooLarge: tooLarge }));
   // Each count named for whatever reads the step, so the strict trace reads it as that finding's or metric's own (DECISIONS.md 909). The words don't change.
   if (deals === 1) notes.push(named(said`1 deal couldn't be read and is left out.`, { deals }));
   else if (deals > 1) notes.push(named(said`${grouped(deals)} deals couldn't be read and are left out.`, { deals }));
@@ -250,6 +259,11 @@ export type OpportunityExtract = {
    * stage history entries. Absent when none were.
    */
   leftOut?: { deals?: number; history?: number };
+  /**
+   * Deals whose Amount, as read or as wound back to, was past MONEY_LIMIT, so it is read as none and the
+   * deal is marked AmountTooLarge (DECISIONS.md 916). Absent when none were.
+   */
+  amountsTooLarge?: number;
 };
 
 /** By time, then id, as the pipeline sorts each deal's history (historic-pipeline/cohort.ts). */
@@ -319,7 +333,9 @@ export function asAtTheRun(
       return o;
     }
     woundBack++;
-    return { ...o, StageName: last.StageName, Amount: last.Amount, CloseDate: last.CloseDate, IsClosed: stage.IsClosed, IsWon: stage.IsWon };
+    // The Amount it is wound back to says whether it was too large, not the one read now (DECISIONS.md 916).
+    const { AmountTooLarge: _now, ...rest } = o;
+    return { ...rest, StageName: last.StageName, Amount: last.Amount, CloseDate: last.CloseDate, IsClosed: stage.IsClosed, IsWon: stage.IsWon, ...(last.AmountTooLarge ? { AmountTooLarge: true as const } : {}) };
   });
   return { ...cut, opportunities: deals, history: cut.history.filter((h) => !later(h) || asRead.has(h.OpportunityId)), woundBack, asRead: asRead.size, madeSince: made.size };
 }
@@ -346,7 +362,9 @@ export const opportunitiesExtractor: Extractor<OpportunityExtract> = {
   // in flight reads the step again, as it stood at the run's date (DECISIONS.md
   // 465). Pages kept part-way through a read are resumed from, and asAtTheRun
   // cuts any deal made since from them.
-  version: 5,
+  // 6: an Amount past MONEY_LIMIT is read as none and its deal marked (DECISIONS.md 916), so a checkpoint
+  // from 5, which may hold one as read, is read again rather than summed.
+  version: 6,
   records: true,
   partialKeys: ["opportunities", "opportunity-history"],
   async run(ctx) {
@@ -393,6 +411,13 @@ export const opportunitiesExtractor: Extractor<OpportunityExtract> = {
     let opportunities: OpportunityRow[];
     const names: Record<string, string> = {};
     const leftOut: NonNullable<OpportunityExtract["leftOut"]> = {};
+    // An Amount past MONEY_LIMIT is no real figure: read as none, as a blank one is, and the row marked (DECISIONS.md 916).
+    const amountRead = (amount: unknown): { Amount: unknown; AmountTooLarge?: true } =>
+      typeof amount !== "number" || printableMoney(amount) ? { Amount: amount } : { Amount: null, AmountTooLarge: true };
+    const marked = (rows: OpportunityRow[]): { data: OpportunityRow[]; amountsTooLarge?: number } => {
+      const n = rows.filter((o) => o.AmountTooLarge).length;
+      return { data: rows, ...(n > 0 ? { amountsTooLarge: n } : {}) };
+    };
     let raw: Array<{ Id: string } & Record<string, any>>;
     try {
       raw = await readKeyset<{ Id: string } & Record<string, any>>(ctx, "opportunities", fields, "Opportunity", scope);
@@ -407,7 +432,7 @@ export const opportunitiesExtractor: Extractor<OpportunityExtract> = {
           AccountId: r.AccountId ?? null,
           OwnerId: r.OwnerId,
           StageName: r.StageName,
-          Amount: r.Amount ?? null,
+          ...amountRead(r.Amount ?? null),
           CloseDate: r.CloseDate,
           CreatedDate: r.CreatedDate,
           IsClosed: r.IsClosed,
@@ -439,13 +464,15 @@ export const opportunitiesExtractor: Extractor<OpportunityExtract> = {
     // A deal made since is still left out: it needs only its own date.
     const withoutHistory = (unread: Sourced<HistoryRow[]>): OpportunityExtract => {
       const cut = asAtTheRun(opportunities, [], stages, ctx.now, { names });
+      const { data, ...counted } = marked(cut.opportunities);
       return {
         ...base,
         names: cut.names,
-        opportunities: { status: "ok", source: opportunitySource, truncated: false, data: cut.opportunities },
+        opportunities: { status: "ok", source: opportunitySource, truncated: false, data },
         history: unread,
         sinceTheRun: { madeSince: cut.madeSince },
         ...noted,
+        ...counted,
       };
     };
     let rawHistory: unknown[];
@@ -461,7 +488,7 @@ export const opportunitiesExtractor: Extractor<OpportunityExtract> = {
       return withoutHistory(unavailable(historySource, err));
     }
     {
-      const fit = rowsThatFit(rawHistory, (h) => HistoryRow.safeParse(h));
+      const fit = rowsThatFit(rawHistory, (h) => HistoryRow.safeParse(h !== null && typeof h === "object" ? { ...h, ...amountRead(h.Amount) } : h));
       if (fit.bad.size > rawHistory.length * BAD_ROW_SHARE) {
         return withoutHistory({ status: "unavailable", reason: tooManyUnfit(fit.bad.size, rawHistory.length, "entries in the deals' stage history"), source: historySource });
       }
@@ -473,13 +500,15 @@ export const opportunitiesExtractor: Extractor<OpportunityExtract> = {
     // A deal made since can still be on a page kept from before the read had
     // its end, so it's dropped here too.
     const atTheRun = asAtTheRun(opportunities, history, stages, ctx.now, { names });
+    const { data, ...counted } = marked(atTheRun.opportunities);
     return {
       ...base,
       names: atTheRun.names,
-      opportunities: { status: "ok", source: opportunitySource, truncated: false, data: atTheRun.opportunities },
+      opportunities: { status: "ok", source: opportunitySource, truncated: false, data },
       history: { status: "ok", data: atTheRun.history, source: historySource, truncated: false },
       sinceTheRun: { woundBack: atTheRun.woundBack, asRead: atTheRun.asRead, madeSince: atTheRun.madeSince },
       ...(Object.keys(leftOut).length > 0 ? { leftOut } : {}),
+      ...counted,
     };
   },
   notes: leftOutNotes,

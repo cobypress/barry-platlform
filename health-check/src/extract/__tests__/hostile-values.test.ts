@@ -24,7 +24,7 @@ const LONE = "lone\uD800 low\uDC00 end";
 
 test("a SOQL literal carries no lone UTF-16 half, so a URL can encode it", () => {
   const quoted = soqlString(`Acme ${LONE} it's a\\b`);
-  assert.equal(quoted, `'Acme lone� low� end it\\'s a\\\\b'`);
+  assert.equal(quoted, `'Acme lone\uFFFD low\uFFFD end it\\'s a\\\\b'`);
   assert.doesNotThrow(() => encodeURIComponent(quoted));
   // A whole pair is kept as it is.
   assert.equal(soqlString("😀"), "'😀'");
@@ -81,7 +81,7 @@ test("the attacker's account name and stage names: the run completes, and the li
   }
   const transport = new Simulator();
   const res = await runHealthCheck({ provider: syntheticProvider, calibration, modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(org.AS_OF), transport, connectedUser: org.CONNECTED_USER, log: () => {} });
-  const sent = transport.requests.map((r) => decodeURIComponent(r.url)).filter((u) => u.includes("�"));
+  const sent = transport.requests.map((r) => decodeURIComponent(r.url)).filter((u) => u.includes("\uFFFD"));
   assert.ok(sent.some((u) => /FROM Account WHERE Name IN/.test(u)), "the account name was sent");
   assert.ok(sent.filter((u) => /StageName IN/.test(u)).length >= 2, "both stage names were sent");
   const findings = JSON.parse(readFileSync(join(res.dir, "findings.json"), "utf8")) as Array<{ ruleId: string; status: string }>;

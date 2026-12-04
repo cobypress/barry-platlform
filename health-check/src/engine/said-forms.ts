@@ -1,5 +1,5 @@
 import { eng, joinSaid, org, said, type Said } from "./org-words.ts";
-import { printableMoney } from "../render/format.ts";
+import { printableMoney } from "./money-limit.ts";
 
 // The forms rules put figures and lists in, written for `said` (DECISIONS.md
 // 657), so a sentence that uses one is still marked. Each prints exactly what

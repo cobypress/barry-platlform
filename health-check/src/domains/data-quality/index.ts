@@ -199,7 +199,8 @@ const missingAmount = dealRule({
   effort: "S",
   owner: "Sales operations",
   sized: false,
-  action: { problem: (d) => (d.Amount === 0 ? "Amount is 0" : "Amount is blank"), fix: "Enter the amount, even an estimate" },
+  // A deal whose Amount was past what any org holds is counted as having none (DECISIONS.md 916), and its line says why.
+  action: { problem: (d) => (d.AmountTooLarge ? "Amount is too large to be a real figure" : d.Amount === 0 ? "Amount is 0" : "Amount is blank"), fix: "Enter the amount, even an estimate" },
 });
 
 const noRecentActivity = dealRule({

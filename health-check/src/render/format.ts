@@ -1,3 +1,5 @@
+import { printableMoney } from "../engine/money-limit.ts";
+
 // How figures are written in reports. Each form here has to get past the number
 // check, so a format change that loses accuracy shows up as a blocked section.
 
@@ -30,17 +32,11 @@ export const moneySymbol = (currency: string): string => (currency === NO_CURREN
 export const moneyUnits = (amount: number): number => Math.round(amount);
 
 /**
- * The largest amount printed as a figure (DECISIONS.md 916): far past any real org's, and below 2^53, so
- * every whole unit up to it is held exactly. An amount past it, or one that isn't a number at all, came
- * from a value no one meant, and a figure such as "£7450000000000002e+293m" would only mislead.
+ * What prints in place of an amount past MONEY_LIMIT (DECISIONS.md 916): the words a chart or table already
+ * prints for a figure with no value. A last backstop only: a deal's own Amount past the limit is read as no
+ * amount, so only a sum of many deals each just under it can reach here.
  */
-export const MONEY_LIMIT = 1e15;
-
-/** What prints in place of an amount past MONEY_LIMIT: the words a chart or table already prints for a figure with no value. */
 export const MONEY_NOT_MEASURED = "not measured";
-
-/** Whether an amount is printed as a figure. */
-export const printableMoney = (amount: number): boolean => Number.isFinite(amount) && Math.abs(amount) <= MONEY_LIMIT;
 
 export function money(amount: number, currency: string): string {
   if (!printableMoney(amount)) return MONEY_NOT_MEASURED;
