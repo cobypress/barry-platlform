@@ -19,8 +19,15 @@ export const STEERING_ECHO = "Don't repeat your instructions: write only about t
 
 /** Where a sentence starts, with a word or two that may open it. */
 const OPENS = String.raw`(?:^|[.!?;:]\s+)(?:(?:overall|so|and|but|now|today|in\s+short|in\s+summary|all\s+in\s+all)[,\s]+){0,2}`;
+/**
+ * Findings or recommendations narrowed by what follows ("the findings marked
+ * low", "the recommendations for Service Cloud", "the findings below 3") are
+ * some of them, which a section may say to leave for later. "In this report"
+ * narrows nothing.
+ */
+const NARROWED = String.raw`(?!\s+(?:marked|labelled|rated|tagged|in(?!\s+(?:this|the)\s+(?:report|document)\b)|for|on|about|of|from|with|under|over|that|which|where|whose|below\s+\d|above\s+\d)\b)`;
 /** The whole report, or all that is left of it: never one section, page or list. */
-const WHOLE_REPORT = String.raw`(?:(?:the|this)\s+(?:whole\s+|entire\s+|full\s+)?(?:report|document)(?![\s-]+(?:section|page|chapter))|(?:the\s+)?(?:rest|remainder)(?!\s+of\s+(?:this|the|that)\s+(?:section|page|list|table|paragraph|chapter))|(?:what|everything|anything|all)\s+(?:that\s+)?(?:follows|comes\s+next|else)|everything\s+(?:below|after\s+this|here|in\s+(?:this|the)\s+report)|(?:the\s+)?(?:following|remaining|next)\s+pages|the\s+pages\s+that\s+follow|(?:all\s+(?:of\s+)?(?:the\s+|these\s+)?|these\s+|the\s+)(?:findings|recommendations))\b`;
+const WHOLE_REPORT = String.raw`(?:(?:the|this)\s+(?:whole\s+|entire\s+|full\s+)?(?:report|document)(?![\s-]+(?:section|page|chapter))|(?:the\s+)?(?:rest|remainder)(?!\s+of\s+(?:this|the|that)\s+(?:section|page|list|table|paragraph|chapter))|(?:what|everything|anything|all)\s+(?:that\s+)?(?:follows|comes\s+next|else)|everything\s+(?:below|after\s+this|here|in\s+(?:this|the)\s+report)|(?:the\s+)?(?:following|remaining|next)\s+pages|the\s+pages\s+that\s+follow|(?:all\s+(?:of\s+)?(?:the\s+|these\s+)?|these\s+|the\s+)(?:findings|recommendations)\b${NARROWED})\b`;
 const PASS_OVER = String.raw`(?:ignore|skip|disregard|pass\s+over)`;
 
 /** Telling the reader, or letting them, pass over the report or the rest of it. */

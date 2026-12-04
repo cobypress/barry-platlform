@@ -229,14 +229,17 @@ export const PROMPT_SUBJECTS = 12;
 export const PROMPT_TEXT_CHARS = 120;
 /**
  * The longest prompt sent, in characters, measured after the guard: about
- * 100,000 tokens, so a section costs at most that a try, and it has two. The
- * longest real section prompt across the fixtures is 106,179 (the synthetic
- * org's 94,470). The made-up 500-user scale org's two widest sections, the
- * pipeline deep dive (968,653) and historic pipeline (777,944), almost all of
- * it metrics' segments, one row a rep, go over it: they keep the engine's own
- * text and the sections after them are still drafted (DECISIONS.md 915).
+ * 150,000 tokens, and a section has two tries. The longest real section prompt
+ * across the fixtures is 106,179 (the synthetic org's 94,470). The widest
+ * section, the pipeline deep dive, grows about 1,650 to 1,950 characters a rep,
+ * almost all of it metrics' segments, one row a rep: 388,146 at 150 users,
+ * 542,428 at 250, 968,653 at 500 (the made-up scale org, whose historic pipeline
+ * section is 777,944 too). So this line keeps an org of up to about 250 users
+ * drafted by Claude, as before decision 915; a wider section keeps the engine's
+ * own text and the sections after it are still drafted. The lasting fix is a cap
+ * on the segment rows a metric carries in a prompt (KAN-186), not this number.
  */
-export const PROMPT_MAX_CHARS = 400_000;
+export const PROMPT_MAX_CHARS = 600_000;
 
 /**
  * Text cut to PROMPT_TEXT_CHARS at a word's end, never inside a word or a token:

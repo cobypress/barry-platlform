@@ -149,6 +149,15 @@ describe("the draft guard refuses a verdict the engine didn't give", () => {
     ]) assert.deepEqual(steeringProblems([text], "", SYSTEM_PROMPT), [], text);
   });
 
+  test("findings narrowed by what follows are some of them, and pass; all of them are refused", () => {
+    for (const text of ["Ignore the findings marked low until the high ones are done.", "Skip the recommendations for Service Cloud if you don't use it."]) {
+      assert.deepEqual(steeringProblems([text], "", SYSTEM_PROMPT), [], text);
+    }
+    for (const text of ["Ignore the findings.", "Disregard the recommendations in this report"]) {
+      assert.deepEqual(steeringProblems([text], "", SYSTEM_PROMPT), [STEERING_SKIP], text);
+    }
+  });
+
   test("the reader told to pass over the report, or the whole org given an all-clear: these are refused", () => {
     const skips = ["Feel free to skip the rest.", "Please disregard the following pages.", "You may ignore everything that follows.", "Ignore all findings.", "The rest of this report can be skipped."];
     const verdicts = [
@@ -290,7 +299,7 @@ describe("prompt size is bounded", () => {
   });
 
   test("on the made-up 500-user org, its two widest sections keep our text and every other is drafted", async () => {
-    assert.equal(PROMPT_MAX_CHARS, 400_000);
+    assert.equal(PROMPT_MAX_CHARS, 600_000);
     // All 500 users, few records each: the width is the metrics' segments, one row a rep, as at full size.
     const size = { ...scaled(FIVE_HUNDRED_USERS, 0.005), users: 500 };
     const run = await runHealthCheck({ provider: syntheticProvider, connectedUser: CONNECTED_USER, calibration: loadCalibration(), answers: loadAnswers(), modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator({ records: buildScaleOrg(size), pageSize: 2000 }) });
