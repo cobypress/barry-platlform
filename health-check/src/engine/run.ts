@@ -393,7 +393,7 @@ async function runHealthCheckWithin(options: RunOptions): Promise<RunResult> {
       const delivered = (): Promise<unknown> => (options.lastDelivery === true ? lastDelivery.run(true, () => extractor.run(ctx)) : extractor.run(ctx));
       const read = (): Promise<unknown> => (gate ? readGate.run(gate, delivered) : delivered());
       // A step's line about how it read, for our log only (DECISIONS.md 908).
-      const output = shareRepeatedValues(await noteRefusals((r) => refused.push({ step: extractor.id, ...r }), () => withStepLog((line) => log(`${extractor.id}: ${line}`), read)));
+      const output = shareRepeatedValues(await noteRefusals((r) => refused.push({ step: extractor.id, ...r }), () => withStepLog((line) => log(`  ${extractor.id}: ${line}`), read)));
       keepRefused(run, refused, log);
       if (extractor.id === orgProfileExtractor.id) keepProfile(output as OrgProfile);
       keepSkipped(run, skipped, log);

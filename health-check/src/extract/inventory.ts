@@ -1,5 +1,7 @@
 import { redactSecrets } from "../privacy/secrets.ts";
+import { ForbiddenOperationError } from "../salesforce/allowlist.ts";
 import { BudgetStopError } from "../salesforce/budget.ts";
+import { UnfilterableFieldError } from "../salesforce/soql.ts";
 import { classifyError, isUnavailable, runStoppedWords, SalesforceError, type CompositeAnswer, type CompositeRead, type OrgLimit } from "../salesforce/client.ts";
 import { INVENTORY_VERSION, NAME_MAX, type ConnectedAppRow, type FillRateObject, type Inventory, type LimitRow, type PackageRow, type RiskyPermissionHoldersRow, type RiskyPermissionRow } from "../schemas/inventory.ts";
 import type { Calibration } from "../schemas/index.ts";
@@ -170,9 +172,18 @@ export const FILL_RATE_DESCRIBES = 20;
  * the reads (DECISIONS.md 908): the step reads the rest the way it did before.
  */
 const ROUTE_REFUSED: ReadonlySet<number> = new Set([400, 403, 404, 405]);
+const codeWords = (code: string): string => code.replace(/[^A-Za-z0-9_]/g, "").slice(0, 60) || "UNKNOWN";
 /** Our log's line when the route is refused or answers in a shape we don't read: no reason a customer reads changes. */
-export const routeRefusedLine = (code: string, status: number): string => `Salesforce refused its Composite call (${code.replace(/[^A-Za-z0-9_]/g, "").slice(0, 60) || "UNKNOWN"}, HTTP ${status}), so the fill rates were read the older way.`;
+export const routeRefusedLine = (code: string, status: number): string => `Salesforce refused its Composite call (${codeWords(code)}, HTTP ${status}), so the fill rates were read the older way.`;
 export const routeUnreadLine = (status: number): string => `Salesforce's Composite call answered in a shape we don't read (HTTP ${status}), so the fill rates were read the older way.`;
+/** Any other whole call that failed after the client's own retries; with no HTTP answer, the status is left out. */
+export const routeFailedLine = (code: string, status?: number): string => `Salesforce's Composite call failed (${codeWords(code)}${status === undefined ? "" : `, HTTP ${status}`}), so the fill rates were read the older way.`;
+/**
+ * Calls the step may make on the Composite route before it gives up on it: each call answers or moves a read
+ * on, so a run never comes near this; past it the rest goes the older way (DECISIONS.md 908). A setting only
+ * so a test can reach it.
+ */
+export const FILL_RATE_LOOP = { perRead: 4, spare: 10 };
 /** A describe subrequest's failure a direct GET would have been sent again for: read again that way before anything is lost. */
 const sendAgain = (err: SalesforceError): boolean => err.status === 429 || err.status >= 500 || classifyError(err) === "instance_unavailable";
 
@@ -271,11 +282,12 @@ export const fillRatesExtractor: Extractor<Sourced<FillRateData>> = {
     const chunks: Chunk[] = [];
     let pending: Planned[] = [];
     let next = 0;
+    let made = 0;
     const close = (big: boolean): void => {
       if (!pending.length) return;
       const queries = pending.flatMap((p) => p.queries);
       const group: Group = { plans: pending, results: [], left: 0 };
-      for (let i = 0; i < queries.length; i += FILL_RATE_BATCH, group.left++) chunks.push({ group, at: i, queries: queries.slice(i, i + FILL_RATE_BATCH), big });
+      for (let i = 0; i < queries.length; i += FILL_RATE_BATCH, group.left++, made++) chunks.push({ group, at: i, queries: queries.slice(i, i + FILL_RATE_BATCH), big });
       pending = [];
     };
     // Groups every object whose describe is known, up to the first that isn't: a count is written from its describe.
@@ -329,11 +341,14 @@ export const fillRatesExtractor: Extractor<Sourced<FillRateData>> = {
     // Each Composite call carries the next chunk's counts and the describes of the next objects without one,
     // so describes run ahead of the counts they feed (DECISIONS.md 908). A call to a big object's counts
     // carries nothing else. The new route never leaves fewer fill rates than the old would for the same
-    // answers, so a call that fails whole is never blamed on what rode with it: its describes are asked again
-    // in a call with no counts, then each by a direct GET as the old route asks it; its counts are asked again
-    // in a call with nothing else, and only a call of counts alone that fails costs its objects, as the old
-    // route's batch of those counts did.
+    // answers. A call that times out is never blamed on what rode with it: its describes are asked again in a
+    // call with no counts, then each by a direct GET as the old route asks it; its counts are asked again in a
+    // call with nothing else, then by the older route's batch, which costs them only if it times out as well.
+    // Three calls timing out in a row, or a whole call failing any other way after the client's own retries,
+    // means the route is no use on this org: that call's reads and the rest go the older way.
     let composite = true;
+    let calls = 0;
+    let timeouts = 0;
     let again: string[] = [];
     let alone = false;
     const older = (line: string): void => {
@@ -349,42 +364,57 @@ export const fillRatesExtractor: Extractor<Sourced<FillRateData>> = {
         advance();
         continue;
       }
+      // Ending holds by construction: past the bound, whatever is left goes the older way.
+      if (++calls > FILL_RATE_LOOP.spare + FILL_RATE_LOOP.perRead * (todo.length + made)) {
+        older(routeFailedLine("LOOP_GUARD"));
+        continue;
+      }
       const retrying = again.length > 0;
       const chunk = retrying ? undefined : chunks[0];
       const describes = retrying ? again : chunk?.big || alone ? [] : todo.slice(next).filter((o) => !plans.has(o)).slice(0, FILL_RATE_DESCRIBES);
       again = [];
       if (chunk) alone = false;
       const reads: CompositeRead[] = [...(chunk?.queries ?? []).map((query, i) => ({ referenceId: `count${i}`, query })), ...describes.map((object, i) => ({ referenceId: `describe${i}`, describe: object }))];
+      // Nothing to ask: no call is sent, and the bound above counts it.
+      if (!reads.length) continue;
       // One call, whatever it holds: Salesforce charges a Composite call once (DECISIONS.md 908).
       ctx.client.budget.assertCanSpend(1);
       let answers: Map<string, CompositeAnswer>;
       try {
         answers = await ctx.client.compositeRead(reads);
       } catch (err) {
-        // Refused whole, or answered in a shape we don't read, the route is no use: this call's reads and
-        // the rest go the old way, and our log says so once.
-        if (err instanceof SalesforceError && err.code === "BAD_COMPOSITE_RESPONSE") {
-          older(routeUnreadLine(err.status));
+        // A stop for the whole run goes up as it would from any read; a request our own allowlist refused is our bug.
+        if (err instanceof BudgetStopError || err instanceof ForbiddenOperationError || err instanceof UnfilterableFieldError) throw err;
+        const kind = classifyError(err);
+        if (kind === "api_limit" || kind === "auth_lost") throw err;
+        const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+        // Failed whole any other way, the route is no use: this call's reads and the rest go the older way,
+        // whatever that way then makes of the same org, and our log says so once.
+        if (!timedOut) {
+          if (!(err instanceof SalesforceError)) older(routeFailedLine(err instanceof Error ? err.name : "UNKNOWN"));
+          else if (err.code === "BAD_COMPOSITE_RESPONSE") older(routeUnreadLine(err.status));
+          else if (ROUTE_REFUSED.has(err.status)) older(routeRefusedLine(err.code, err.status));
+          else older(routeFailedLine(err.code, err.status));
           continue;
         }
-        if (err instanceof SalesforceError && ROUTE_REFUSED.has(err.status)) {
-          older(routeRefusedLine(err.code, err.status));
+        // Timed out: never blamed on what rode with it. Three calls in a row timing out is the route, not a read.
+        if (++timeouts >= 3) {
+          older(routeFailedLine(err.name));
           continue;
         }
-        if (err instanceof BudgetStopError) throw err;
         if (chunk && describes.length) {
           // Counts and describes together: each asked again apart, the counts after the describes.
           again = describes;
           alone = true;
         } else if (chunk) {
-          // Counts alone, as the old route's batch: too slow, Salesforce's reason, or thrown to be read again (DECISIONS.md 702).
-          const reason = failedCount(err, "This information");
-          answered(chunk, chunk.queries.map(() => ({ ok: false as const, reason })));
+          // Counts alone timing out: those counts go the older way, which costs them only if it times out too.
+          await countBatch(chunk);
         } else if (retrying) for (const object of describes) await describeOne(object);
         else again = describes;
         advance();
         continue;
       }
+      timeouts = 0;
       // A count Salesforce didn't answer before the last delivery is thrown here, to be read again (DECISIONS.md 702).
       if (chunk) {
         answered(

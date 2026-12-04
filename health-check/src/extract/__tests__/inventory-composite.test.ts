@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DomainModule } from "../../domains/types.ts";
+import { SF_DEFAULTS } from "../../config.ts";
 import { readCheckpoint } from "../../engine/checkpoint.ts";
+import { withStepLog } from "../types.ts";
 import { runHealthCheck, type RunOptions } from "../../engine/run.ts";
 import { authorise, COMPOSITE_MAX_QUERIES, COMPOSITE_MAX_SUBREQUESTS } from "../../salesforce/allowlist.ts";
 import { ApiBudget, BudgetStopError } from "../../salesforce/budget.ts";
@@ -14,7 +16,7 @@ import { tempDir } from "../../testing/harness.ts";
 import { loadCalibration, syntheticProvider } from "../../testing/replay.ts";
 import { Simulator, SYNTHETIC_RECORDS, type SimulatorOptions } from "../../testing/simulator.ts";
 import { AS_OF, CONNECTED_USER, RECORD_COUNTS } from "../../testing/synthetic-org.ts";
-import { COUNT_TOO_SLOW, FILL_RATE_BIG_OBJECT, FILL_RATE_DESCRIBES, fillRatesExtractor, INVENTORY_FILE } from "../inventory.ts";
+import { COUNT_TOO_SLOW, FILL_RATE_BIG_OBJECT, FILL_RATE_LOOP, FILL_RATE_DESCRIBES, fillRatesExtractor, INVENTORY_FILE } from "../inventory.ts";
 
 // DECISIONS.md 908: the fill-rate step reads through Salesforce's Composite call,
 // up to five counts and the describes it needs next in one call, charged once.
@@ -34,8 +36,8 @@ const fillOutput = (dir: string): string => {
 };
 /** The step's own lines in our log, and every read run.json says was refused. */
 const STEP = fillRatesExtractor.id;
-const refusedLine = (code: string, status: number) => `${STEP}: Salesforce refused its Composite call (${code}, HTTP ${status}), so the fill rates were read the older way.`;
-const unreadLine = (status: number) => `${STEP}: Salesforce's Composite call answered in a shape we don't read (HTTP ${status}), so the fill rates were read the older way.`;
+const refusedLine = (code: string, status: number) => `  ${STEP}: Salesforce refused its Composite call (${code}, HTTP ${status}), so the fill rates were read the older way.`;
+const unreadLine = (status: number) => `  ${STEP}: Salesforce's Composite call answered in a shape we don't read (HTTP ${status}), so the fill rates were read the older way.`;
 /** What the synthetic org refuses by either route (Project_Line__c's describe), and nothing more. */
 const refusedOnACleanRun = async () => (await run(new Org())).run.readsRefused ?? [];
 const logged = () => {
@@ -138,7 +140,7 @@ describe("the same rows by either route (DECISIONS.md 908)", () => {
 });
 
 /** A made-up org for the step alone: each object one countable field (or `fields`), described by the step itself. */
-function fakeStep(objects: Array<{ name: string; count: number; fields?: number }>, options: { refuse?: (nth: number) => boolean; budget?: ApiBudget; fail?: (nth: number, reads: CompositeRead[]) => Error | null } = {}) {
+function fakeStep(objects: Array<{ name: string; count: number; fields?: number }>, options: { refuse?: (nth: number) => boolean; budget?: ApiBudget; fail?: (nth: number, reads: CompositeRead[]) => Error | null; failBatch?: (qs: string[]) => Error | null } = {}) {
   const budget = options.budget ?? new ApiBudget({ stopAtShare: 1 });
   if (!options.budget) budget.observe(0, 10_000_000);
   const log = { composite: [] as CompositeRead[][], refused: 0, describes: [] as string[], batches: [] as string[][], tries: 0 };
@@ -166,6 +168,8 @@ function fakeStep(objects: Array<{ name: string; count: number; fields?: number 
     queryBatch: async (qs: string[]) => {
       send();
       log.batches.push(qs);
+      const failed = options.failBatch?.(qs);
+      if (failed) throw failed;
       return qs.map((q) => ({ ok: true, result: { records: [answer(q)], totalSize: 1, truncated: false } }));
     },
     compositeRead: async (reads: CompositeRead[]): Promise<Map<string, CompositeAnswer>> => {
@@ -373,13 +377,42 @@ describe("a whole call that fails (DECISIONS.md 908)", () => {
     assert.deepEqual([queriesOf(fourth!), describesOf(fourth!)], [queriesOf(second!), []], "the counts weren't asked again on their own");
   });
 
-  test("a call of counts alone timing out marks only its objects too slow, as the old route's batch did", async () => {
-    const step = fakeStep(objectsOf(30), { fail: (_nth, reads) => (reads.some((r) => r.query?.endsWith(" FROM Lead")) ? timeout() : null) });
+  test("a call of counts alone timing out sends those counts by the older route's batch, charged as it charges", async () => {
+    const lead = (qs: Array<string | undefined>) => qs.some((q) => q?.endsWith(" FROM Lead"));
+    const step = fakeStep(objectsOf(30), { fail: (_nth, reads) => (lead(reads.map((r) => r.query)) ? timeout() : null) });
+    const out = await step.go();
+    assert.equal(JSON.stringify(out), JSON.stringify(await fakeStep(objectsOf(30)).go()));
+    assert.equal(step.log.batches.length, 1);
+    assert.ok(lead(step.log.batches[0]!));
+    // Every Composite call once, and the batch a call a count.
+    assert.equal(step.budget.callsMade, step.log.composite.length + step.log.batches[0]!.length);
+    assert.equal(step.log.describes.length, 0, "a describe was read alone");
+  });
+
+  test("and if that batch times out too, only its objects are too slow, as on the older route", async () => {
+    const lead = (qs: Array<string | undefined>) => qs.some((q) => q?.endsWith(" FROM Lead"));
+    const step = fakeStep(objectsOf(30), { fail: (_nth, reads) => (lead(reads.map((r) => r.query)) ? timeout() : null), failBatch: (qs) => (lead(qs) ? timeout() : null) });
     const out = await step.go();
     assert.ok(out.status === "ok");
     const slow = out.data.objects.filter((o) => "unavailable" in o).map((o) => [o.object, (o as { unavailable: string }).unavailable]);
     assert.deepEqual(slow, objectsOf(5).map((o) => [o.name, COUNT_TOO_SLOW]));
-    assert.equal(step.log.describes.length, 0, "a describe was read alone");
+  });
+
+  test("timeouts with answers between them are never three in a row: the route is kept", async () => {
+    const lines: string[] = [];
+    const step = fakeStep(objectsOf(60), { fail: (nth) => (nth % 2 === 0 && nth <= 12 ? timeout() : null) });
+    const out = await withStepLog((l) => void lines.push(l), () => step.go());
+    assert.equal(JSON.stringify(out), JSON.stringify(await fakeStep(objectsOf(60)).go()));
+    assert.deepEqual(lines, [], "the route was given up");
+  });
+
+  test("three calls timing out in a row: the route is no use, the rest goes the older way, noted once", async () => {
+    const lines: string[] = [];
+    const step = fakeStep(objectsOf(30), { fail: (nth) => (nth >= 2 ? timeout() : null) });
+    const out = await withStepLog((l) => void lines.push(l), () => step.go());
+    assert.equal(JSON.stringify(out), JSON.stringify(await fakeStep(objectsOf(30)).go()));
+    assert.equal(step.log.composite.length, 4);
+    assert.deepEqual(lines, ["Salesforce's Composite call failed (TimeoutError), so the fill rates were read the older way."]);
   });
 
   test("a describe in two calls that fail is read by a direct GET, and the rows are whole", async () => {
@@ -390,12 +423,14 @@ describe("a whole call that fails (DECISIONS.md 908)", () => {
     assert.deepEqual(step.log.describes, objectsOf(8).map((o) => o.name));
   });
 
-  test("on a whole run: the first call timing out has its describes asked again, the first counts (alone) timing out marks Account and Contact too slow, and the run goes on", async () => {
+  test("on a whole run: the first call timing out has its describes asked again, the first counts (alone) timing out go by the older route's batch, and every row is there", async () => {
     let counted = false;
     const org = new Org({ refuse: (nth, r) => (nth === 1 || (!counted && countsIn(r).length > 0 && (counted = true)) ? timeout() : null) });
     const result = await run(org);
     const rows = (JSON.parse(inventoryText(result.dir)) as { fillRates: { rows: Array<{ object: string; unavailable?: string }> } }).fillRates.rows;
-    assert.deepEqual(rows.filter((r) => r.unavailable === COUNT_TOO_SLOW).map((r) => r.object), ["Account", "Contact"]);
+    assert.ok(!rows.some((r) => r.unavailable === COUNT_TOO_SLOW));
+    assert.equal(fillOutput(result.dir), fillOutput((await run(new Org())).dir));
+    assert.ok(org.requests.some((r) => r.url.endsWith("/composite/batch") && /FROM%20Account/.test(r.body ?? "")), "Account's counts didn't go by the older route's batch");
     const [first, second] = org.requests.filter(isComposite).map(subrequestsOf);
     assert.deepEqual(second!.map((s) => s.url), first!.map((s) => s.url), "the describes weren't asked again");
     assert.ok(!("unavailable" in rows.find((r) => r.object === "Invoice__c")!));
@@ -501,7 +536,10 @@ describe("the read-only boundary on the new route (DECISIONS.md 908)", () => {
  * times out, a `flaky` object's describe answers 503 once, the `malformed` nth Composite call answers in a shape
  * we don't read, and `oldRoute` refuses every Composite call as an org without it would.
  */
-type BulkOptions = { k: number; slow?: (i: number) => boolean; maxDescribes?: number; flaky?: number[]; flakyAs?: [number, string]; malformed?: number; oldRoute?: boolean };
+type BulkOptions = { k: number; slow?: (i: number) => boolean; maxDescribes?: number; flaky?: number[]; flakyAs?: [number, string]; malformed?: number; oldRoute?: boolean; failing?: Failing };
+/** Every Composite call from the `from`th answering `status` whole, with Salesforce's `code` or no body at all. */
+type Failing = { from: number; status: number; code?: string };
+const failingAnswer = (f: Failing): TransportResponse => (f.code ? errorResponse(f.status, f.code) : { status: f.status, header: () => null, text: "" });
 class Bulk extends Simulator {
   readonly o: BulkOptions;
   composites = 0;
@@ -549,6 +587,7 @@ class Bulk extends Simulator {
       this.requests.push(request);
       const nth = ++this.composites;
       if (this.o.oldRoute) return errorResponse(404, "NOT_FOUND");
+      if (this.o.failing && nth >= this.o.failing.from) return failingAnswer(this.o.failing);
       const subs = subrequestsOf(request);
       if (this.#slow(countsIn(request))) throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
       if (this.o.maxDescribes !== undefined && subs.filter((s) => s.url.endsWith("/describe")).length > this.o.maxDescribes) throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
@@ -644,4 +683,103 @@ describe("never fewer fill rates than the old route for the same answers (DECISI
       assert.deepEqual(result.run.readsRefused ?? [], []);
     });
   }
+});
+
+describe("a Composite call that keeps failing (DECISIONS.md 908)", () => {
+  const failedLine = (code: string, status: number) => `  ${STEP}: Salesforce's Composite call failed (${code}, HTTP ${status}), so the fill rates were read the older way.`;
+  const cases: Array<[string, number, string | undefined, string]> = [
+    ["503 SERVER_UNAVAILABLE", 503, "SERVER_UNAVAILABLE", "SERVER_UNAVAILABLE"],
+    ["500 UNKNOWN_EXCEPTION", 500, "UNKNOWN_EXCEPTION", "UNKNOWN_EXCEPTION"],
+    ["502 with no code", 502, undefined, "HTTP_502"],
+    ["429, after the client's retries", 429, "TOO_MANY_REQUESTS", "TOO_MANY_REQUESTS"],
+  ];
+  for (const [name, status, code, shown] of cases) {
+    for (const from of [1, 3]) {
+      for (const last of [false, true]) {
+        const when = `${from === 1 ? "from the first call" : "from the third call"}${last ? ", on the last delivery" : ""}`;
+        test(`${name} ${when}, the 40-object org: the older route's rows, step done, its refusals, noted once`, async () => {
+          const failing = { from, status, ...(code ? { code } : {}) };
+          const now = new Bulk({ k: 40, failing });
+          const out = logged();
+          const a = await run(now, { log: out.log, lastDelivery: last });
+          const b = await run(new Bulk({ k: 40, oldRoute: true }), { lastDelivery: last });
+          assert.equal(fillOutput(a.dir), fillOutput(b.dir));
+          assert.equal(a.run.steps.find((s) => s.id === STEP)!.status, "done");
+          assert.deepEqual(a.run.readsRefused ?? [], b.run.readsRefused ?? []);
+          assert.deepEqual(out.route(), [failedLine(shown, status)]);
+          // The failing call sent once and again by the client's own retries, then never again.
+          assert.equal(now.composites, from + SF_DEFAULTS.maxRetries, "the Composite call was tried again after it failed");
+        });
+        test(`${name} ${when}, the synthetic org: the older route's rows, step done, its refusals, noted once`, async () => {
+          const f = { from, status, ...(code ? { code } : {}) };
+          const now = new Org({ refuse: (nth) => (nth >= from ? failingAnswer(f) : null) });
+          const out = logged();
+          const a = await run(now, { log: out.log, lastDelivery: last });
+          const b = await run(oldRoute(), { lastDelivery: last });
+          assert.equal(fillOutput(a.dir), fillOutput(b.dir));
+          assert.equal(a.run.steps.find((s) => s.id === STEP)!.status, "done");
+          assert.deepEqual(a.run.readsRefused ?? [], b.run.readsRefused ?? []);
+          assert.deepEqual(out.route(), [failedLine(shown, status)]);
+        });
+      }
+    }
+  }
+
+  test("a session Salesforce no longer accepts stops the step as any read would: never the older way", async () => {
+    const out = logged();
+    const a = await run(new Org({ refuse: () => errorResponse(401, "INVALID_SESSION_ID") }), { log: out.log });
+    const step = a.run.steps.find((s) => s.id === STEP)!;
+    assert.deepEqual([step.status, step.error], ["failed", "Salesforce no longer accepts the connection."]);
+    assert.deepEqual(out.route(), []);
+  });
+
+  test("a call that never answers at all (no HTTP status): the older way, noted once without a status", async () => {
+    const out = logged();
+    const a = await run(new Org({ refuse: () => new TypeError("fetch failed") }), { log: out.log });
+    assert.equal(fillOutput(a.dir), fillOutput((await run(oldRoute())).dir));
+    assert.deepEqual(out.route(), [`  ${STEP}: Salesforce's Composite call failed (TypeError), so the fill rates were read the older way.`]);
+  });
+});
+
+describe("the loop's bound (DECISIONS.md 908)", () => {
+  test("past the bound, what is left goes the older way, the rows whole, noted once", async () => {
+    const saved = { ...FILL_RATE_LOOP };
+    // Two calls allowed: the describes, then one of counts; the rest by the older route.
+    Object.assign(FILL_RATE_LOOP, { perRead: 0, spare: 2 });
+    try {
+      const lines: string[] = [];
+      const step = fakeStep(objectsOf(30));
+      const out = await withStepLog((l) => void lines.push(l), () => step.go());
+      assert.equal(JSON.stringify(out), JSON.stringify(await fakeStep(objectsOf(30)).go()));
+      assert.equal(step.log.composite.length, 2);
+      assert.ok(step.log.batches.length > 0);
+      assert.deepEqual(lines, ["Salesforce's Composite call failed (LOOP_GUARD), so the fill rates were read the older way."]);
+    } finally {
+      Object.assign(FILL_RATE_LOOP, saved);
+    }
+  });
+
+  test("the bound counts the calls of counts, not only the objects: wide objects stay inside one call a read", async () => {
+    const saved = { ...FILL_RATE_LOOP };
+    Object.assign(FILL_RATE_LOOP, { perRead: 1, spare: 1 });
+    try {
+      const lines: string[] = [];
+      // Four objects of 260 fields: more calls of counts than objects.
+      const step = fakeStep(objectsOf(4, () => 260));
+      await withStepLog((l) => void lines.push(l), () => step.go());
+      assert.ok(step.log.composite.length > 4 + 1, String(step.log.composite.length));
+      assert.deepEqual(lines, []);
+    } finally {
+      Object.assign(FILL_RATE_LOOP, saved);
+    }
+  });
+
+  test("the bound is never reached on an ordinary run, however the calls go", async () => {
+    const lines: string[] = [];
+    for (const fail of [() => null, (nth: number) => (nth % 2 === 0 ? new DOMException("The operation was aborted due to timeout", "TimeoutError") : null)]) {
+      await withStepLog((l) => void lines.push(l), () => fakeStep(objectsOf(90, (i) => 1 + ((i * 37) % 260))).go());
+      await withStepLog((l) => void lines.push(l), () => fakeStep(objectsOf(90, (i) => 1 + ((i * 37) % 260)), { fail }).go());
+    }
+    assert.ok(!lines.some((l) => l.includes("LOOP_GUARD")), lines.join("\n"));
+  });
 });

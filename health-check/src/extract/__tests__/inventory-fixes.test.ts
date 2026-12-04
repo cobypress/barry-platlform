@@ -59,7 +59,8 @@ const describes = (r: TransportRequest): string[] => [new URL(r.url).pathname, .
 
 /**
  * The simulator, with every call holding the first batch's fill-rate counts timing out as fetch's own timeout
- * does: a call of those counts and describes, then the counts alone (DECISIONS.md 908).
+ * does: a call of those counts and describes, then the counts alone, then the older route's batch of them
+ * (DECISIONS.md 908).
  */
 class SlowFirstBatch extends Simulator {
   slowed = 0;
@@ -94,8 +95,8 @@ describe("[1] the inventory never fails a run", () => {
     assert.ok(rows.find((r) => r.object === "Lead")?.fields);
     assert.equal(first.run.steps.find((s) => s.id === fillRatesExtractor.id)!.status, "done");
 
-    // Tried with the describes that rode it, then alone, and no more.
-    assert.equal(slow.slowed, 2);
+    // Tried with the describes that rode it, then alone, then by the older route's batch, and no more.
+    assert.equal(slow.slowed, 3);
     const timedOut = slow.first!;
     const again = new Simulator();
     await runHealthCheck({ provider: syntheticProvider, calibration: loadCalibration(), modules: ALL_MODULES, outDir, now: new Date(AS_OF), transport: again, connectedUser: CONNECTED_USER, inventory: true, resume: first.run.id });
@@ -108,7 +109,8 @@ describe("[1] the inventory never fails a run", () => {
     const budget = new ApiBudget({ stopAtShare: 1 });
     budget.observe(0, 100_000);
     let calls = 0;
-    // Its Composite call answers from these (DECISIONS.md 908): the describes come back, the counts' call times out.
+    // Its Composite call answers from these (DECISIONS.md 908): the describes come back, the counts' call times out,
+    // and the older route's batch those counts then go by fails too.
     const client = withCompositeRead({
       budget,
       recordCounts: async () => [{ name: "Account", count: 10 }],
@@ -131,9 +133,9 @@ describe("[1] the inventory never fails a run", () => {
     const withAccess = { ...ctx, get: (e: { id: string }) => (e.id === "record-type-use" ? { access: { status: "ok", viewAllData: true, viewAllRecords: [] } } : ctx.get()) };
     const once = await fillRatesExtractor.run(withAccess as never);
     assert.ok(once.status === "ok");
-    assert.equal(sent.length, 1);
+    assert.equal(sent.length, 2);
     await fillRatesExtractor.run(withAccess as never);
-    assert.equal(sent.length, 1, "the second try sent the batch again");
+    assert.equal(sent.length, 2, "the second try sent the batch again");
     assert.ok((kept.get("inventory-fill-rates") ?? []).length >= 4);
   });
 
