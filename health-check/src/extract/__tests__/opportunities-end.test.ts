@@ -626,7 +626,8 @@ describe("a run in flight with a deals checkpoint from version 4", () => {
     assert.deepEqual(otherMetrics(resumed.output!.metrics), otherMetrics(fresh.output!.metrics));
     for (const id of COMMIT_SHARES) assert.deepEqual(finding(resumed.output!.findings, id), finding(atTheRun.findings, id), id);
     assert.deepEqual(metric(resumed.output!.metrics, AGAINST_QUOTA), metric(atTheRun.metrics, AGAINST_QUOTA));
-    assert.equal(resumed.run.steps.find((s) => s.id === "forecast")?.version, 4);
+    // 5 since DECISIONS.md 919 (a forecast amount past 1e15 read as none).
+    assert.equal(resumed.run.steps.find((s) => s.id === "forecast")?.version, 5);
   });
 });
 
@@ -775,7 +776,7 @@ describe("the Commit figures read late, after a deal in Commit at the run's date
     assert.ok(queries.some((q) => /FROM ForecastingFact/.test(q)));
     // Every other step was reused as it was.
     assert.ok(!queries.some((q) => /FROM Opportunity WHERE \(CreatedDate|FROM OpportunityHistory/.test(q)), "the deals were kept");
-    assert.deepEqual(["next-steps", "forecast"].map((id) => resumed.run.steps.find((s) => s.id === id)?.version), [2, 4]);
+    assert.deepEqual(["next-steps", "forecast"].map((id) => resumed.run.steps.find((s) => s.id === id)?.version), [2, 5]);
     assert.ok(ok(checkpoint<Sourced<string[]>>(first.dir, "next-steps")).includes(later.id));
 
     // Missing next steps is the run's date's; the Commit figures leave the deal out, as the late run's do.

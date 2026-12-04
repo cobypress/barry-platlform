@@ -1,23 +1,48 @@
+import { printableMoney } from "../engine/money-limit.ts";
+import { named } from "../engine/named.ts";
+import { said, type Said } from "../engine/org-words.ts";
+import { grouped } from "../engine/said-forms.ts";
 import { forecastTypesAmbiguous } from "../salesforce/refusal-words.ts";
 import { FIELD_SPECS, planFields } from "./fields.ts";
 import { monthsBefore, readSoql, soqlDate, soqlDateTime, soqlUpTo, type Extractor, type SourceInfo, type Sourced } from "./types.ts";
 
 export type ForecastTypeRow = { Id: string; DeveloperName: string; IsActive: boolean; IsAmount: boolean };
-export type QuotaRow = { QuotaOwnerId: string; QuotaAmount: number | null; StartDate: string; ForecastingTypeId: string | null };
+export type QuotaRow = {
+  QuotaOwnerId: string;
+  QuotaAmount: number | null;
+  StartDate: string;
+  ForecastingTypeId: string | null;
+  /** Its QuotaAmount was not finite or past MONEY_LIMIT, so it is read as none, as a blank one is (DECISIONS.md 919). Absent otherwise. */
+  QuotaAmountTooLarge?: true;
+};
 export type QuotaData = { types: Sourced<ForecastTypeRow[]>; quotas: Sourced<QuotaRow[]> };
 
 const QUOTA_MONTHS_BACK = 15;
+
+/** Whether a money field as read is no real figure: a number not finite or past MONEY_LIMIT (DECISIONS.md 916, 919). Null and absent are blank, not this. */
+export const tooLarge = (amount: unknown): boolean => typeof amount === "number" && !printableMoney(amount);
+
+/** A quota whose amount is no real figure, read as none and marked (DECISIONS.md 919). Any other row is returned as it is. */
+export const quotaRead = (q: QuotaRow): QuotaRow => (tooLarge(q.QuotaAmount) ? { ...q, QuotaAmount: null, QuotaAmountTooLarge: true } : q);
+
+/** What a figure that read quotas says of those it counted as not set for being too large (DECISIONS.md 919). Null when none were. */
+export function quotasTooLargeNote(quotasTooLarge: number): Said | null {
+  if (quotasTooLarge === 1) return named(said`1 quota has an amount that can't be a real figure, so we count it as not set.`, { quotasTooLarge });
+  if (quotasTooLarge > 1) return named(said`${grouped(quotasTooLarge)} quotas have an amount that can't be a real figure, so we count them as not set.`, { quotasTooLarge });
+  return null;
+}
 
 // INVALID_TYPE here means Forecasting isn't turned on, which arrives as
 // `unavailable` and becomes not measurable. It's never read as a zero.
 export const quotasExtractor: Extractor<QuotaData> = {
   id: "forecast-quotas",
-  version: 1,
+  // 2: a QuotaAmount past MONEY_LIMIT is read as none and its row marked (DECISIONS.md 919), so a
+  // checkpoint from 1, which may hold one as read, is read again rather than summed into coverage.
+  version: 2,
   async run(ctx) {
-    return {
-      types: await readSoql(ctx, "SELECT Id, DeveloperName, IsActive, IsAmount FROM ForecastingType"),
-      quotas: await readSoql(ctx, `SELECT QuotaOwnerId, QuotaAmount, StartDate, ForecastingTypeId FROM ForecastingQuota WHERE StartDate >= ${soqlDate(monthsBefore(ctx.now, QUOTA_MONTHS_BACK))}`),
-    };
+    const types = await readSoql<ForecastTypeRow>(ctx, "SELECT Id, DeveloperName, IsActive, IsAmount FROM ForecastingType");
+    const quotas = await readSoql<QuotaRow>(ctx, `SELECT QuotaOwnerId, QuotaAmount, StartDate, ForecastingTypeId FROM ForecastingQuota WHERE StartDate >= ${soqlDate(monthsBefore(ctx.now, QUOTA_MONTHS_BACK))}`);
+    return { types, quotas: quotas.status === "ok" ? { ...quotas, data: quotas.data.map(quotaRead) } : quotas };
   },
 };
 
@@ -47,7 +72,35 @@ export type ForecastItemRow = {
   /** Absent when the org doesn't have the field: see `missingFields` on the source. */
   AmountWithoutAdjustments?: number | null;
   HasAdjustment?: boolean;
+  /**
+   * Which of its amounts were not finite or past MONEY_LIMIT, each read as none, as a blank one is
+   * (DECISIONS.md 919). Absent otherwise.
+   */
+  AmountsTooLarge?: Array<"ForecastAmount" | "AmountWithoutAdjustments">;
 };
+
+/** What a figure that read forecast amounts says of the rows it counted as having none for being too large (DECISIONS.md 919). Null when none were. */
+export function forecastRowsTooLargeNote(rowsTooLarge: number): Said | null {
+  if (rowsTooLarge === 1) return named(said`1 forecast row has an amount that can't be a real figure, so we count it as having no amount.`, { rowsTooLarge });
+  if (rowsTooLarge > 1) return named(said`${grouped(rowsTooLarge)} forecast rows have an amount that can't be a real figure, so we count them as having no amount.`, { rowsTooLarge });
+  return null;
+}
+
+/** A forecast row with an amount that is no real figure: that amount read as none, and the row marked (DECISIONS.md 919). Any other row as it is. */
+export function forecastItemRead(r: ForecastItemRow): ForecastItemRow {
+  const forecast = tooLarge(r.ForecastAmount);
+  const before = tooLarge(r.AmountWithoutAdjustments);
+  if (!forecast && !before) return r;
+  const dropped: NonNullable<ForecastItemRow["AmountsTooLarge"]> = [...(forecast ? ["ForecastAmount" as const] : []), ...(before ? ["AmountWithoutAdjustments" as const] : [])];
+  return { ...r, ...(forecast ? { ForecastAmount: null } : {}), ...(before ? { AmountWithoutAdjustments: null } : {}), AmountsTooLarge: dropped };
+}
+
+/**
+ * A row that would have had both amounts but for one read as none (DECISIONS.md 919): one a figure
+ * comparing the two would have used, so it says so. A row with another amount blank wouldn't have been used.
+ */
+export const forecastRowDropped = (r: ForecastItemRow): boolean =>
+  !!r.AmountsTooLarge?.length && (r.ForecastAmount !== null || r.AmountsTooLarge.includes("ForecastAmount")) && (r.AmountWithoutAdjustments != null || r.AmountsTooLarge.includes("AmountWithoutAdjustments"));
 export type ForecastFactRow = { OpportunityId: string; ForecastCategoryName: string | null; PeriodId: string };
 export type ForecastData = {
   periods: Sourced<PeriodRow[]>;
@@ -78,7 +131,9 @@ export const forecastExtractor: Extractor<ForecastData> = {
   // Commit figures can leave out a deal whose category then can't be read
   // (DECISIONS.md 466). A version 3 checkpoint has no such list, and its facts
   // may have been read after a deal open at the run's date had closed.
-  version: 4,
+  // 5: a forecast row's amount past MONEY_LIMIT is read as none and the row marked (DECISIONS.md 919), so
+  // a checkpoint from 4, which may hold one as read, is read again rather than set against the others.
+  version: 5,
   // Nothing is kept under this key now. It's declared only so pages a run
   // stopped on the earlier keyset read left behind are cleared (decision 467).
   partialKeys: ["closed-since-the-run"],
@@ -105,9 +160,10 @@ export const forecastExtractor: Extractor<ForecastData> = {
         closedSinceTheRun: { status: "unavailable", reason, source: closedSource },
       };
     }
-    const items: Sourced<ForecastItemRow[]> = plan.ok
+    const read: Sourced<ForecastItemRow[]> = plan.ok
       ? await readSoql(ctx, `${itemSoql} WHERE ${inPeriods}`, { maxRecords: FORECAST_MAX_ROWS, missingFields: plan.missing })
       : { status: "unavailable", reason: plan.reason, source: { kind: "soql", api: "rest", query: `${itemSoql} WHERE ${inPeriods}` } };
+    const items: Sourced<ForecastItemRow[]> = read.status === "ok" ? { ...read, data: read.data.map(forecastItemRead) } : read;
     const facts = await readSoql<ForecastFactRow>(ctx, `${factSoql} WHERE ${inPeriods}`, { maxRecords: FORECAST_MAX_ROWS });
     // Read whole, from its first row, every time the step runs: set against facts
     // read afresh, pages kept from before a stop would miss a deal closed since
