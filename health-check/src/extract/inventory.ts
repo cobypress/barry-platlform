@@ -1,6 +1,6 @@
 import { redactSecrets } from "../privacy/secrets.ts";
 import { BudgetStopError } from "../salesforce/budget.ts";
-import { classifyError, isUnavailable, runStoppedWords, type OrgLimit, type SalesforceError } from "../salesforce/client.ts";
+import { classifyError, isUnavailable, lastDelivery, runStoppedWords, SalesforceError, type CompositeAnswer, type CompositeRead, type OrgLimit } from "../salesforce/client.ts";
 import { INVENTORY_VERSION, NAME_MAX, type ConnectedAppRow, type FillRateObject, type Inventory, type LimitRow, type PackageRow, type RiskyPermissionHoldersRow, type RiskyPermissionRow } from "../schemas/inventory.ts";
 import type { Calibration } from "../schemas/index.ts";
 import { lapse, onIntegrationLicence } from "../domains/logins.ts";
@@ -11,7 +11,7 @@ import { orgDocumentationExtractor, type ConnectedAppRow as AppSetting } from ".
 import { accessExtractor, holding, holdersOf, PRIVILEGED_RULES, privilegedHolding, privilegedPermissionsExtractor, type AccessData, type AccessAssignment, type Holding, type PrivilegedPermission, type PrivilegedPermissions } from "./security.ts";
 import { accessOf, isPartlyHidden, recordTypeUseExtractor } from "./record-types.ts";
 import { licencesExtractor, loginsExtractor, usersExtractor, type LoginSummary, type PackageLicenseRow, type UserRow } from "./users.ts";
-import { daysBefore, limitsReadingOf, readableReason, readName, readSoql, refusalReason, type ExtractContext, type Extractor, type Sourced, type SourceInfo } from "./types.ts";
+import { daysBefore, limitsReadingOf, noteRouteRefused, readableReason, readName, readSoql, refusalReason, type ExtractContext, type Extractor, type Sourced, type SourceInfo } from "./types.ts";
 
 // The org's inventory (DECISIONS.md 603 to 605): the whole picture of fields,
 // packages, connected apps, risky permissions and limits, kept as data for the
@@ -66,7 +66,7 @@ function namer(): { fit: (value: string, max?: number) => string; notes: () => s
 export const FILL_RATE_MAX_OBJECTS = 300;
 /** Fields counted in one query, as the field usage step counts them. */
 export const FILL_RATE_FIELDS_PER_QUERY = 50;
-/** Counts in one composite call: few, so one slow count can't time out many (DECISIONS.md 609). */
+/** Counts in one call: few, so one slow count can't time out many (DECISIONS.md 609). Composite takes at most 5 queries too. */
 export const FILL_RATE_BATCH = 5;
 /** An object with more records than this is counted in calls of its own. */
 export const FILL_RATE_BIG_OBJECT = 1_000_000;
@@ -157,10 +157,89 @@ async function fillRateScope(ctx: ExtractContext): Promise<Scope> {
 }
 
 type Planned = { object: string; fields: string[]; skipped: Array<{ field: string; reason: string }>; queries: string[] };
+type Counted = { ok: true; row: Record<string, number> } | { ok: false; reason: string };
+/** Objects whose counts are sent together, as one flush sent them before 908, and their answers as they come. */
+type Group = { plans: Planned[]; results: Counted[]; left: number };
+/** Up to FILL_RATE_BATCH of a group's counts: what one call carries. */
+type Chunk = { group: Group; at: number; queries: string[]; big: boolean };
+
+/** Describes one Composite call carries beside its counts: the objects the step needs next (DECISIONS.md 908). */
+export const FILL_RATE_DESCRIBES = 20;
+/**
+ * A whole Composite call answered with one of these is the route refused, not
+ * the reads (DECISIONS.md 908): the step reads the rest the way it did before.
+ */
+const ROUTE_REFUSED: ReadonlySet<number> = new Set([400, 403, 404, 405]);
+export const COMPOSITE_ROUTE = "Salesforce's Composite call for the fill rates";
+
+/** What an object's describe gives the counts: the fields counted, those skipped with why, and the queries. */
+function planOf(object: string, described: { fields: DescribeField[] }): Planned {
+  const counted = described.fields.filter((f) => skipReason(f) === null).map((f) => f.name);
+  const skipped = described.fields.flatMap((f) => {
+    const reason = skipReason(f);
+    return reason ? [{ field: f.name, reason }] : [];
+  });
+  const queries: string[] = [];
+  for (let i = 0; i < counted.length; i += FILL_RATE_FIELDS_PER_QUERY) queries.push(fillRateQuery(object, counted.slice(i, i + FILL_RATE_FIELDS_PER_QUERY)));
+  // An object with no field to count still has its records counted.
+  if (queries.length === 0) queries.push(fillRateQuery(object, []));
+  return { object, fields: counted, skipped, queries };
+}
+
+/** Each object of a group whose counts have all come back, as it's kept. */
+function finished(group: Group, counts: Map<string, number>): FillRateObject[] {
+  let at = 0;
+  const out: FillRateObject[] = [];
+  for (const plan of group.plans) {
+    const own = group.results.slice(at, at + plan.queries.length);
+    at += plan.queries.length;
+    const failed = own.find((r) => !r.ok);
+    if (failed && !failed.ok) {
+      out.push({ object: plan.object, unavailable: failed.reason });
+      continue;
+    }
+    const rows = own.map((r) => (r.ok ? r.row : {}));
+    // A count Salesforce didn't give as a whole number is never read as one: no record count, no object.
+    const records = countOf(rows[0]?.n);
+    if (records === null) {
+      out.push({ object: plan.object, unavailable: RECORDS_NOT_READ });
+      continue;
+    }
+    const listed = counts.get(plan.object);
+    if (listed !== undefined && Math.abs(listed - records) > Math.max(COUNTS_DIFFER_BY, Math.max(listed, records) / 10)) {
+      out.push({ object: plan.object, unavailable: COUNTS_DISAGREE });
+      continue;
+    }
+    const fields: Array<{ field: string; filled: number; share: number | null }> = [];
+    const notMeasured: Array<{ field: string; reason: string }> = [];
+    plan.fields.forEach((field, i) => {
+      // Each field against its own query's records: a record added between two queries moves only that one's.
+      const row = rows[Math.floor(i / FILL_RATE_FIELDS_PER_QUERY)]!;
+      const n = countOf(row.n);
+      const count = countOf(row[`f${i % FILL_RATE_FIELDS_PER_QUERY}`]);
+      // Not measured, said so, and never 0: the field's answer wasn't a count (DECISIONS.md 668).
+      if (n === null || count === null) {
+        notMeasured.push({ field, reason: COUNT_NOT_READ });
+        return;
+      }
+      const filled = Math.min(count, n);
+      fields.push({ field, filled, share: n > 0 ? Math.round((filled / n) * 10_000) / 10_000 : null });
+    });
+    out.push({ object: plan.object, records, fields, skipped: [...plan.skipped, ...notMeasured] });
+  }
+  return out;
+}
+
+/** A whole call's failure that stops the step, as a failed read does (DECISIONS.md 702): a budget stop, or an outage before the last delivery. */
+function stopsTheStep(err: unknown): void {
+  if (err instanceof BudgetStopError) throw err;
+  if (classifyError(err) === "instance_unavailable" && lastDelivery.getStore() !== true) throw err;
+}
 
 export const fillRatesExtractor: Extractor<Sourced<FillRateData>> = {
   id: "inventory-fill-rates",
   // 3: a field whose count isn't a whole number is listed as not measured, never read as 0 (DECISIONS.md 668).
+  // Not raised for 908: the output is the same, so a run part-done on the old route carries on with the new.
   version: 3,
   // Counts of records: a set-up only scan never runs it (DECISIONS.md 604).
   records: true,
@@ -174,102 +253,139 @@ export const fillRatesExtractor: Extractor<Sourced<FillRateData>> = {
       ctx.partial.append("inventory-fill-rates", rows);
       for (const o of rows) done.set(o.object, o);
     };
-    const pending: Planned[] = [];
+    const todo = objects.filter((o) => !done.has(o));
 
-    const flush = async (): Promise<void> => {
-      const queries = pending.flatMap((p) => p.queries);
-      const results: Array<{ ok: true; row: Record<string, number> } | { ok: false; reason: string }> = [];
-      for (let i = 0; i < queries.length; i += FILL_RATE_BATCH) {
-        const chunk = queries.slice(i, i + FILL_RATE_BATCH);
-        // Each count is an API call in the budget, not each composite call (DECISIONS.md 609).
-        ctx.client.budget.assertCanSpend(chunk.length);
-        let answers: Awaited<ReturnType<typeof ctx.client.queryBatch<Record<string, number>>>> | null = null;
-        try {
-          answers = await ctx.client.queryBatch<Record<string, number>>(chunk);
-        } catch (err) {
-          // A budget stop sent nothing, and goes up from here.
-          const reason = failedCount(err, "This information");
-          results.push(...chunk.map(() => ({ ok: false as const, reason })));
-        }
-        // Outside the catch: a count Salesforce didn't answer before the last delivery is thrown, to be read again (DECISIONS.md 702).
-        if (answers) results.push(...answers.map((a, j) => (a.ok ? { ok: true as const, row: a.result.records[0] ?? {} } : { ok: false as const, reason: refusalReason(a.error, readName({ kind: "soql", api: "rest", query: chunk[j]! })) })));
-        // The call went out, and the client recorded it once; the rest of its counts are recorded here.
-        if (chunk.length > 1) ctx.client.budget.recordCall(chunk.length - 1);
-      }
-      let at = 0;
-      const finished: FillRateObject[] = [];
-      for (const plan of pending) {
-        const own = results.slice(at, at + plan.queries.length);
-        at += plan.queries.length;
-        const failed = own.find((r) => !r.ok);
-        if (failed && !failed.ok) {
-          finished.push({ object: plan.object, unavailable: failed.reason });
-          continue;
-        }
-        const rows = own.map((r) => (r.ok ? r.row : {}));
-        // A count Salesforce didn't give as a whole number is never read as one: no record count, no object.
-        const records = countOf(rows[0]?.n);
-        if (records === null) {
-          finished.push({ object: plan.object, unavailable: RECORDS_NOT_READ });
-          continue;
-        }
-        const listed = counts.get(plan.object);
-        if (listed !== undefined && Math.abs(listed - records) > Math.max(COUNTS_DIFFER_BY, Math.max(listed, records) / 10)) {
-          finished.push({ object: plan.object, unavailable: COUNTS_DISAGREE });
-          continue;
-        }
-        const fields: Array<{ field: string; filled: number; share: number | null }> = [];
-        const notMeasured: Array<{ field: string; reason: string }> = [];
-        plan.fields.forEach((field, i) => {
-          // Each field against its own query's records: a record added between two queries moves only that one's.
-          const row = rows[Math.floor(i / FILL_RATE_FIELDS_PER_QUERY)]!;
-          const n = countOf(row.n);
-          const count = countOf(row[`f${i % FILL_RATE_FIELDS_PER_QUERY}`]);
-          // Not measured, said so, and never 0: the field's answer wasn't a count (DECISIONS.md 668).
-          if (n === null || count === null) {
-            notMeasured.push({ field, reason: COUNT_NOT_READ });
-            return;
-          }
-          const filled = Math.min(count, n);
-          fields.push({ field, filled, share: n > 0 ? Math.round((filled / n) * 10_000) / 10_000 : null });
-        });
-        finished.push({ object: plan.object, records, fields, skipped: [...plan.skipped, ...notMeasured] });
-      }
-      keep(finished);
-      pending.length = 0;
+    // Each object's plan once its describe is known, or null once the object is kept unavailable. The core
+    // objects' describes the schema step already read in this run cost no second call (KAN-77).
+    const plans = new Map<string, Planned | null>();
+    const schema = earlier(ctx, schemaExtractor);
+    for (const object of todo) {
+      const read = schema?.[object];
+      if (read?.status === "ok") plans.set(object, planOf(object, read.data));
+    }
+    const describeFailed = (object: string, err: unknown): void => {
+      keep([{ object, unavailable: failedCount(err, object) }]);
+      plans.set(object, null);
     };
 
-    // The core objects' describes the schema step already read in this run, so each costs no second call (KAN-77).
-    const schema = earlier(ctx, schemaExtractor);
-    for (const object of objects) {
-      if (done.has(object)) continue;
-      let described: { fields: DescribeField[] };
-      const read = schema?.[object];
-      if (read?.status === "ok") described = read.data;
-      else {
-        try {
-          described = await ctx.client.describe<{ fields: DescribeField[] }>(object);
-        } catch (err) {
-          keep([{ object, unavailable: failedCount(err, object) }]);
+    // Objects are grouped for their counts exactly as before 908, in order, so the same answers give the same
+    // rows: a group holds at most FILL_RATE_BATCH counts unless one object has more, and a big object goes alone.
+    const chunks: Chunk[] = [];
+    let pending: Planned[] = [];
+    let next = 0;
+    const close = (big: boolean): void => {
+      if (!pending.length) return;
+      const queries = pending.flatMap((p) => p.queries);
+      const group: Group = { plans: pending, results: [], left: 0 };
+      for (let i = 0; i < queries.length; i += FILL_RATE_BATCH, group.left++) chunks.push({ group, at: i, queries: queries.slice(i, i + FILL_RATE_BATCH), big });
+      pending = [];
+    };
+    // Groups every object whose describe is known, up to the first that isn't: a count is written from its describe.
+    const advance = (): void => {
+      while (next < todo.length) {
+        const object = todo[next]!;
+        if (!plans.has(object)) return;
+        next++;
+        const plan = plans.get(object);
+        if (!plan) continue;
+        const big = (counts.get(object) ?? 0) > FILL_RATE_BIG_OBJECT;
+        if (pending.length && (big || pending.reduce((sum, p) => sum + p.queries.length, 0) + plan.queries.length > FILL_RATE_BATCH)) close(false);
+        pending.push(plan);
+        if (big) close(true);
+      }
+      close(false);
+    };
+    const answered = (chunk: Chunk, results: Counted[]): void => {
+      chunks.shift();
+      chunk.group.results.splice(chunk.at, results.length, ...results);
+      if (--chunk.group.left === 0) keep(finished(chunk.group, counts));
+    };
+
+    // The route before 908, kept for an org that refuses the Composite call: one describe a call, and counts
+    // through Composite Batch, each count charged as a call (DECISIONS.md 609).
+    const countBatch = async (chunk: Chunk): Promise<void> => {
+      ctx.client.budget.assertCanSpend(chunk.queries.length);
+      const results: Counted[] = [];
+      let answers: Awaited<ReturnType<typeof ctx.client.queryBatch<Record<string, number>>>> | null = null;
+      try {
+        answers = await ctx.client.queryBatch<Record<string, number>>(chunk.queries);
+      } catch (err) {
+        // A budget stop sent nothing, and goes up from here.
+        const reason = failedCount(err, "This information");
+        results.push(...chunk.queries.map(() => ({ ok: false as const, reason })));
+      }
+      // Outside the catch: a count Salesforce didn't answer before the last delivery is thrown, to be read again (DECISIONS.md 702).
+      if (answers) results.push(...answers.map((a, j) => (a.ok ? { ok: true as const, row: a.result.records[0] ?? {} } : { ok: false as const, reason: refusalReason(a.error, readName({ kind: "soql", api: "rest", query: chunk.queries[j]! })) })));
+      // The call went out, and the client recorded it once; the rest of its counts are recorded here.
+      if (chunk.queries.length > 1) ctx.client.budget.recordCall(chunk.queries.length - 1);
+      answered(chunk, results);
+    };
+    const describeOne = async (object: string): Promise<void> => {
+      try {
+        plans.set(object, planOf(object, await ctx.client.describe<{ fields: DescribeField[] }>(object)));
+      } catch (err) {
+        describeFailed(object, err);
+      }
+    };
+
+    // Each Composite call carries the next chunk's counts and the describes of the next objects without one,
+    // so describes run ahead of the counts they feed (DECISIONS.md 908). A call to a big object's counts
+    // carries nothing else. A describe in a call that failed whole is tried once more, then costs its object.
+    let composite = true;
+    const tries = new Map<string, number>();
+    advance();
+    while (chunks.length || next < todo.length) {
+      if (!composite) {
+        if (chunks.length) await countBatch(chunks[0]!);
+        else await describeOne(todo[next]!);
+        advance();
+        continue;
+      }
+      const chunk = chunks[0];
+      const describes = chunk?.big ? [] : todo.slice(next).filter((o) => !plans.has(o)).slice(0, FILL_RATE_DESCRIBES);
+      const reads: CompositeRead[] = [...(chunk?.queries ?? []).map((query, i) => ({ referenceId: `count${i}`, query })), ...describes.map((object, i) => ({ referenceId: `describe${i}`, describe: object }))];
+      // One call, whatever it holds: Salesforce charges a Composite call once (DECISIONS.md 908).
+      ctx.client.budget.assertCanSpend(1);
+      let answers: Map<string, CompositeAnswer>;
+      try {
+        answers = await ctx.client.compositeRead(reads);
+      } catch (err) {
+        // Refused whole, the route is: this chunk and the rest go the old way, and the log says so once.
+        if (err instanceof SalesforceError && ROUTE_REFUSED.has(err.status)) {
+          composite = false;
+          noteRouteRefused(COMPOSITE_ROUTE, err);
           continue;
         }
+        stopsTheStep(err);
+        if (chunk) {
+          const reason = failedCount(err, "This information");
+          answered(chunk, chunk.queries.map(() => ({ ok: false as const, reason })));
+        }
+        for (const object of describes) {
+          const tried = (tries.get(object) ?? 0) + 1;
+          tries.set(object, tried);
+          if (tried >= 2) describeFailed(object, err);
+        }
+        advance();
+        continue;
       }
-      const counted = described.fields.filter((f) => skipReason(f) === null).map((f) => f.name);
-      const skipped = described.fields.flatMap((f) => {
-        const reason = skipReason(f);
-        return reason ? [{ field: f.name, reason }] : [];
+      // A count Salesforce didn't answer before the last delivery is thrown here, to be read again (DECISIONS.md 702).
+      if (chunk) {
+        answered(
+          chunk,
+          chunk.queries.map((query, i): Counted => {
+            const a = answers.get(`count${i}`)!;
+            return a.ok ? { ok: true, row: (a.body as { records?: Array<Record<string, number>> } | null)?.records?.[0] ?? {} } : { ok: false, reason: refusalReason(a.error, readName({ kind: "soql", api: "rest", query })) };
+          }),
+        );
+      }
+      describes.forEach((object, i) => {
+        const a = answers.get(`describe${i}`)!;
+        if (a.ok) plans.set(object, planOf(object, a.body as { fields: DescribeField[] }));
+        else describeFailed(object, a.error);
       });
-      const queries: string[] = [];
-      for (let i = 0; i < counted.length; i += FILL_RATE_FIELDS_PER_QUERY) queries.push(fillRateQuery(object, counted.slice(i, i + FILL_RATE_FIELDS_PER_QUERY)));
-      // An object with no field to count still has its records counted.
-      if (queries.length === 0) queries.push(fillRateQuery(object, []));
-      const big = (counts.get(object) ?? 0) > FILL_RATE_BIG_OBJECT;
-      // A big object goes alone, and nothing joins it.
-      if (pending.length && (big || pending.reduce((sum, p) => sum + p.queries.length, 0) + queries.length > FILL_RATE_BATCH)) await flush();
-      pending.push({ object, fields: counted, skipped, queries });
-      if (big) await flush();
+      advance();
     }
-    await flush();
     const counted = objects.map((o) => done.get(o)!);
     return { status: "ok", source, truncated: leftOut > 0, data: { objects: [...counted, ...hidden], leftOut, scopeNote } };
   },

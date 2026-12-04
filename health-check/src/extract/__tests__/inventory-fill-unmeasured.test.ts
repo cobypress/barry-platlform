@@ -11,6 +11,7 @@ import { FillRateObject, Inventory } from "../../schemas/inventory.ts";
 import { Run } from "../../schemas/run.ts";
 import { tempDir } from "../../testing/harness.ts";
 import { loadCalibration, syntheticProvider } from "../../testing/replay.ts";
+import { withCompositeRead } from "../../testing/composite-fake.ts";
 import { Simulator } from "../../testing/simulator.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 import { FIELD_ENTRY_MISFIT, FIELD_MISFIT, inventoryOf, OBJECT_LINES_MAX, OBJECT_MISFIT, SECTION_MISFIT, settleInventory } from "../../worker/inventory.ts";
@@ -31,7 +32,8 @@ function stubContext(client: Record<string, unknown>) {
   const budget = new ApiBudget({ stopAtShare: 1 });
   budget.observe(0, 100_000);
   return {
-    client: { budget, ...client },
+    // The Composite call answered from the fake's own describe and counts (DECISIONS.md 908).
+    client: withCompositeRead({ budget, ...client }),
     connectedUser: CONNECTED_USER,
     get: (e: { id: string }) => {
       if (e.id === "record-type-use") return { access: { status: "ok", viewAllData: true, viewAllRecords: [] } };
@@ -243,21 +245,25 @@ describe("the worker, reading a file that still holds a bad field, costs only th
   });
 });
 
-/** The simulator, answering Account's first fill-rate field with what isn't a count. */
+/** The simulator, answering Account's first fill-rate field with what isn't a count, through composite batch or the Composite call (DECISIONS.md 908). */
 class OddCount extends Simulator {
   done = false;
   override async send(request: TransportRequest): Promise<TransportResponse> {
     const res = await super.send(request);
-    if (!request.url.endsWith("/composite/batch")) return res;
-    const asked = (JSON.parse(request.body ?? "{}") as { batchRequests: Array<{ url: string }> }).batchRequests.map((b) => new URLSearchParams(b.url.split("?")[1]).get("q") ?? "");
-    const body = JSON.parse(res.text) as { results: Array<{ statusCode: number; result: { records?: Array<Record<string, unknown>> } }> };
+    const batch = request.url.endsWith("/composite/batch");
+    if (!batch && !request.url.endsWith("/composite")) return res;
+    const sent = JSON.parse(request.body ?? "{}") as { batchRequests?: Array<{ url: string }>; compositeRequest?: Array<{ url: string }> };
+    const asked = (batch ? sent.batchRequests! : sent.compositeRequest!).map((b) => new URLSearchParams(b.url.split("?")[1] ?? "").get("q") ?? "");
+    const body = JSON.parse(res.text) as { results?: Array<{ statusCode: number; result: { records?: Array<Record<string, unknown>> } }>; compositeResponse?: Array<{ httpStatusCode: number; body: { records?: Array<Record<string, unknown>> } }> };
+    const answers = batch ? body.results!.map((r) => ({ status: r.statusCode, page: r.result })) : body.compositeResponse!.map((r) => ({ status: r.httpStatusCode, page: r.body }));
     asked.forEach((q, i) => {
       // Only the first of Account's count queries, so only its first field.
-      if (!this.done && /^SELECT COUNT\(Id\) n, COUNT\(\w+\) f0\b.* FROM Account$/.test(q) && body.results[i]?.statusCode === 200) {
-        body.results[i]!.result.records![0]!.f0 = { PLANTED: true };
+      if (!this.done && /^SELECT COUNT\(Id\) n, COUNT\(\w+\) f0\b.* FROM Account$/.test(q) && answers[i]?.status === 200) {
+        answers[i]!.page.records![0]!.f0 = { PLANTED: true };
         this.done = true;
       }
     });
+    assert.ok(!asked.some((q) => / FROM Account$/.test(q)) || this.done, "Account's first count was seen");
     return { ...res, text: JSON.stringify(body) };
   }
 }

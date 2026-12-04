@@ -8,8 +8,8 @@ import { assertSafeSoql, UnfilterableFieldError } from "./soql.ts";
 // It's an allowlist of paths, not of HTTP methods, because the method tells you
 // little in Salesforce: GET tooling/executeAnonymous runs Apex, a GET on an Apex
 // REST class can do anything, and POST ?_HttpMethod=PATCH is an update. Metadata
-// retrieve and composite batch are POSTs that only read, so each is allowed by
-// exact endpoint and has its body inspected.
+// retrieve, composite batch and composite are POSTs that only read, so each is
+// allowed by exact endpoint and has its body inspected.
 
 export type SfRequest = {
   method: string;
@@ -53,9 +53,17 @@ const GET_ROUTES: ReadonlyArray<{ id: string; pattern: RegExp; requiresSoql?: bo
  * Every operation `authorise` can return, so a test can hold each one to the
  * method and body checks. Adding a route here without a test fails the suite.
  */
-export const ALLOWED_OPERATIONS: readonly string[] = [...GET_ROUTES.map((r) => r.id), "rest.compositeBatch", "metadata.retrieve", "metadata.checkRetrieveStatus"];
+export const ALLOWED_OPERATIONS: readonly string[] = [...GET_ROUTES.map((r) => r.id), "rest.compositeBatch", "rest.composite", "metadata.retrieve", "metadata.checkRetrieveStatus"];
 
 const COMPOSITE_BATCH = new RegExp(`^/services/data/${VERSION}/composite/batch/?$`);
+// Exactly the Composite resource: nothing under it (batch has its own rule; tree, sobjects and graph are refused).
+const COMPOSITE = new RegExp(`^/services/data/(${VERSION})/composite$`);
+/** Salesforce's own limits on one Composite call: 25 subrequests, of which at most 5 queries. */
+export const COMPOSITE_MAX_SUBREQUESTS = 25;
+export const COMPOSITE_MAX_QUERIES = 5;
+/** The only GET routes a Composite subrequest may take (DECISIONS.md 908): a REST query and an sObject describe. */
+const COMPOSITE_ROUTES: ReadonlySet<string> = new Set(["rest.query", "rest.describe"]);
+const REFERENCE_ID = /^[A-Za-z0-9_]{1,40}$/;
 const COMPOSITE_SUBREQUEST = new RegExp(`^(?:/services/data/)?${VERSION}/query/?\\?`);
 const METADATA_SOAP = /^\/services\/Soap\/m\/\d{2,3}\.\d$/;
 
@@ -137,6 +145,54 @@ function authoriseComposite(body: string | undefined): string {
   return "rest.compositeBatch";
 }
 
+/**
+ * The Composite resource, for reads only (DECISIONS.md 908). Each subrequest is
+ * rebuilt as the GET it is and passed through `authorise` itself, so it meets
+ * every check a direct GET meets, and then must be one of two routes. So a
+ * Composite call can read only what direct GETs already may, and less.
+ */
+function authoriseCompositeCall(pathVersion: string, body: string | undefined): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body ?? "");
+  } catch {
+    throw new ForbiddenOperationError("composite body is not JSON");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new ForbiddenOperationError("composite body has an unexpected shape");
+  const call = parsed as { compositeRequest?: unknown; allOrNone?: unknown };
+  if (Object.keys(call).some((k) => k !== "compositeRequest" && k !== "allOrNone") || !Array.isArray(call.compositeRequest)) {
+    throw new ForbiddenOperationError("composite body has an unexpected shape");
+  }
+  // All or none would let one failed read halt the rest: only false, or left out.
+  if ("allOrNone" in call && call.allOrNone !== false) throw new ForbiddenOperationError("composite allOrNone must be false");
+  const subrequests = call.compositeRequest as unknown[];
+  if (subrequests.length === 0 || subrequests.length > COMPOSITE_MAX_SUBREQUESTS) throw new ForbiddenOperationError("composite size out of range");
+  const seen = new Set<string>();
+  let queries = 0;
+  for (const sub of subrequests) {
+    if (!sub || typeof sub !== "object" || Array.isArray(sub)) throw new ForbiddenOperationError("composite subrequest is not an object");
+    const { method, url, referenceId } = sub as Record<string, unknown>;
+    const keys = Object.keys(sub).sort();
+    // No body, no headers, nothing else: a subrequest is a bare GET.
+    if (keys.join(",") !== "method,referenceId,url") throw new ForbiddenOperationError("composite subrequest must have exactly method, url and referenceId");
+    if (method !== "GET") throw new ForbiddenOperationError("composite subrequests must be GET");
+    if (typeof referenceId !== "string" || !REFERENCE_ID.test(referenceId)) throw new ForbiddenOperationError("composite referenceId is not allowed");
+    if (seen.has(referenceId)) throw new ForbiddenOperationError("composite referenceId repeated");
+    seen.add(referenceId);
+    if (typeof url !== "string") throw new ForbiddenOperationError("composite subrequest url is not a string");
+    // No reference to another subrequest's answer, in either spelling: what is sent must be what was checked.
+    if (url.includes("@{") || /%40%7b/i.test(url)) throw new ForbiddenOperationError("composite reference substitution");
+    if (/[\s\u0000-\u001f\u007f]/.test(url)) throw new ForbiddenOperationError("raw whitespace or control characters in a subrequest");
+    const route = authorise({ method: "GET", path: url });
+    if (!COMPOSITE_ROUTES.has(route)) throw new ForbiddenOperationError(`composite subrequest not allowed: ${route}`);
+    // Each subrequest on the call's own API version.
+    if (!url.startsWith(`/services/data/${pathVersion}/`)) throw new ForbiddenOperationError("composite subrequest on another API version");
+    if (route === "rest.query") queries++;
+  }
+  if (queries > COMPOSITE_MAX_QUERIES) throw new ForbiddenOperationError("composite holds more than 5 queries");
+  return "rest.composite";
+}
+
 function authoriseSoap(request: SfRequest): string {
   const headers = Object.fromEntries(Object.entries(request.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
   let body: unknown;
@@ -173,6 +229,8 @@ export function authorise(request: SfRequest): string {
   if (request.method === "POST") {
     if (params.size > 0) throw new ForbiddenOperationError("POST with a query string");
     if (COMPOSITE_BATCH.test(pathOnly!)) return authoriseComposite(request.body);
+    const composite = COMPOSITE.exec(pathOnly!);
+    if (composite) return authoriseCompositeCall(composite[1]!, request.body);
     if (METADATA_SOAP.test(pathOnly!)) return authoriseSoap(request);
     throw new ForbiddenOperationError(`POST ${pathOnly}`);
   }

@@ -650,11 +650,24 @@ describe("Salesforce's message is kept nowhere (round 2, item 7)", () => {
   });
 
   test("an inventory count that fails says so in our words", async () => {
-    const { dir } = await run(
-      changed((r) => (/\/sobjects\/Invoice__c\/describe$/.test(new URL(r.url).pathname) ? errorBody(400, UNKNOWN) : null)),
-      { inventory: true },
-    ).done;
+    // Invoice__c's describe, sent alone or inside the fill rates' Composite call (DECISIONS.md 908), refused with a code we don't know.
+    const simulator = new Simulator();
+    const transport: Transport = {
+      async send(r) {
+        if (/\/sobjects\/Invoice__c\/describe$/.test(new URL(r.url).pathname)) return errorBody(400, UNKNOWN);
+        const res = await simulator.send(r);
+        if (!new URL(r.url).pathname.endsWith("/composite")) return res;
+        const sent = (JSON.parse(r.body!) as { compositeRequest: Array<{ url: string }> }).compositeRequest;
+        const body = JSON.parse(res.text) as { compositeResponse: Array<Record<string, unknown>> };
+        body.compositeResponse = body.compositeResponse.map((item, i) => (/\/sobjects\/Invoice__c\/describe$/.test(sent[i]!.url) ? { ...item, httpStatusCode: 400, body: [{ errorCode: UNKNOWN, message: WORDING }] } : item));
+        return { ...res, text: JSON.stringify(body) };
+      },
+    };
+    const { dir } = await run(transport, { inventory: true }).done;
     const inventory = readFileSync(join(dir, "inventory.json"), "utf8");
     assert.ok(!inventory.includes(WORDING) && !inventory.includes(UNKNOWN));
+    // The refusal reached the step: Invoice__c is unavailable, in our words.
+    const invoice = (JSON.parse(inventory) as { fillRates: { rows: Array<{ object: string; unavailable?: string }> } }).fillRates.rows.find((o) => o.object === "Invoice__c");
+    assert.equal(invoice?.unavailable, "Invoice__c couldn't be read, because Salesforce refused this read.");
   });
 });

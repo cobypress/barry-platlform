@@ -119,6 +119,15 @@ export function unavailable<T>(source: SourceInfo, err: unknown): Sourced<T> {
 // its log. Nothing a customer reads holds a code.
 const refusals = new AsyncLocalStorage<(read: Omit<RefusedRead, "step">) => void>();
 
+/**
+ * Notes, into run.json and the log, a route Salesforce refused while the step
+ * read the same another way (DECISIONS.md 908): no reason a customer reads
+ * changes. Our words for the route only: never an org's or a person's name.
+ */
+export function noteRouteRefused(route: string, err: SalesforceError): void {
+  refusals.getStore()?.({ read: route, code: err.code.replace(/[^A-Za-z0-9_]/g, "").slice(0, 60) || "UNKNOWN", status: err.status });
+}
+
 /** Runs a step, passing each read Salesforce refused with a code we didn't take before 702 to `note`. */
 export function noteRefusals<T>(note: (read: Omit<RefusedRead, "step">) => void, run: () => Promise<T>): Promise<T> {
   return refusals.run(note, run);

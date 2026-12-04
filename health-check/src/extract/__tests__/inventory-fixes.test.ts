@@ -9,6 +9,7 @@ import { ApiBudget } from "../../salesforce/budget.ts";
 import type { TransportRequest, TransportResponse } from "../../salesforce/transport.ts";
 import { Inventory } from "../../schemas/inventory.ts";
 import { fingerprint } from "../../testing/fingerprint.ts";
+import { withCompositeRead } from "../../testing/composite-fake.ts";
 import { tempDir } from "../../testing/harness.ts";
 import { loadCalibration, syntheticProvider } from "../../testing/replay.ts";
 import { Simulator, SYNTHETIC_RECORDS, type SimulatorOptions } from "../../testing/simulator.ts";
@@ -42,8 +43,19 @@ const fillRows = (inventory: Inventory): Row[] => {
   assert.ok("rows" in inventory.fillRates, JSON.stringify(inventory.fillRates));
   return inventory.fillRates.rows as Row[];
 };
+/** The urls a composite batch or a Composite call (DECISIONS.md 908) carries. */
+const subrequests = (r: TransportRequest): string[] => {
+  const path = new URL(r.url).pathname;
+  if (path.endsWith("/composite/batch")) return (JSON.parse(r.body ?? "{}") as { batchRequests: Array<{ url: string }> }).batchRequests.map((b) => b.url);
+  if (path.endsWith("/composite")) return (JSON.parse(r.body ?? "{}") as { compositeRequest: Array<{ url: string }> }).compositeRequest.map((c) => c.url);
+  return [];
+};
 const fillCounts = (r: TransportRequest): string[] =>
-  r.url.endsWith("/composite/batch") ? (JSON.parse(r.body ?? "{}") as { batchRequests: Array<{ url: string }> }).batchRequests.map((b) => new URLSearchParams(b.url.split("?")[1]).get("q") ?? "").filter((q) => /^SELECT COUNT\(Id\) n\b/.test(q)) : [];
+  subrequests(r)
+    .map((u) => new URLSearchParams(u.split("?")[1] ?? "").get("q") ?? "")
+    .filter((q) => /^SELECT COUNT\(Id\) n\b/.test(q));
+/** Every describe a request makes: the GET itself, or inside a Composite call. */
+const describes = (r: TransportRequest): string[] => [new URL(r.url).pathname, ...subrequests(r)].filter((u) => /\/sobjects\/[A-Za-z0-9_]+\/describe$/.test(u));
 
 /** The simulator, with the first composite call of fill-rate counts timing out as fetch's own timeout does. */
 class SlowFirstBatch extends Simulator {
@@ -88,7 +100,8 @@ describe("[1] the inventory never fails a run", () => {
     const budget = new ApiBudget({ stopAtShare: 1 });
     budget.observe(0, 100_000);
     let calls = 0;
-    const client = {
+    // Its Composite call answers from these (DECISIONS.md 908): the describes come back, the counts' call times out.
+    const client = withCompositeRead({
       budget,
       recordCounts: async () => [{ name: "Account", count: 10 }],
       describe: async () => ({ fields: [{ name: "Name", type: "string", calculated: false, aggregatable: true }] }),
@@ -97,7 +110,7 @@ describe("[1] the inventory never fails a run", () => {
         if (calls++ === 0) throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
         throw new Error("the network went away");
       },
-    };
+    });
     const ctx = {
       client,
       get: () => {
@@ -137,6 +150,9 @@ describe("[1] the inventory never fails a run", () => {
     assert.ok(batches.every((b) => b.length <= FILL_RATE_BATCH));
     const invoice = batches.find((b) => b.some((q) => / FROM Invoice__c$/.test(q)))!;
     assert.ok(invoice.every((q) => / FROM Invoice__c$/.test(q)), "a big object shared its call");
+    // Not even a describe rides with a big object's counts (DECISIONS.md 908).
+    const call = big.requests.find((r) => fillCounts(r).some((q) => / FROM Invoice__c$/.test(q)))!;
+    assert.deepEqual(describes(call), []);
   });
 });
 
@@ -151,7 +167,8 @@ describe("[2] only what the connected user sees whole is counted", () => {
     assert.equal(rows.find((r) => r.object === "Invoice__c")!.unavailable, NOT_SEEN_WHOLE);
     assert.equal(rows.find((r) => r.object === "Task")!.unavailable, NOT_SEEN_WHOLE);
     assert.ok(rows.find((r) => r.object === "Project__c")!.fields);
-    assert.ok(!sim.requests.some((r) => r.url.includes("/sobjects/Invoice__c/describe") || r.url.includes("/sobjects/Task/describe")));
+    assert.ok(!sim.requests.flatMap(describes).some((u) => u.includes("/sobjects/Invoice__c/describe") || u.includes("/sobjects/Task/describe")));
+    assert.ok(sim.requests.flatMap(describes).some((u) => u.includes("/sobjects/Project__c/describe")));
     assert.ok(!sim.requests.flatMap(fillCounts).some((q) => / FROM (Invoice__c|Task)$/.test(q)));
   });
 
@@ -184,7 +201,8 @@ function stubContext(client: Record<string, unknown>) {
   const budget = new ApiBudget({ stopAtShare: 1 });
   budget.observe(0, 100_000);
   return {
-    client: { budget, ...client },
+    // The Composite call answered from the fake's own describe and counts (DECISIONS.md 908).
+    client: withCompositeRead({ budget, ...client }),
     connectedUser: CONNECTED_USER,
     get: (e: { id: string }) => {
       if (e.id === "record-type-use") return { access: { status: "ok", viewAllData: true, viewAllRecords: [] } };
@@ -284,16 +302,59 @@ describe("[5] connected apps' use, when the user sees only its own tokens", () =
   });
 });
 
-describe("[6] each count is one API call in the budget", () => {
-  test("the fill-rate step's calls are its describes and every count inside its composite calls", async () => {
+// DECISIONS.md 908 replaces 609 point 6 for this step: Salesforce charges a Composite call once ("The entire
+// series of requests counts as a single call toward your API limits"), so the step charges each call one.
+describe("[6] each Composite call is one API call in the budget", () => {
+  test("the fill-rate step's calls are its Composite calls, one each, whatever they hold", async () => {
     const sim = new Simulator();
     const result = await run(sim, { transport: sim, modules: ALL_MODULES });
-    const describes = sim.requests.filter((r) => /\/sobjects\/[A-Za-z0-9_]+\/describe$/.test(new URL(r.url).pathname)).length;
     const step = result.run.steps.find((s) => s.id === fillRatesExtractor.id)!;
-    const counts = sim.requests.flatMap(fillCounts).length;
-    assert.ok(counts > sim.requests.filter((r) => fillCounts(r).length > 0).length, "more counts than calls, so the two ways differ");
-    // The describes the fill-rate step made are the three custom objects': the core four's are the schema step's (KAN-77).
-    assert.equal(step.calls, 3 + counts);
-    assert.ok(describes >= 7);
+    const calls = sim.requests.filter((r) => r.method === "POST" && new URL(r.url).pathname.endsWith("/composite"));
+    const counts = calls.flatMap(fillCounts).length;
+    const described = calls.flatMap(describes).length;
+    // The step sends nothing else: no describe alone, no composite batch.
+    assert.equal(sim.requests.filter((r) => fillCounts(r).length > 0 || describes(r).some((d) => /(Invoice|Project|Project_Line)__c/.test(d))).length, calls.length);
+    // Nine counts and the three custom objects' describes (the core four's are the schema step's, KAN-77), in two calls, charged two.
+    assert.deepEqual([counts, described, calls.length], [9, 3, 2]);
+    assert.equal(step.calls, calls.length);
+  });
+
+  test("the budget is asked for one call before each Composite call, and charged one, never one a read", async () => {
+    const asked: number[] = [];
+    let charged = 0;
+    const budget = new ApiBudget({ stopAtShare: 1 });
+    budget.observe(0, 100_000);
+    const assertCanSpend = budget.assertCanSpend.bind(budget);
+    budget.assertCanSpend = (cost = 1) => {
+      asked.push(cost);
+      assertCanSpend(cost);
+    };
+    const recordCall = budget.recordCall.bind(budget);
+    budget.recordCall = (n = 1) => {
+      charged += n;
+      recordCall(n);
+    };
+    const reads: number[] = [];
+    const ctx = {
+      ...stubContext({
+        recordCounts: async () => Array.from({ length: 12 }, (_, i) => ({ name: `Made_Up_${i}__c`, count: 10 })),
+      }),
+    };
+    // A client that charges each call once, as the real one does in #send.
+    ctx.client = {
+      ...ctx.client,
+      budget,
+      compositeRead: async (rs: Array<{ referenceId: string; query?: string; describe?: string }>) => {
+        budget.recordCall();
+        reads.push(rs.length);
+        return new Map(rs.map((r) => [r.referenceId, { ok: true, body: r.query ? { records: [{ n: 10, f0: 5 }], totalSize: 1 } : { fields: [{ name: "Name", type: "string", calculated: false, aggregatable: true }] } }]));
+      },
+    } as never;
+    const out = await fillRatesExtractor.run(ctx as never);
+    assert.ok(out.status === "ok");
+    // 16 objects (the core four and twelve), each a describe and a count: 32 reads in five calls.
+    assert.deepEqual(reads, [16, 5, 5, 5, 1]);
+    assert.deepEqual(asked, [1, 1, 1, 1, 1]);
+    assert.equal(charged, 5);
   });
 });

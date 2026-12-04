@@ -29,7 +29,10 @@ const fillRows = (dir: string): unknown[] => {
 };
 const run = (transport: Simulator, extra: Partial<RunOptions> = {}) =>
   runHealthCheck({ provider: syntheticProvider, calibration: loadCalibration(), modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport, connectedUser: CONNECTED_USER, inventory: true, ...extra });
-const describesOf = (sim: Simulator, object: string): number => sim.requests.filter((r) => new URL(r.url).pathname.endsWith(`/sobjects/${object}/describe`)).length;
+/** Subrequests of a Composite call (DECISIONS.md 908), each a GET to a url. */
+const subrequestsOf = (r: TransportRequest): string[] => (new URL(r.url).pathname.endsWith("/composite") ? (JSON.parse(r.body ?? "{}") as { compositeRequest: Array<{ url: string }> }).compositeRequest.map((c) => c.url) : []);
+/** An object's describes: sent alone, or inside a Composite call. */
+const describesOf = (sim: Simulator, object: string): number => sim.requests.flatMap((r) => [new URL(r.url).pathname, ...subrequestsOf(r)]).filter((path) => path.endsWith(`/sobjects/${object}/describe`)).length;
 const fillCalls = (result: Awaited<ReturnType<typeof run>>): number => result.run.steps.find((s) => s.id === fillRatesExtractor.id)!.calls;
 
 /** The simulator, refusing the first describe of one object, as Salesforce refuses a read the user can't make. */
@@ -59,7 +62,8 @@ describe("the fill-rate step reuses the run's own describes of the core objects"
     for (const object of CORE_OBJECTS) assert.equal(describesOf(withIt, object), describesOf(without, object), object);
     // The three custom objects with records are still described: Invoice__c, Project__c, and Project_Line__c, whose describe fails.
     assert.equal(describesOf(withIt, "Invoice__c"), 1);
-    assert.equal(fillCalls(result), 12);
+    // Two Composite calls (DECISIONS.md 908): the first holds the first five counts and the three describes, the second the other four counts. Before 908, 12: three describes and nine counts.
+    assert.equal(fillCalls(result), 2);
   });
 
   test("every object's row is what the step gives when it describes each object itself", async () => {
@@ -76,27 +80,39 @@ describe("the fill-rate step reuses the run's own describes of the core objects"
     assert.equal(describesOf(sim, "Account"), 2);
     const own = await run(new Simulator(), { modules: [BARE] });
     assert.deepEqual(fillRows(result.dir), fillRows(own.dir));
-    assert.equal(fillCalls(result), 13);
+    // Account's describe rides in the first Composite call, so that call holds no count and a third is needed. Before 908, 13.
+    assert.equal(fillCalls(result), 3);
   });
 
   test("a run stopped at the budget part way through the step resumes where it stopped: nothing counted twice, the same rows, the same calls in all", async () => {
     const wholeSim = new Simulator();
     const whole = await run(wholeSim);
     const before = whole.run.steps.slice(0, whole.run.steps.findIndex((s) => s.id === fillRatesExtractor.id)).reduce((n, s) => n + s.calls, 0);
-    // An automatic run stops at a tenth of the daily limit, by its own count: here six calls into the step.
+    // An automatic run stops at a tenth of the daily limit, by its own count: here one call into the step, of two.
     const outDir = tempDir();
-    const firstSim = new Simulator({ dailyLimit: (before + 6) * 10, used: 0 });
+    const firstSim = new Simulator({ dailyLimit: (before + 1) * 10, used: 0 });
     const first = await run(firstSim, { outDir, reviewMode: "automatic" });
     const step = first.run.steps.find((s) => s.id === fillRatesExtractor.id)!;
     assert.equal(step.status, "pending");
-    assert.ok(step.calls > 0 && step.calls < 12, String(step.calls));
-    const counted = (sim: Simulator): string[] => sim.requests.filter((r) => r.url.endsWith("/composite/batch")).flatMap((r) => (JSON.parse(r.body ?? "{}") as { batchRequests: Array<{ url: string }> }).batchRequests.map((b) => b.url)).filter((u) => u.includes("COUNT(Id)%20n"));
+    assert.equal(step.calls, 1);
+    // Each count query sent, through composite batch or inside a Composite call, by its SOQL.
+    const counted = (sim: Simulator): string[] =>
+      sim.requests
+        .flatMap((r) => (r.url.endsWith("/composite/batch") ? (JSON.parse(r.body ?? "{}") as { batchRequests: Array<{ url: string }> }).batchRequests.map((b) => b.url) : subrequestsOf(r)))
+        .filter((u) => u.includes("?"))
+        .map((u) => new URLSearchParams(u.split("?")[1]).get("q") ?? "")
+        .filter((q) => q.startsWith("SELECT COUNT(Id) n"));
     const again = new Simulator();
     const resumed = await run(again, { outDir, reviewMode: "automatic", resume: first.run.id });
-    // One describe is read again: Invoice__c's, made before the stop while its counts waited for a batch, as before KAN-77.
-    assert.equal(fillCalls(resumed), 13);
-    assert.equal(describesOf(again, "Invoice__c"), 1);
+    // The stop came between two describes coming back and their counts (DECISIONS.md 908): those two are read
+    // again, in a call of their own before the counts that need them, so the step's calls in all (the first
+    // sitting's one and this sitting's two) are one more than the whole run's. Project_Line__c's describe failed
+    // and was kept with the finished objects, so it isn't asked again.
+    assert.equal(fillCalls(resumed), 3);
+    for (const object of ["Invoice__c", "Project__c"]) assert.equal([describesOf(firstSim, object), describesOf(again, object)].join(), "1,1", object);
+    assert.equal([describesOf(firstSim, "Project_Line__c"), describesOf(again, "Project_Line__c")].join(), "1,0");
     assert.equal(counted(firstSim).length + counted(again).length, 9);
+    assert.equal(counted(firstSim).length, 5);
     assert.ok(!counted(again).some((u) => counted(firstSim).includes(u)), "a count already answered was asked again");
     // The schema step's checkpoint still answers for the core four on the second delivery: only the schema step's own describe is missing.
     for (const object of CORE_OBJECTS) assert.equal(describesOf(again, object), describesOf(wholeSim, object) - 1, object);
@@ -121,6 +137,12 @@ describe("a reused describe is read as the step's own would be", () => {
       queryBatch: async (qs: string[]) => {
         sent.push(...qs);
         return qs.map(() => ({ ok: true, result: { records: [{ n: 10, f0: 7 }], totalSize: 1, truncated: false } }));
+      },
+      // The Composite call (DECISIONS.md 908): the same counts, and a describe is an error here as above.
+      compositeRead: async (reads: Array<{ referenceId: string; query?: string; describe?: string }>) => {
+        if (reads.some((r) => r.describe !== undefined)) throw new Error("described again");
+        sent.push(...reads.map((r) => r.query!));
+        return new Map(reads.map((r) => [r.referenceId, { ok: true, body: { records: [{ n: 10, f0: 7 }], totalSize: 1 } }]));
       },
     };
     const ctx = {
