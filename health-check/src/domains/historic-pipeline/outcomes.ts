@@ -1,7 +1,7 @@
 import { pct, type RuleContext } from "../../engine/rule.ts";
 import { stageRuns } from "../current-pipeline/stages.ts";
 import { localDay } from "../time-zone.ts";
-import type { Deal, PipelineData, StageMap } from "./cohort.ts";
+import type { Deal, HistoryAnalysis, PipelineData, StageMap } from "./cohort.ts";
 import { closedInWindow } from "./metrics.ts";
 
 // What happened to deals that were once where today's open deals are. Every
@@ -23,6 +23,13 @@ const isOpenStage = (stages: StageMap, stage: string): boolean => stages.categor
 export function closedFromOpen(ctx: Ctx, data: Ready): Deal[] {
   return data.deals.filter((d) => d.category !== null && CLOSED.has(d.category) && closedInWindow(d, ctx.window) && d.history.some((h) => isOpenStage(data.stages, h.StageName)));
 }
+
+/**
+ * The deals the sales process checks and the paths table count: closed in the
+ * window from an open stage (DECISIONS.md 910). One that passed through a
+ * stage your org no longer has is left out of them, or nothing is measured.
+ */
+export const CLOSED_FROM_OPEN: HistoryAnalysis = { population: closedFromOpen };
 
 /** Won out of every closed outcome. No decision counts as not won, because a deal that fizzles out didn't win. */
 export type Cohort = { n: number; won: number; rate: number | null };

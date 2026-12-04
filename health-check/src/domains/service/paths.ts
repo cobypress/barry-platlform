@@ -1,7 +1,7 @@
 import { belowMinimum, notSized, pct, plural, segmentRate, type Hotspot, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { org, passedOn, said, type Said, word } from "../../engine/org-words.ts";
 import { named } from "../../engine/named.ts";
-import { holdsNameOrSecret } from "../../narrative/guard.ts";
+import { sayable } from "../sayable.ts";
 import { serviceActivityExtractor, serviceCasesExtractor, serviceSetupExtractor, SERVICE_MONTHS, type CaseStatusRow, type ClosedCaseRow, type OpenCaseRow, type StatusChangeRow } from "../../extract/service.ts";
 import { monthsBefore, type SourceInfo, type Sourced } from "../../extract/types.ts";
 import type { Evidence, Metric, MetricSegment, SegmentCheck } from "../../schemas/index.ts";
@@ -484,15 +484,6 @@ const value = notSized(said`How cases are handled has no honest figure in money:
 const DIMENSION_WORDS = ["priority", "origin", "status", "starting status"] as const;
 const dimensionWords = (dimension: string) => DIMENSION_WORDS.find((k) => k === dimension) ?? org(dimension);
 
-/** Any pseudonym token, an email, or a Salesforce id's shape: what the digest's name guard reads as a person or a secret. */
-const GUARDED = [/\[\[[a-z]+[:\]]/, /@/, /\b(?=[a-zA-Z0-9]*\d)[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?\b/];
-/**
- * Whether an org's name can be written into a sentence: never one the privacy
- * pass or the digest's name guard would take for a person or a secret. A
- * status named like an email or an id is no person, and saying so would be
- * false, so the sentence leaves that name out instead.
- */
-export const sayable = (ctx: Ctx, name: string): boolean => !GUARDED.some((re) => re.test(name)) && !holdsNameOrSecret(name, ctx.pseudonyms) && ctx.pseudonyms.scrub(name) === name;
 
 /** The hotspots that count: in a dimension with two or more values among these rows (one value is the total again). */
 function segmentsOver<R>(rows: R[], dims: Record<string, (r: R) => string>, hotspots: Hotspot[]): Hotspot[] {

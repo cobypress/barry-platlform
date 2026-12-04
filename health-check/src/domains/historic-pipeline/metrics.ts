@@ -6,7 +6,7 @@ import { orgExtractor } from "../../extract/configuration.ts";
 import type { DateRange, Evidence, Metric, MetricSegment, SeriesPoint } from "../../schemas/index.ts";
 import { meanStat, partMean } from "../average.ts";
 import { localDay, zoneNote, zoneOf } from "../time-zone.ts";
-import { loadPipeline, unorderedReason, unsplitLostReason, type Deal, type PipelineData } from "./cohort.ts";
+import { loadPipeline, unorderedReason, unsplitLostReason, type Deal, type HistoryAnalysis, type PipelineData } from "./cohort.ts";
 
 type Ctx = Omit<RuleContext, "metrics">;
 type Ready = Extract<PipelineData, { status: "ok" }>;
@@ -188,6 +188,19 @@ function winRate(ctx: Ctx, data: Ready): Metric[] {
   return metrics;
 }
 
+/** Deals closed in the window, in a closed stage. */
+const closedStaged = (ctx: Pick<Ctx, "window">, data: Ready): Deal[] => data.deals.filter((d) => closedInWindow(d, ctx.window) && d.category !== "open" && d.category !== null);
+
+/**
+ * The deals stage conversion counts (DECISIONS.md 910): closed in the window,
+ * in a closed stage, with a recorded stage in the sales order. Every step's
+ * first count is these, so the share of them that passed through a stage your
+ * org no longer has is the share of the figure.
+ */
+export const CONVERTED: HistoryAnalysis = {
+  population: (ctx, data) => closedStaged(ctx, data).filter((d) => d.history.some((h) => data.stages.orderOf(h.StageName) !== null)),
+};
+
 function stageConversion(ctx: Ctx, data: Ready): Metric[] {
   const definition = base(ctx, data, {
     id: "historic.stage_conversion",
@@ -196,8 +209,8 @@ function stageConversion(ctx: Ctx, data: Ready): Metric[] {
     definition: "Of closed deals that reached the first stage, the share won. Each step shows the share of deals reaching a stage that reached the next.",
     assumptions: ["A deal that skipped a stage counts as having passed through it, and skips are shown separately"],
   });
-  // The deals counted are those closed in the window, in a closed stage: one through a stage your org no longer has is left out of them, or none is measured (DECISIONS.md 910).
-  const own = loadPipeline(ctx, { population: (d) => d.deals.filter((x) => closedInWindow(x, ctx.window) && x.category !== "open" && x.category !== null), metrics: [definition.id] });
+  // The deals counted (CONVERTED): one through a stage your org no longer has is left out of them, or none is measured (DECISIONS.md 910).
+  const own = loadPipeline(ctx, { ...CONVERTED, metrics: [definition.id] });
   if (own.status !== "ok") return [notMeasurable(definition, own.reason)];
   if (own.goneReason) return [notMeasurable(definition, own.goneReason)];
   data = own;
@@ -208,7 +221,7 @@ function stageConversion(ctx: Ctx, data: Ready): Metric[] {
   const { openStages, orderOf } = data.stages;
   if (openStages.length < 2) return [notMeasurable(definition, "The calibration needs at least two ordered open stages.")];
 
-  const closed = data.deals.filter((d) => closedInWindow(d, ctx.window) && d.category !== "open" && d.category !== null);
+  const closed = closedStaged(ctx, data);
   // How far each deal got. A won deal went all the way, but only if it was ever
   // open: one created as Closed Won says nothing about any stage, and counting it
   // while dropping one created as Closed Lost would inflate every step.
@@ -217,6 +230,7 @@ function stageConversion(ctx: Ctx, data: Ready): Metric[] {
     if (reached.length === 0) return null;
     return d.category === "won" ? openStages.length : Math.max(...reached);
   };
+  // Every step's first count, reaching(0), is these deals: CONVERTED's.
   const withStages = closed.filter((d) => furthest(d) !== null);
   const neverOpen = closed.length - withStages.length;
   const exclusions = [...definition.exclusions, ...(neverOpen ? [named(said`${neverOpen} deals with no recorded open stage`, { neverOpen })] : [])];
@@ -369,6 +383,50 @@ export function stateAt(deal: Deal, day: string, zone: string | null = null): Sn
   return latest ? { stage: latest.StageName, amount: latest.Amount } : null;
 }
 
+type MonthEnd = { open: Array<{ deal: Deal; snapshot: Snapshot }>; unknown: Deal[]; gapped: number; placed: number };
+
+/** The deals open at the end of `day`, those in a stage with no meaning then, and how many existed then with history and without. */
+function monthEnd(data: Ready, day: string, zone: string | null): MonthEnd {
+  const out: MonthEnd = { open: [], unknown: [], gapped: 0, placed: 0 };
+  for (const deal of data.deals) {
+    if (localDay(deal.CreatedDate, zone) > day) continue;
+    const snapshot = stateAt(deal, day, zone);
+    if (!snapshot) {
+      // Created by then, with no history: a migrated or bulk-loaded deal we can't place.
+      out.gapped++;
+      continue;
+    }
+    out.placed++;
+    const category = data.stages.categoryOf(snapshot.stage);
+    if (category === "open") out.open.push({ deal, snapshot });
+    else if (category === null) out.unknown.push(deal);
+  }
+  return out;
+}
+
+const placedEnough = (gapped: number, placed: number): boolean => pct(gapped, gapped + placed) <= MAX_MISSING_HISTORY_PCT;
+
+/**
+ * The deals the month-end series counts (DECISIONS.md 910): open at a month end
+ * it measures, from the stage history's start. A deal then in a stage with no
+ * meaning is one it might count, so it is in them too: that is where a stage
+ * your org no longer has would be.
+ */
+export const OPEN_AT_MONTH_ENDS: HistoryAnalysis = {
+  population: (ctx, data) => {
+    const zone = zoneOf(ctx);
+    const counted = new Set<Deal>();
+    for (const day of monthEnds(ctx.window)) {
+      if (!data.historyStart || day < data.historyStart) continue;
+      const end = monthEnd(data, day, zone);
+      if (!placedEnough(end.gapped, end.placed)) continue;
+      for (const o of end.open) counted.add(o.deal);
+      for (const d of end.unknown) counted.add(d);
+    }
+    return [...counted];
+  },
+};
+
 function pointInTime(ctx: Ctx, data: Ready): Metric[] {
   const countDefinition = base(ctx, data, {
     id: "historic.pipeline_point_in_time_count",
@@ -383,8 +441,8 @@ function pointInTime(ctx: Ctx, data: Ready): Metric[] {
     definition: "Total amount of deals whose stage at each month end was open, using the amount recorded then. The value is the latest month end.",
     assumptions: [named("A deal with no amount at the time counts as zero", { countedAs: NO_AMOUNT })],
   });
-  // Every deal is counted, as any could be open at a month end: one through a stage your org no longer has is left out, or none is measured (DECISIONS.md 910).
-  const own = loadPipeline(ctx, { population: (d) => d.deals, metrics: [countDefinition.id, valueDefinition.id] });
+  // The deals counted (OPEN_AT_MONTH_ENDS): one through a stage your org no longer has is left out, or none is measured (DECISIONS.md 910).
+  const own = loadPipeline(ctx, { ...OPEN_AT_MONTH_ENDS, metrics: [countDefinition.id, valueDefinition.id] });
   if (own.status !== "ok") return [notMeasurable(countDefinition, own.reason), notMeasurable(valueDefinition, own.reason)];
   if (own.goneReason) return [notMeasurable(countDefinition, own.goneReason), notMeasurable(valueDefinition, own.goneReason)];
   data = own;
@@ -410,23 +468,10 @@ function pointInTime(ctx: Ctx, data: Ready): Metric[] {
       valueSeries.push({ date: day, value: null, n: 0, notMeasurableReason: reason });
       continue;
     }
-    const open: Array<{ deal: Deal; snapshot: Snapshot }> = [];
-    let gapped = 0;
-    let placed = 0;
-    for (const deal of data.deals) {
-      if (localDay(deal.CreatedDate, zone) > day) continue;
-      const snapshot = stateAt(deal, day, zone);
-      if (!snapshot) {
-        // Created by then, with no history: a migrated or bulk-loaded deal we can't place.
-        gapped++;
-        continue;
-      }
-      placed++;
-      if (data.stages.categoryOf(snapshot.stage) === "open") open.push({ deal, snapshot });
-    }
+    const { open, gapped, placed } = monthEnd(data, day, zone);
     // Judged month by month. One old row shouldn't make earlier months look
     // measured when most deals that existed then have no history yet.
-    if (pct(gapped, gapped + placed) > MAX_MISSING_HISTORY_PCT) {
+    if (!placedEnough(gapped, placed)) {
       const reason = named(said`${gapped} of ${gapped + placed} deals that existed then have no stage history yet`, { gapped });
       countSeries.push({ date: day, value: null, n: 0, notMeasurableReason: reason });
       valueSeries.push({ date: day, value: null, n: 0, notMeasurableReason: reason });
@@ -477,7 +522,15 @@ const ALL_METRIC_LABELS: Array<Pick<Base, "id" | "label" | "definition" | "unit"
 ];
 
 export function pipelineMetrics(ctx: Ctx): Metric[] {
-  const data = loadPipeline(ctx);
+  // The pipeline's notes go on each metric by name: stage conversion and the
+  // month-end series may count fewer deals (DECISIONS.md 910), and say only
+  // what those lean on, so the whole pipeline's go on the others alone.
+  const data = loadPipeline(ctx, { metrics: [] });
   if (data.status !== "ok") return ALL_METRIC_LABELS.map((m) => notMeasurable(base(ctx, data, m), data.reason));
-  return [...winRate(ctx, data), ...stageConversion(ctx, data), ...salesCycle(ctx, data), ...slippage(ctx, data), ...pointInTime(ctx, data)];
+  const made = [...winRate(ctx, data), ...stageConversion(ctx, data), ...salesCycle(ctx, data), ...slippage(ctx, data), ...pointInTime(ctx, data)];
+  loadPipeline(ctx, { metrics: made.map((m) => m.id).filter((id) => !OWN_DEALS.has(id)) });
+  return made;
 }
+
+/** The metrics loaded with their own deals (CONVERTED, OPEN_AT_MONTH_ENDS), which carry their own pipeline notes. */
+const OWN_DEALS = new Set(["historic.stage_conversion", "historic.pipeline_point_in_time_count", "historic.pipeline_point_in_time_value"]);

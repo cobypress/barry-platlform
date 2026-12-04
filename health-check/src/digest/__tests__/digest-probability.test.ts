@@ -209,7 +209,7 @@ const REASONS: Array<[string, Reasoned]> = [
   ["deals not read", { kind: "deals_not_read", specs: usual, options: { history: "unavailable" }, reason: /^OpportunityHistory couldn't be read: /, unmarked: true }],
   ["stage settings not read", { kind: "settings_not_read", specs: usual, options: { stages: "unavailable" }, reason: /^Salesforce's stage settings couldn't be read, so the probability set on each stage isn't known: /, unmarked: true }],
   ["the probability refused", { kind: "probability_refused", specs: usual, options: { stages: "no probabilities" }, reason: /^Salesforce didn't give us the probability set on each stage: / }],
-  ["stages not mapped", { kind: "stages_not_mapped", specs: [...usual, ...deals(5, [A, "Mystery"], 0)], options: { calibration: setAside }, reason: /what these stages mean: Mystery\.$/, unlock: UNLOCKS.stages_not_mapped, automaticOnly: true }],
+  ["stages not mapped", { kind: "stages_not_mapped", specs: [...usual, ...deals(5, [A, "Mystery"], 0)], options: { calibration: setAside }, reason: /what these stages mean: Mystery\.$/, automaticOnly: true }],
   ["history not tracked", { kind: "history_not_tracked", specs: usual, options: { history: "none" }, reason: /^Stage history isn't tracked for these deals: none of the 20 deals / }],
   ["too few closed", { kind: "too_few_closed", specs: usual.slice(0, 4), options: {}, reason: /^4 closed deals with stage history is below (?:the calibrated|our) minimum of 5\.$/, unlock: "We need at least 5 closed deals with stage history to compare each stage's probability with what happened, and found 4." }],
   ["too few closed, made since the history starts", { kind: "too_few_closed", specs: [...deals(10, USUAL, 5, { late: 30 }), ...deals(4, USUAL, 2)], options: {}, reason: /^4 closed deals created since your stage history starts is below (?:the calibrated|our) minimum of 5\.$/, unlock: "We need at least 5 closed deals with stage history to compare each stage's probability with what happened, and found 4." }],
@@ -270,6 +270,9 @@ describe("nothing out of line, or not measurable: the engine's reason, its kind,
     assert.equal(notStatedKind("Opportunities couldn't be read: the read was refused"), "deals_not_read");
     assert.equal(notStatedKind("Something we haven't met before."), "other");
     assert.equal(unlockOf("other", "Something we haven't met before."), undefined);
+    // Telling us what a stage means is a consultant-led run's line alone: an automatic run's calibration is the org's settings (DECISIONS.md 910).
+    assert.equal(unlockOf("stages_not_mapped", "The calibration doesn't say what these stages mean: Mystery."), UNLOCKS.stages_not_mapped);
+    assert.equal(unlockOf("stages_not_mapped", "You haven't told us what these stages mean: Mystery."), undefined);
     for (const kind of PROBABILITY_NOT_STATED) if (!(kind in UNLOCKS) && kind !== "too_few_closed") assert.equal(unlockOf(kind, "4 closed deals with stage history is below our minimum of 5."), undefined, kind);
   });
 

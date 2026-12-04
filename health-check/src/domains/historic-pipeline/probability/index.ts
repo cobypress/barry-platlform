@@ -8,8 +8,7 @@ import { loadPipeline, type PipelineData } from "../cohort.ts";
 import { base, closedInWindow, dimensions, groupBy, measured, notMeasurable, round1, SEGMENT_NOTE, unmappedReason } from "../metrics.ts";
 import { closedFromOpen } from "../outcomes.ts";
 import { MIN_EACH_OUTCOME, WHOLE_SHARE, WIN_GAP, Z_FLOOR, zBar } from "../paths/insights.ts";
-import { WITH_OPEN_STAGE } from "../paths/variants.ts";
-import { cohortDeals, dayPlus, daySaid, historyTooRecentSaid, LAG_QUANTILE, OPEN_SHARE, periodOf, reached, type CohortDeal } from "../reached.ts";
+import { cohortDeals, dayPlus, REACHED_COHORT, daySaid, historyTooRecentSaid, LAG_QUANTILE, OPEN_SHARE, periodOf, reached, type CohortDeal } from "../reached.ts";
 import { outside, wilson, type Interval } from "./wilson.ts";
 
 // Roadmap stage 2, item 2 (DECISIONS.md 706): for each open stage, the
@@ -228,8 +227,8 @@ const built = new WeakMap<RuleContext["data"], { value: Loaded; file: () => void
  * the pipeline's own assumptions (inferred stages, blended record types).
  */
 export function loadProbabilities(ctx: Ctx): Loaded {
-  // The deals counted are the paths' own: every deal with a recorded open stage (DECISIONS.md 910).
-  const data = loadPipeline(ctx, WITH_OPEN_STAGE);
+  // The deals counted are the reached-stage cohort, as its figures count them (DECISIONS.md 910).
+  const data = loadPipeline(ctx, REACHED_COHORT);
   let cached = built.get(ctx.data);
   if (!cached) built.set(ctx.data, (cached = filedOnce(() => build(ctx, data))));
   else cached.file();
