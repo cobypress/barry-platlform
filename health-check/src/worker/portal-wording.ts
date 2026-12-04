@@ -36,7 +36,15 @@ export function sealedWording(runId: string, digest: RunDigest | null, key: Buff
     if (made.kept > 0 || out.length > 0) log(`Run ${runId}'s portal wording names ${made.kept} field${made.kept === 1 ? "" : "s"}${out.length ? `, and leaves out ${out.map(([why, n]) => `${n} (${why})`).join(", ")}` : ""}.`);
     const wording = made.wording;
     if (!wording || wording.runId !== runId || wording.digestMadeAt !== digest.madeAt) return null;
-    const sealed = sealNamed(wording, key);
+    let sealed = sealNamed(wording, key);
+    // Too big with the two blocks (923): sealed again without them, so the
+    // findings' names are kept and the blocks show the digest's sentence.
+    // Without findings to name there is nothing left to seal.
+    if (Buffer.byteLength(sealed, "utf8") > NAMED_SEALED_MAX && (wording.probability || wording.paths) && Object.keys(wording.findings).length > 0) {
+      const { probability: _p, paths: _q, ...findings } = wording;
+      log(`Run ${runId}'s portal wording is too long with its stage and path rows, so it's saved without them.`);
+      sealed = sealNamed(findings, key);
+    }
     if (Buffer.byteLength(sealed, "utf8") > NAMED_SEALED_MAX) {
       log(`Run ${runId}'s portal wording is too long to store, so it isn't saved.`);
       return null;

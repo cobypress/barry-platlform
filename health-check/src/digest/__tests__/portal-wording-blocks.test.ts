@@ -2,19 +2,20 @@
 //
 // The sealed named wording's plaintext (version 1, unchanged) may carry two more keys beside `findings`, each optional:
 //   probability: { stages?: Row[], headline?: Text, note?: Text, reason?: Text }
-//     Row: { at, direction, sentence: Text, figures? }. `at` is the stage's index in the digest's probability.stages and
-//     `direction` that stage's own; `figures` as the digest's stage figures (PROBABILITY_FIGURES), which the digest
-//     dropped with the sentence.
+//     Row: { at, direction, sentence: Text }. `at` is the stage's index in the digest's probability.stages and
+//     `direction` that stage's own.
 //   paths: { insights?: Card[], headline?: Text & { insightId }, reason?: Text }
-//     Card: { at, id, title?, summary?, recommendation?, figures? }, at least one text. `at` is the insight's index in
-//     the digest's paths.insights and `id` that insight's own; `figures` as the digest's insight figures (PATH_FIGURES).
+//     Card: { at, id, title?, summary?, recommendation? }, at least one text. `at` is the insight's index in the
+//     digest's paths.insights and `id` that insight's own. No figures: no view prints a restored row's.
 //   Text: { text, orgWords: { orgWordsMarked: true, orgWords: [{ start, end }] } }: 1 to 4000 characters, marked as the
 //     digest marks its own texts, the spans non-empty, inside the text, sorted and apart. The marks are required.
 // A text is there only where the guarded digest's own text at that place is the named-people sentence: a stage's
 // sentence, a card's title, summary or recommendation, the block's headline (probability.headline.text,
 // paths.headline.text with its insightId), probability.note, or notStated.reason. Rows and cards are in ascending `at`,
 // each `at` once, 1 to 100 of them; a key that would be empty is left out. `findings` may be empty only when
-// probability or paths is there. Every other key is refused, as before.
+// probability or paths is there. Every other key is refused, as before. A wording whose seal would be over
+// NAMED_SEALED_MAX is sealed again without probability and paths, so the findings' names are kept; only if that is
+// still too big is there no wording.
 // The reader lays a text over the digest's only where the digest's text at that place is the named-people sentence and
 // the row's direction (probability) or id (paths, and the headline's insightId) is the digest's; it shows it through the
 // same marks rule the block applies to the digest's own text. Anything else is ignored, and the row is counted (the
@@ -33,17 +34,18 @@
 
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { checkedDigest, type CheckedDigest } from "../checked.ts";
+import { checkedDigest, digestDataset, type CheckedDigest } from "../checked.ts";
 import { buildDigest } from "../build.ts";
-import { blockText, NAMED_BLOCK_ROWS_MAX, NAMED_TEXT_MAX, NamedWording } from "../named.ts";
+import { blockText, buildNamedWording, NAMED_BLOCK_ROWS_MAX, NAMED_SEALED_MAX, NAMED_TEXT_MAX, NamedWording, openNamedForTests, sealNamed } from "../named.ts";
+import { sealedWording } from "../../worker/portal-wording.ts";
 import { PROBABILITY_RULE } from "../../domains/historic-pipeline/probability/index.ts";
 import { markSentence, spansIfCurrent } from "../../engine/org-words.ts";
 import { buildReport, type ReportInput } from "../../narrative/sections.ts";
 import { Pseudonymiser } from "../../privacy/pseudonymiser.ts";
-import { NAMED_PEOPLE_SENTENCE, PATH_FIGURES, PROBABILITY_FIGURES, type RunDigest } from "../../schemas/digest.ts";
+import { NAMED_PEOPLE_SENTENCE, type RunDigest } from "../../schemas/digest.ts";
 import type { Finding } from "../../schemas/index.ts";
 import { runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers } from "../../testing/replay.ts";
@@ -93,7 +95,7 @@ const keep = (c: CheckedDigest): CheckedDigest => {
 };
 
 describe("the planted cases (the brief's item 6)", () => {
-  test("stage \"Demo\" with a user \"Demo User\": the digest's row is the sentence; the wording has the row as made, its marks and its figures", () => {
+  test("stage \"Demo\" with a user \"Demo User\": the digest's row is the sentence; the wording has the row as made and its marks", () => {
     const { c } = checked(two("Prospecting", "Demo"), DEMO_AND_PRICE, ["Demo"]);
     keep(c);
     assert.deepEqual(sentences(c).map((s) => s === NAMED_PEOPLE_SENTENCE), [true, false], "the guard caught Demo");
@@ -103,8 +105,7 @@ describe("the planted cases (the brief's item 6)", () => {
     assert.equal(row!.direction, c.digest!.probability!.stages[0]!.direction);
     assert.match(row!.sentence.text, /^Demo is set to 20% in Salesforce\. Of the 100 deals that reached it between [^,]+, 50% were won, so in that period it was set lower than what happened\./);
     assert.deepEqual(row!.sentence.orgWords, { orgWordsMarked: true, orgWords: [{ start: 0, end: 4 }] });
-    assert.deepEqual(row!.figures!.map((x) => [x.name, x.value]), [["probability", 20], ["closed", 100], ["wonShare", 50]]);
-    assert.equal(c.digest!.probability!.stages[0]!.figures, undefined, "the digest dropped them with the sentence");
+    assert.deepEqual(Object.keys(row!), ["at", "direction", "sentence"], "no figures");
     assert.deepEqual(Object.keys(c.named!.wording!.probability!), ["stages"]);
   });
 
@@ -148,18 +149,55 @@ describe("the planted cases (the brief's item 6)", () => {
     }
   });
 
-  test("an email address, an id, a token's brackets or a control character in a span that is exactly a stage label: left out by the judgement itself", () => {
-    const set = { figures: [], dates: [], identifiers: [], tokens: [], labels: [] };
-    for (const label of ["demo@example.com", "005000000000001AAA", "Stage 005000000000001AAA", "Demo [[user", "Demo\u0007", "Demo‮"]) {
-      const text = `${label} is set to 20% in Salesforce.`;
-      const out = blockText({ text, marks: { orgWordsMarked: true, orgWords: [{ start: 0, end: label.length }] } }, { pseudonyms: DEMO_AND_PRICE, stages: new Set([label]), set, free: set });
-      assert.ok("out" in out, label);
+  // Labels the guard's secret half knows (redactSecrets): an API key's, an AWS key's, a JWT's, a password's shape.
+  const SECRETS = ["sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz012345", "AKIAIOSFODNN7EXAMPLE", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U", 'password="hunter2xx"'];
+  const LOOKALIKE = "D\u0435mo"; // a Cyrillic "е" in a Latin word
+
+  test("an address, an id, a token's brackets, a control character, a secret's shape or a look-alike in a span that is exactly a stage label: left out by the judgement itself", () => {
+    // Figures that trace, so each text fails on its label and nothing else.
+    const set = { figures: [{ value: 20, raw: "20%", kind: "percent", source: "f" }] as never, dates: [], identifiers: [], tokens: [], labels: [] };
+    const judged = (label: string, stages = new Set([label])) => blockText({ text: `${label} is set to 20% in Salesforce.`, marks: { orgWordsMarked: true, orgWords: [{ start: 0, end: label.length }] } }, { pseudonyms: DEMO_AND_PRICE, stages, set, free: set });
+    for (const label of ["demo@example.com", "005000000000001AAA", "Stage 005000000000001AAA", "Demo [[user", "Demo\u0007", "Demo\u202e", ...SECRETS, LOOKALIKE]) {
+      assert.deepEqual(judged(label), { out: "name" }, label);
     }
-    // The same text with the label a clean stage's: through.
-    const ok = blockText({ text: "Demo is set to 20% in Salesforce.", marks: { orgWordsMarked: true, orgWords: [{ start: 0, end: 4 }] } }, { pseudonyms: DEMO_AND_PRICE, stages: new Set(["Demo"]), set: { figures: [{ value: 20, raw: "20%", kind: "percent", source: "f" }] as never, dates: [], identifiers: [], tokens: [], labels: [] }, free: { figures: [{ value: 20, raw: "20%", kind: "percent", source: "f" }] as never, dates: [], identifiers: [], tokens: [], labels: [] } });
-    assert.ok("text" in ok, JSON.stringify(ok));
+    // The same text with the label a clean stage's: through, "Demo" and "Proposal/Price Quote" alike.
+    for (const label of ["Demo", "Proposal/Price Quote"]) assert.equal((judged(label) as { text: { text: string } }).text?.text, `${label} is set to 20% in Salesforce.`, label);
     // Unmarked: out, whatever it says.
     assert.deepEqual(blockText({ text: "Demo is set.", marks: undefined }, { pseudonyms: DEMO_AND_PRICE, stages: new Set(["Demo"]), set, free: set }), { out: "marks" });
+  });
+
+  test("a token anywhere in a block text: left out, even one a stage label's span cuts through", () => {
+    const set = { figures: [{ value: 20, raw: "20%", kind: "percent", source: "f" }] as never, dates: [], identifiers: [], tokens: [], labels: [] };
+    const token = DEMO_AND_PRICE.entries().find((e) => e.name === "Jo Price")!.token;
+    // The span is the token's tail, which the org named a stage: blanked, what is left no longer reads as a token.
+    const tail = token.slice(token.indexOf(":"));
+    const text = `${token} is set to 20% in Salesforce.`;
+    const out = blockText({ text, marks: { orgWordsMarked: true, orgWords: [{ start: token.indexOf(":"), end: token.length }] } }, { pseudonyms: DEMO_AND_PRICE, stages: new Set([tail]), set, free: set });
+    assert.deepEqual(out, { out: "name" });
+  });
+
+  test("a secret's shape or a look-alike as a stage label: left out, end to end; Demo and Proposal/Price Quote still restored", () => {
+    for (const label of [...SECRETS, LOOKALIKE]) {
+      const { c } = checked(two("Prospecting", label), DEMO_AND_PRICE, [label]);
+      keep(c);
+      assert.equal(sentences(c)[0], NAMED_PEOPLE_SENTENCE, label);
+      assert.deepEqual(rowsOf(c).filter((r) => r.at === 0), [], label);
+      const all = JSON.stringify(c.named?.wording?.probability ?? null);
+      for (const bit of [label, label.slice(0, 12), "hunter2"]) assert.ok(!all.includes(JSON.stringify(bit).slice(1, -1)), `${label}: ${bit}`);
+    }
+    assert.deepEqual(rowsOf(checked(two("Prospecting", "Demo"), DEMO_AND_PRICE, ["Demo"]).c).map((r) => r.at), [0]);
+    assert.deepEqual(rowsOf(checked(two("Negotiation", "Proposal/Price Quote"), DEMO_AND_PRICE, ["Proposal/Price Quote"]).c).map((r) => r.at), [1]);
+  });
+
+  test("a row whose direction is not the digest's at that place: left out", () => {
+    const { c, input } = checked(two("Prospecting", "Demo"), DEMO_AND_PRICE, ["Demo"]);
+    const report = buildReport(input);
+    const set = digestDataset(report, DEMO_AND_PRICE);
+    const named = (digest: RunDigest) => buildNamedWording({ report, digest, pseudonyms: DEMO_AND_PRICE, set, marksRequired: true }).wording?.probability?.stages ?? [];
+    assert.deepEqual(named(c.digest!).map((r) => r.at), [0], "as made: the row");
+    const p = c.digest!.probability!;
+    const flipped = { ...c.digest!, probability: { ...p, stages: p.stages.map((s, i) => (i === 0 ? { ...s, direction: s.direction === "set_lower" ? ("set_higher" as const) : ("set_lower" as const) } : s)) } };
+    assert.deepEqual(named(flipped), []);
   });
 
   test("a stage label that is a user's full name: restored, the admitted limit of decision 923", () => {
@@ -209,7 +247,7 @@ describe("the planted cases (the brief's item 6)", () => {
 });
 
 describe("the paths block: a card whose stage was caught", () => {
-  test("its title, summary and recommendation as made, the headline with its insight, the figures the digest dropped", async () => {
+  test("its title, summary and recommendation as made, the headline with its insight", async () => {
     const l = loadWithStrict((await orgWith([...pathDeals(60, PATH_USUAL, 30, 60), ...pathDeals(30, SKIPS, 25, 60)], { stages: { Discovery: "Demo" } })).dir);
     const pseudonyms = new Pseudonymiser(l.pseudonyms.entries());
     pseudonyms.label("user", "005000000000999AAA", "Demo User");
@@ -223,8 +261,15 @@ describe("the paths block: a card whose stage was caught", () => {
     assert.deepEqual([card.at, card.id], [0, i.id]);
     assert.match(card.title!.text, /\bDemo\b/);
     assert.match(card.summary!.text, /\bDemo\b/);
-    assert.ok(card.figures && card.figures.length > 0, "the summary's figures go with it");
+    assert.deepEqual(Object.keys(card), ["at", "id", "title", "summary", "recommendation"].filter((k) => k in card), "no figures");
+    assert.equal("figures" in card, false);
     assert.deepEqual(w.headline, { ...card.title!, insightId: i.id });
+    // A card whose id is not the digest's insight's at that place: left out.
+    const report = buildReport(l.input);
+    const set = digestDataset(report, pseudonyms);
+    const cards = (digest: RunDigest) => buildNamedWording({ report, digest, pseudonyms, set, marksRequired: true }).wording?.paths?.insights ?? [];
+    assert.deepEqual(cards(c.digest!).map((x) => x.id), [i.id]);
+    assert.deepEqual(cards({ ...c.digest!, paths: { ...p, insights: p.insights.map((x, k) => (k === 0 ? { ...x, id: "f-path-other" } : x)) } }), []);
     // The digest is the same made with the wording as without it.
     assert.equal(sha(c.digest), sha(checkedDigest({ input: l.input, pseudonyms, inventory: null, madeAt: MADE_AT, named: l.strict.named, notFigures: l.strict.notFigures }).digest));
   });
@@ -269,13 +314,13 @@ describe("the console's schema reads everything the engine can write (the brief'
       digestMadeAt: MADE_AT,
       findings: {},
       probability: {
-        stages: rows.map((at) => ({ at, direction: at % 2 ? "set_lower" : "set_higher", sentence: text(NAMED_TEXT_MAX), figures: PROBABILITY_FIGURES.map((name, k) => ({ name, value: k + 0.5 })) })),
+        stages: rows.map((at) => ({ at, direction: at % 2 ? "set_lower" : "set_higher", sentence: text(NAMED_TEXT_MAX)})),
         headline: text(NAMED_TEXT_MAX),
         note: text(NAMED_TEXT_MAX),
         reason: text(NAMED_TEXT_MAX),
       },
       paths: {
-        insights: rows.map((at) => ({ at, id: `f-path-${at}`, title: text(NAMED_TEXT_MAX), summary: text(NAMED_TEXT_MAX), recommendation: text(NAMED_TEXT_MAX), figures: PATH_FIGURES.map((name, k) => ({ name, value: k })) })),
+        insights: rows.map((at) => ({ at, id: `f-path-${at}`, title: text(NAMED_TEXT_MAX), summary: text(NAMED_TEXT_MAX), recommendation: text(NAMED_TEXT_MAX)})),
         headline: { ...text(NAMED_TEXT_MAX), insightId: "f-path-0" },
         reason: text(NAMED_TEXT_MAX),
       },
@@ -298,11 +343,42 @@ describe("the console's schema reads everything the engine can write (the brief'
     assert.ok(consoleSchema.safeParse(JSON.parse(JSON.stringify(alone))).success);
   });
 
+  test("a wording too big to seal with its blocks is sealed without them, the findings' names kept; an ordinary one keeps both", () => {
+    const key = randomBytes(32);
+    const seal = (w: NamedWording, lines: string[]) => sealedWording(w.runId, { madeAt: w.digestMadeAt } as RunDigest, key, () => ({ wording: w, kept: 1, leftOut: { same: 0, restore: 0, name: 0, figures: 0, marks: 0, long: 0 } }), (l) => lines.push(l));
+    const long = { text: "Demo User owns open deals. ".repeat(200).slice(0, NAMED_TEXT_MAX) };
+    const finding = { title: long, summary: long, recommendation: long };
+    // The blocks at their largest, which alone just fit, with one finding named at its longest beside them.
+    const big = NamedWording.parse({ ...largest(), findings: { "f-1": finding } });
+    assert.ok(Buffer.byteLength(sealNamed(big, key)) > NAMED_SEALED_MAX, "over the limit with the blocks");
+    const lines: string[] = [];
+    const row = seal(big, lines);
+    assert.ok(row, "still sealed");
+    const opened = openNamedForTests(row.sealed, big.runId, big.digestMadeAt, key)!;
+    assert.deepEqual(opened, { version: 1, runId: big.runId, digestMadeAt: big.digestMadeAt, findings: { "f-1": finding } });
+    assert.ok(lines.some((l) => l.includes("without them")));
+    // The blocks alone at their largest: sealed whole, under the limit.
+    assert.deepEqual(openNamedForTests(seal(largest(), [])!.sealed, big.runId, big.digestMadeAt, key), JSON.parse(JSON.stringify(largest())));
+    // Findings too big even without the blocks: no wording, as before.
+    const many = NamedWording.parse({ ...largest(), findings: Object.fromEntries(Array.from({ length: 200 }, (_, k) => [`f-${k}`, finding])) });
+    const said: string[] = [];
+    assert.equal(seal(many, said), null);
+    assert.ok(said.some((l) => l.includes("too long to store")));
+    // An ordinary wording made above, findings and probability both: sealed whole.
+    const ordinary = made.find((w) => Object.keys(w.findings).length > 0 && w.probability)!;
+    assert.ok(ordinary);
+    const whole = seal(ordinary, [])!;
+    assert.deepEqual(openNamedForTests(whole.sealed, ordinary.runId, ordinary.digestMadeAt, key), JSON.parse(JSON.stringify(ordinary)));
+  });
+
   test("the engine refuses what the console refuses: an unknown key, a wording that names nothing, rows out of order", () => {
     const w = largest();
     assert.equal(NamedWording.safeParse({ ...w, extra: 1 }).success, false);
     assert.equal(NamedWording.safeParse({ ...w, probability: undefined, paths: undefined, findings: {} }).success, false);
     assert.equal(NamedWording.safeParse({ ...w, probability: { stages: [w.probability!.stages![1], w.probability!.stages![0]] } }).success, false);
     assert.equal(NamedWording.safeParse({ ...w, paths: { insights: [{ at: 0, id: "f" }] } }).success, false);
+    // Figures are no part of the contract: a row or card with them is refused.
+    assert.equal(NamedWording.safeParse({ ...w, probability: { stages: [{ ...w.probability!.stages![0]!, figures: [] }] } }).success, false);
+    assert.equal(NamedWording.safeParse({ ...w, paths: { insights: [{ ...w.paths!.insights![0]!, figures: [] }] } }).success, false);
   });
 });

@@ -6,9 +6,10 @@ import { sealPages } from "../microsite/seal.ts";
 import { namedOf, type BuiltReport } from "../narrative/sections.ts";
 import { buildDataset, orgFree } from "../numbercheck/dataset.ts";
 import { checkNumbers, type FigureSet } from "../numbercheck/index.ts";
+import { redactSecrets } from "../privacy/secrets.ts";
 import { isIdLabelled, tokenSource, type CustomerWords, type Pseudonymiser } from "../privacy/pseudonymiser.ts";
 import { printableName } from "../render/page-dataset.ts";
-import { NAMED_PEOPLE_SENTENCE, PATH_FIGURES, PROBABILITY_FIGURES, type RunDigest, type SentenceOrgWords } from "../schemas/digest.ts";
+import { NAMED_PEOPLE_SENTENCE, type RunDigest, type SentenceOrgWords } from "../schemas/digest.ts";
 import { holdsPersonOrSecret, SALESFORCE_ID } from "./build.ts";
 import { made as pathsMade } from "./paths.ts";
 import { made as probabilityMade } from "./probability.ts";
@@ -54,14 +55,12 @@ const BlockText = z
   .refine((t) => spansFit(t.text, t.orgWords.orgWords), "spans that don't fit");
 const BlockId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/);
 const AT_MAX = 999;
-const PROBABILITY_FIGURES_MAX = 20;
-const PATH_FIGURES_MAX = 40;
 const At = z.number().int().min(0).max(AT_MAX);
 const ascending = (rows: ReadonlyArray<{ at: number }>) => rows.every((r, i) => i === 0 || r.at > rows[i - 1]!.at);
 const NamedProbability = z
   .strictObject({
     stages: z
-      .array(z.strictObject({ at: At, direction: z.enum(["set_higher", "set_lower"]), sentence: BlockText, figures: z.array(z.strictObject({ name: z.enum(PROBABILITY_FIGURES), value: z.number().finite() })).max(PROBABILITY_FIGURES_MAX).optional() }))
+      .array(z.strictObject({ at: At, direction: z.enum(["set_higher", "set_lower"]), sentence: BlockText }))
       .min(1)
       .max(NAMED_BLOCK_ROWS_MAX)
       .refine(ascending)
@@ -76,7 +75,7 @@ const NamedPaths = z
     insights: z
       .array(
         z
-          .strictObject({ at: At, id: BlockId, title: BlockText.optional(), summary: BlockText.optional(), recommendation: BlockText.optional(), figures: z.array(z.strictObject({ name: z.enum(PATH_FIGURES), value: z.number().finite() })).max(PATH_FIGURES_MAX).optional() })
+          .strictObject({ at: At, id: BlockId, title: BlockText.optional(), summary: BlockText.optional(), recommendation: BlockText.optional() })
           .refine((c) => c.title !== undefined || c.summary !== undefined || c.recommendation !== undefined),
       )
       .min(1)
@@ -203,8 +202,14 @@ type Blocks = { probability?: NonNullable<NamedWording["probability"]>; paths?: 
 
 /** What a stage label the text marks as the org's is read as for the name check (923): a word that is nobody's name. */
 const STAGE_NEUTRAL = "stage";
-/** A token's brackets, an address, an id's shape or a control character: never let through as a stage, whatever the org called it. */
-const unsafeLabel = (label: string): boolean => /\[\[/.test(label) || label.includes("@") || SALESFORCE_ID.test(label) || CONTROL.test(label);
+/**
+ * A label never let through as a stage, whatever the org called it: a token's brackets, an address, an id's shape, a
+ * control character or an invisible format one (a bidi override, a zero-width space); anything the guard's secret half would redact (redactSecrets, the patterns guardPrompt runs), for
+ * 923 lifts only the name judgement; or Latin letters mixed with Cyrillic or Greek ones, a look-alike such as "Dеmo",
+ * which the name guard's folding is what catches: left out rather than shown, the stricter of the two.
+ */
+const unsafeLabel = (label: string): boolean =>
+  /\[\[/.test(label) || label.includes("@") || SALESFORCE_ID.test(label) || CONTROL.test(label) || /\p{Cf}/u.test(label) || redactSecrets(label) !== label || (/\p{Script=Latin}/u.test(label) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(label));
 
 /**
  * The stage probability and paths blocks' texts that the guarded digest
@@ -238,7 +243,7 @@ function namedBlocks({ report, digest, pseudonyms, set }: NamedFor, leftOut: Rec
       const was = pm.stages[at];
       if (!replaced(s.sentence) || !was || was.stage.direction !== s.direction || at > AT_MAX) return [];
       const sentence = judged(was.words.sentence, own);
-      return sentence ? [{ at, direction: s.direction, sentence, ...(was.stage.figures && was.stage.figures.length <= PROBABILITY_FIGURES_MAX ? { figures: was.stage.figures } : {}) }] : [];
+      return sentence ? [{ at, direction: s.direction, sentence }] : [];
     });
     const headline = replaced(p.headline?.text) ? judged(pm.headline, own) : undefined;
     const note = replaced(p.note) ? judged(pm.note, own) : undefined;
@@ -259,8 +264,7 @@ function namedBlocks({ report, digest, pseudonyms, set }: NamedFor, leftOut: Rec
       const summary = replaced(i.summary) ? judged(was.words.summary, own) : undefined;
       const recommendation = replaced(i.recommendation) ? judged(was.words.recommendation, own) : undefined;
       if (!title && !summary && !recommendation) return [];
-      // The figures go with the summary the digest dropped them with (758).
-      return [{ at, id: i.id, ...(title ? { title } : {}), ...(summary ? { summary } : {}), ...(recommendation ? { recommendation } : {}), ...(summary && was.insight.figures && was.insight.figures.length <= PATH_FIGURES_MAX ? { figures: was.insight.figures } : {}) }];
+      return [{ at, id: i.id, ...(title ? { title } : {}), ...(summary ? { summary } : {}), ...(recommendation ? { recommendation } : {}) }];
     });
     const first = qm.insights[0];
     const head = q.headline && replaced(q.headline.text) && first && first.insight.id === q.headline.insightId ? judged(first.words.title, own) : undefined;
