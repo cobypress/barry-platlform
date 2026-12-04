@@ -505,7 +505,8 @@ function pointInTime(ctx: Ctx, data: Ready): Metric[] {
     const total = (group: typeof latestOpen): number => Math.round(group.reduce((sum, o) => sum + (o.snapshot.amount ?? 0), 0));
     const latest = valueSeries.find((p) => p.date === range.to)!;
     if (latest.value === null) {
-      metrics.push(notMeasurable({ ...valueDefinition, exclusions }, said`At ${eng(range.to)}: ${passedOn(latest.notMeasurableReason!)}.`));
+      // The latest month end is worked out here, not one of the run's own dates, so it is filed with the sentence (DECISIONS.md 921).
+      metrics.push(notMeasurable({ ...valueDefinition, exclusions }, named(said`At ${eng(range.to)}: ${passedOn(latest.notMeasurableReason!)}.`, { latestMonthEnd: [range.to, "date"] })));
       return metrics;
     }
     metrics.push(measured({ ...valueDefinition, exclusions }, { value: latest.value, n: latestOpen.length, dateRange: range, series: valueSeries, segments: byStage(latestOpen, total), segmentExemptReason: latestOpen.length === 0 ? "No deals were open at the latest month end." : undefined }));

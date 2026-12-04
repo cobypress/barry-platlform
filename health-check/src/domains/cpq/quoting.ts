@@ -1,6 +1,6 @@
 import { notSized, onlyCount, pct, plural, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { aside, named as valued } from "../../engine/named.ts";
-import { cpqQuotesExtractor, cpqSetupExtractor, RENEWAL_DAYS, type QuoteRow } from "../../extract/cpq.ts";
+import { cpqQuotesExtractor, cpqSetupExtractor, quoteDropped, quotesTooLargeNote, RENEWAL_DAYS, type QuoteRow } from "../../extract/cpq.ts";
 import { missingFieldReason } from "../../extract/fields.ts";
 import { schemaExtractor } from "../../extract/configuration.ts";
 import { opportunitiesExtractor, stagesExtractor } from "../../extract/opportunities.ts";
@@ -10,7 +10,7 @@ import { loadPipeline, unsplitLostReason, type Deal } from "../historic-pipeline
 import { groupBy, median } from "../historic-pipeline/metrics.ts";
 import type { DomainModule } from "../types.ts";
 import { discountOf, presenceGap } from "./shared.ts";
-import { eng, org, said, type Said, word } from "../../engine/org-words.ts";
+import { eng, joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
 import { andList, grouped } from "../../engine/said-forms.ts";
 
 // How quotes are priced and handed on: discounts against list price and who
@@ -36,7 +36,7 @@ type Quoted = { deal: Deal; quote: QuoteRow; discount: number };
 const cutOff = (what: "quotes" | "approvals", read: number): Said => valued(said`The read of ${what} stopped at its row limit after ${grouped(read)}, so the rest weren't read and we can't match every won deal to its ${what === "quotes" ? "quote" : "approval"}.`, { read });
 
 /** Closed deals in the window with a primary quote that has a list price, each with its discount. */
-function quotedDeals(ctx: RuleContext): { rows: Quoted[]; multiCurrency: boolean; evidence: ReturnType<RuleContext["ev"]>[] } | { reason: string; evidence: ReturnType<RuleContext["ev"]>[] } {
+function quotedDeals(ctx: RuleContext): { rows: Quoted[]; multiCurrency: boolean; evidence: ReturnType<RuleContext["ev"]>[]; dropped: { won: number; lost: number } } | { reason: string; evidence: ReturnType<RuleContext["ev"]>[] } {
   const { quotes } = ctx.data(cpqQuotesExtractor);
   const data = loadPipeline(ctx);
   if (quotes.status !== "ok") return { reason: `Quotes couldn't be read: ${quotes.reason}`, evidence: [ctx.ev(quotes.source, { count: null })] };
@@ -47,14 +47,18 @@ function quotedDeals(ctx: RuleContext): { rows: Quoted[]; multiCurrency: boolean
   const unsplit = unsplitLostReason(data, ctx);
   if (unsplit) return { reason: unsplit, evidence: data.evidence };
   const byDeal = new Map(quotes.data.filter((q) => q.SBQQ__Opportunity2__c).map((q) => [q.SBQQ__Opportunity2__c!, q]));
+  // A quote whose amount couldn't be a real figure was read as having none (DECISIONS.md 919), so its deal is left out as
+  // one with no list amount is. Counted by outcome, so each check says it only where it would have used that deal.
+  const dropped = { won: 0, lost: 0 };
   const rows = data.deals.flatMap((deal): Quoted[] => {
     if ((deal.category !== "won" && deal.category !== "lost") || deal.CloseDate < ctx.window.from) return [];
     const quote = byDeal.get(deal.Id);
+    if (quote && quoteDropped(quote)) dropped[deal.category]++;
     const discount = quote ? discountOf(quote) : null;
     return quote && discount !== null ? [{ deal, quote, discount }] : [];
   });
   const evidence = [ctx.ev(quotes.source, { count: quotes.data.length, dateRange: ctx.window, note: "Primary quotes only, matched to their opportunity" }), { ...data.evidence[0]!, count: rows.length, exclusions: [...data.exclusions, aside("Deals with no primary quote, or one with no list amount", "one"), "Open deals"] }];
-  return { rows, multiCurrency: data.multiCurrency, evidence };
+  return { rows, multiCurrency: data.multiCurrency, evidence, dropped };
 }
 
 const winRate = (rows: Quoted[]): number => pct(rows.filter((r) => r.deal.category === "won").length, rows.length);
@@ -75,7 +79,14 @@ const discountLeakage: Rule = {
     const { rows, evidence } = read;
     const won = rows.filter((r) => r.deal.category === "won");
     const sample = ctx.calibration.minSample;
-    if (won.length < sample) return { outcome: "not_measurable", reason: valued(said`${onlyCount(won.length, "won deal")} in the window ${won.length === 1 ? "has" : "have"} a primary quote with a list price, and we need ${sample} to compare discounts fairly.`, { won: won.length, sample }), evidence };
+    // Won and lost deals both feed the comparison, so a quote left out on either is said (DECISIONS.md 919).
+    const tooLargeNote = quotesTooLargeNote(read.dropped.won + read.dropped.lost);
+    if (won.length < sample) {
+      const reason = valued(said`${onlyCount(won.length, "won deal")} in the window ${won.length === 1 ? "has" : "have"} a primary quote with a list price, and we need ${sample} to compare discounts fairly.`, { won: won.length, sample });
+      // A not measurable result carries no note of its own, so the quotes counted as having no amount are said here.
+      return { outcome: "not_measurable", reason: tooLargeNote ? joinSaid([reason, tooLargeNote], " ") : reason, evidence };
+    }
+    if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const norm = Math.round(median(won.map((r) => r.discount)) * 10) / 10;
     const overall = winRate(rows);
     const rep = (r: Quoted): string => ctx.userLabel(r.deal.OwnerId);
@@ -191,10 +202,14 @@ const discountApprovals: Rule = {
     if (pipeline.status !== "ok") return { outcome: "not_measurable", reason: pipeline.reason, evidence: pipeline.evidence };
     const won = new Set(pipeline.deals.filter((d) => d.category === "won").map((d) => d.Id));
     const approved = new Set(approvals.data.map((a) => a.TargetObjectId.slice(0, 15)));
-    const deep = quotes.data.filter((q) => q.SBQQ__Opportunity2__c !== null && won.has(q.SBQQ__Opportunity2__c)).flatMap((q) => {
+    const onWon = quotes.data.filter((q) => q.SBQQ__Opportunity2__c !== null && won.has(q.SBQQ__Opportunity2__c));
+    const deep = onWon.flatMap((q) => {
       const d = discountOf(q);
       return d !== null && d >= DEEP_DISCOUNT ? [{ q, d }] : [];
     });
+    // A quote whose amount couldn't be a real figure was read as having none, so it has no discount (DECISIONS.md 919), and that is said.
+    const tooLargeNote = quotesTooLargeNote(onWon.filter(quoteDropped).length);
+    if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const without = deep.filter(({ q }) => !approved.has(q.Id.slice(0, 15)));
     // A cut-off read can't show a quote had no approval: it may be among the rows not read (DECISIONS.md 325).
     if (without.length > 0 && approvals.truncated) return { outcome: "not_measurable", reason: valued(said`The approvals read stopped at ${grouped(approvals.data.length)} rows, so a quote with no approval among them may have ${word("one")} we didn't read.`, { data: approvals.data.length }), evidence: [ctx.ev(approvals.source, { count: approvals.data.length, dateRange: ctx.window, note: "Approval processes started in the window, cut off" })] };
@@ -202,7 +217,8 @@ const discountApprovals: Rule = {
     const evidence = [ctx.ev(quotes.source, { count: deep.length, dateRange: ctx.window, note: valued(`Primary quotes on won deals discounted ${DEEP_DISCOUNT}% or more off list price`, { deepDiscount: [DEEP_DISCOUNT, "percent"] }), exclusions: ["Quotes on deals still open or lost, whose approval may not have been needed or reached yet"] }), ctx.ev(approvals.source, { count: approvals.data.length, dateRange: ctx.window, note: "Approval processes started in the window, matched to quotes by id" })];
     const share = pct(without.length, deep.length);
     const facts = { deep: deep.length, without: without.length, share, threshold: DEEP_DISCOUNT };
-    if (deep.length === 0) return { outcome: "pass", summary: valued(said`No primary quote on a won deal in the window was discounted ${DEEP_DISCOUNT}% or more off list price.`, { deepDiscount: [DEEP_DISCOUNT, "percent"] }), evidence, segmentExemptReason: "There are no deep discounts to segment.", facts };
+    // "No primary quote" would claim the one left out too, whose discount can't be read, so that case names the quotes it read.
+    if (deep.length === 0) return { outcome: "pass", summary: valued(said`No primary quote on a won deal in the window${tooLargeNote ? " with amounts we can use" : ""} was discounted ${DEEP_DISCOUNT}% or more off list price.`, { deepDiscount: [DEEP_DISCOUNT, "percent"] }), evidence, segmentExemptReason: "There are no deep discounts to segment.", facts };
     const segments = [{ dimension: "approval", segments: 2 }];
     if (without.length === 0) return { outcome: "pass", summary: valued(said`All ${plural(deep.length, "primary quote")} on won deals discounted ${DEEP_DISCOUNT}% or more went through an approval process.`, { deep: deep.length, deepDiscount: [DEEP_DISCOUNT, "percent"] }), evidence, segmentsChecked: segments, facts };
     return {
@@ -243,9 +259,18 @@ const quoteToOrder: Rule = {
     const ordered = won.filter((r) => r.quote.SBQQ__Ordered__c === true);
     const unordered = won.filter((r) => r.quote.SBQQ__Ordered__c !== true);
     const facts = { won: won.length, ordered: ordered.length, unordered: unordered.length, share: pct(unordered.length, won.length) };
+    // Only won deals are read here, so only a quote left out on one is said (DECISIONS.md 919). A not measurable
+    // result carries no note, so there it is part of the reason.
+    const tooLargeNote = quotesTooLargeNote(read.dropped.won);
+    // "No deal with a primary quote was won" would be untrue of a won deal whose quote was left out.
+    if (won.length === 0 && tooLargeNote) return { outcome: "not_measurable", reason: joinSaid([said`No won deal in the window has a primary quote with amounts we can use.`, tooLargeNote], " "), evidence: read.evidence };
     if (won.length === 0) return { outcome: "pass", summary: said`No deal with a primary quote was won in the window.`, evidence: read.evidence, segmentExemptReason: "There are no won deals to segment.", facts };
     // An org that never orders closes some other way, and that's not ours to judge.
-    if (ordered.length === 0) return { outcome: "not_measurable", reason: valued(said`None of the ${plural(won.length, "won deal")} with a primary quote was ordered in Salesforce, so orders don't look to be part of how you close, and we can't judge the handover.`, { won: won.length }), evidence: read.evidence };
+    if (ordered.length === 0) {
+      const reason = valued(said`None of the ${plural(won.length, "won deal")} with a primary quote was ordered in Salesforce, so orders don't look to be part of how you close, and we can't judge the handover.`, { won: won.length });
+      return { outcome: "not_measurable", reason: tooLargeNote ? joinSaid([reason, tooLargeNote], " ") : reason, evidence: read.evidence };
+    }
+    if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const segments = [{ dimension: "team", segments: new Set(won.map((r) => r.deal.team)).size }];
     if (unordered.length === 0) return { outcome: "pass", summary: valued(said`All ${plural(won.length, "won deal")} with a primary quote were ordered.`, { won: won.length }), evidence: read.evidence, segmentsChecked: segments, facts };
     return {

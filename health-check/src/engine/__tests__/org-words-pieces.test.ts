@@ -473,6 +473,12 @@ const SIGNED_OFF: string[] = [
   "src/extract/opportunities.ts: grouped(history)",
   // Deals whose Amount was too large to be a real figure, counted (DECISIONS.md 916).
   "src/extract/opportunities.ts: grouped(tooLarge)",
+  // Quotas, forecast rows, quotes and campaigns whose amount can't be a real figure, counted (DECISIONS.md 919).
+  "src/extract/forecast.ts: grouped(quotasTooLarge)",
+  "src/extract/forecast.ts: grouped(rowsTooLarge)",
+  "src/extract/cpq.ts: grouped(quotesTooLarge)",
+  "src/extract/leads.ts: grouped(campaignsTooLarge)",
+  'src/domains/lead-funnel/index.ts: plural(tooLarge, "campaign")',
   "src/domains/forecast/index.ts: grouped(read.data.length)",
   "src/domains/forecast/index.ts: plural(facts.adjustedOwners, \"person\", \"people\")",
   "src/domains/forecast/index.ts: plural(new Set(rows.map((r) => r.OwnerId)).size, \"person\", \"people\")",
@@ -515,6 +521,8 @@ const SIGNED_OFF: string[] = [
   "src/domains/historic-pipeline/index.ts: gap",
   "src/domains/historic-pipeline/index.ts: metric.value",
   "src/domains/historic-pipeline/index.ts: missing.length",
+  // How many stages a long list leaves unnamed past the 20 it names (DECISIONS.md 918): a typed count.
+  "src/domains/historic-pipeline/index.ts: more",
   "src/domains/historic-pipeline/index.ts: unflagged.length",
   "src/domains/historic-pipeline/index.ts: unflagged.length",
   "src/domains/historic-pipeline/index.ts: orgFiscal",

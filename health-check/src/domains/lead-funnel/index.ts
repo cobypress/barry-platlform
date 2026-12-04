@@ -2,7 +2,7 @@ import { fieldDescribeExtractor, missingFieldReason } from "../../extract/fields
 import { named } from "../../engine/named.ts";
 import { activityExtractor } from "../../extract/activity.ts";
 import { schemaExtractor } from "../../extract/configuration.ts";
-import { leadsExtractor } from "../../extract/leads.ts";
+import { campaignsTooLargeNote, leadsExtractor } from "../../extract/leads.ts";
 import { opportunitiesExtractor, stagesExtractor } from "../../extract/opportunities.ts";
 import { daysBefore } from "../../extract/types.ts";
 import { usersExtractor } from "../../extract/users.ts";
@@ -145,7 +145,7 @@ const judgedLeads = (months: number | null): Said =>
   months === null ? named(said`Leads made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`, { graceDays: RESPONSE_GRACE_DAYS }) : named(said`Leads made in the last ${months} months and more than ${RESPONSE_GRACE_DAYS} days ago`, { windowMonths: months, graceDays: RESPONSE_GRACE_DAYS });
 const thinSaid = (data: Ready, n: number, minSample: number, what: "response" | "leads", months: number | null): Said =>
   data.statusHistory.kind === "from"
-    ? named(said`${judgedClause(n, minSample, months, what)}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS, windowMonths: months })
+    ? named(said`${judgedClause(n, minSample, months, what)}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS, windowMonths: months, statusHistoryStart: [data.statusHistory.day, "date"] })
     : named(said`${judgedClause(n, minSample, months, what)}.`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS, windowMonths: months });
 
 const responseTime: Rule = {
@@ -337,10 +337,15 @@ const campaignReturn: Rule = {
     const missingCost = missingFieldReason(campaigns, "Campaign.ActualCost");
     if (missingCost) return { outcome: "not_measurable", reason: missingCost, evidence: [ctx.ev(campaigns.source, { count: null })] };
     const costed = campaigns.data.filter((c) => c.ActualCost != null && c.ActualCost > 0);
-    const unpriced = campaigns.data.length - costed.length;
+    // A cost that can't be a real figure was read as none (DECISIONS.md 919): left out as a blank one is, but not said to be unrecorded.
+    const tooLarge = campaigns.data.filter((c) => c.ActualCostTooLarge).length;
+    const unpriced = campaigns.data.length - costed.length - tooLarge;
     const exclusions = unpriced ? [`${plural(unpriced, "campaign")} with no actual cost recorded`] : [];
+    if (tooLarge) exclusions.push(said`${plural(tooLarge, "campaign")} with an actual cost that can't be a real figure`);
     const evidence = [ctx.ev(campaigns.source, { count: campaigns.data.length, exclusions }), ctx.ev(members.source, { count: members.data.length, note: "A deal is credited to every campaign its lead was in, so returns overlap" })];
-    if (costed.length === 0) return { outcome: "not_measurable", reason: said`No campaign has an actual cost recorded, so a return can't be worked out.`, evidence };
+    const tooLargeNote = campaignsTooLargeNote(tooLarge);
+    if (costed.length === 0) return { outcome: "not_measurable", reason: tooLargeNote ? joinSaid([said`No campaign has an actual cost we can use, so a return can't be worked out.`, tooLargeNote], " ") : said`No campaign has an actual cost recorded, so a return can't be worked out.`, evidence };
+    if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const pipeline = loadPipeline(ctx);
     if (pipeline.status !== "ok") return { outcome: "not_measurable", reason: pipeline.reason, evidence };
     if (pipeline.multiCurrency) return { outcome: "not_measurable", reason: said`The org is multi-currency, and amounts can't be added until historic rates are supplied.`, evidence };

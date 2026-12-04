@@ -1,6 +1,6 @@
 import { schemaExtractor } from "../../extract/configuration.ts";
 import { named, aside } from "../../engine/named.ts";
-import { quotasExtractor, revenueForecastType } from "../../extract/forecast.ts";
+import { quotasExtractor, quotasTooLargeNote, revenueForecastType } from "../../extract/forecast.ts";
 import { nextStepsExtractor, opportunitiesExtractor, stagesExtractor } from "../../extract/opportunities.ts";
 import { daysBefore } from "../../extract/types.ts";
 import { usersExtractor } from "../../extract/users.ts";
@@ -361,13 +361,25 @@ export function coverageOf(ctx: RuleContext | Omit<RuleContext, "metrics">, deal
   const everyone = data.status === "ok" ? data.deals : deals;
   const owners = new Set(everyone.filter((d) => d.category === "open" || d.category === "won").map((d) => d.OwnerId));
   const reps = new Map<string, number>();
+  // A quota whose amount couldn't be a real figure was read as none (DECISIONS.md 919), and is counted here to be said.
+  let tooLarge = 0;
   // Only people who own deals: a manager's quota is the sum of the team's, and
   // adding it in would double the target.
   for (const quota of quotas.data) {
-    if (quota.ForecastingTypeId !== type.id || quota.QuotaAmount === null || quota.StartDate < quarter.from || quota.StartDate > quarter.to || !owners.has(quota.QuotaOwnerId)) continue;
+    if (quota.ForecastingTypeId !== type.id || quota.StartDate < quarter.from || quota.StartDate > quarter.to || !owners.has(quota.QuotaOwnerId)) continue;
+    if (quota.QuotaAmountTooLarge) tooLarge++;
+    if (quota.QuotaAmount === null) continue;
     reps.set(quota.QuotaOwnerId, (reps.get(quota.QuotaOwnerId) ?? 0) + quota.QuotaAmount);
   }
-  if (reps.size === 0) return { reason: said`No deal owner has a revenue quota for the quarter starting ${eng(quarter.from)}.`, evidence: noTarget };
+  const tooLargeNote = quotasTooLargeNote(tooLarge);
+  // The quarter's first day is worked out from the as-of day and the fiscal year, so it is filed with each sentence (DECISIONS.md 921).
+  const quarterStart = [quarter.from, "date"] as const;
+  // "Has no quota" would be untrue of an owner whose quota is there but can't be a real figure, so that case has its own words.
+  if (reps.size === 0) return { reason: tooLargeNote ? joinSaid([named(said`No deal owner has a revenue quota we can use for the quarter starting ${eng(quarter.from)}.`, { quarterStart }), tooLargeNote], " ") : named(said`No deal owner has a revenue quota for the quarter starting ${eng(quarter.from)}.`, { quarterStart }), evidence: noTarget };
+  // With one left out, a total of zero isn't the org's quota: nothing is set against it, and no reader says the quota is zero or covered.
+  if (tooLargeNote && [...reps.values()].reduce((sum, q) => sum + q, 0) === 0) return { reason: joinSaid([named(said`The revenue quotas we can use for the quarter starting ${eng(quarter.from)} set no target to measure against.`, { quarterStart }), tooLargeNote], " "), evidence: noTarget };
+  // Every quota in scope is summed, so each one left out changed the figure, even beside another of the same owner's.
+  if (tooLargeNote) ctx.assume?.(tooLargeNote);
   const inQuarter = (day: string): boolean => day >= quarter.from && day <= quarter.to;
   const rows = [...reps].map(([owner, quota]) => ({
     owner,
