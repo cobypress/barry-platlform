@@ -1,4 +1,5 @@
 import { AlignmentType, Document, Footer, HeadingLevel, Packer, PageNumber, Paragraph, TextRun } from "docx";
+import { xmlSafe } from "./xml-text.ts";
 import { colour, font } from "../design/tokens.ts";
 import type { BuiltReport } from "../narrative/sections.ts";
 import { domainLabel } from "../narrative/select.ts";
@@ -69,7 +70,8 @@ export async function renderCaseStudyDocx(report: BuiltReport, pseudonyms: Pseud
   const reading = pseudonyms.customerWords();
   [`${study.customer}: ${study.headline}`, ...study.challenge, ...study.found, ...study.changed, ...study.fixed, ...study.beforePublishing].forEach(reading);
   const words = pseudonyms.customerWords(reading.met);
-  const say = (text: string): string => plainWords(ukDates(words(text)));
+  // xmlSafe: one character XML can't hold makes the file unopenable (DECISIONS.md 916).
+  const say = (text: string): string => xmlSafe(plainWords(ukDates(words(text))));
   const run = (text: string, options: { bold?: boolean; colour?: string; size?: number; italics?: boolean } = {}): TextRun =>
     new TextRun({ text: say(text), bold: options.bold, italics: options.italics, font: font.family, size: options.size ?? 22, color: options.colour ?? hex(colour.carbon) });
   const heading = (text: string, level: 1 | 2): Paragraph =>

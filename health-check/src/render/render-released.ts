@@ -426,13 +426,13 @@ function sectionHolding(report: BuiltReport, pseudonyms: Pseudonymiser, set: Fig
 /** Text a Word file shows, from its document part. */
 function docxWords(path: string): string {
   const zip = unzipSync(readFileSync(path));
-  return Object.entries(zip).filter(([name]) => /^word\/(document|header\d*|footer\d*)\.xml$/.test(name)).map(([, bytes]) => strFromU8(bytes).replace(/<[^>]+>/g, " ")).join(" ");
+  return Object.entries(zip).filter(([name]) => /^word\/(document|header\d*|footer\d*)\.xml$/.test(name)).map(([, bytes]) => strFromU8(bytes).replace(/<[^<>]+>/g, " ")).join(" ");
 }
 
 /** Text a workbook shows, from its shared strings and sheets. */
 function xlsxWords(path: string): string {
   const zip = unzipSync(readFileSync(path));
-  return Object.entries(zip).filter(([name]) => /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/.test(name)).map(([, bytes]) => strFromU8(bytes).replace(/<[^>]+>/g, " ")).join(" ");
+  return Object.entries(zip).filter(([name]) => /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/.test(name)).map(([, bytes]) => strFromU8(bytes).replace(/<[^<>]+>/g, " ")).join(" ");
 }
 
 const unescape = (text: string): string => text.replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");

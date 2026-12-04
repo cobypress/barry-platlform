@@ -1,5 +1,5 @@
 import { readKeyset } from "./opportunities.ts";
-import { soqlDate, unavailable, type Extractor, type Sourced, type SourceInfo } from "./types.ts";
+import { soqlDate, soqlString, unavailable, type Extractor, type Sourced, type SourceInfo } from "./types.ts";
 
 export type PriorWinRow = { Id: string; AccountId: string; CloseDate: string };
 
@@ -11,7 +11,7 @@ export const priorWinsExtractor: Extractor<Sourced<PriorWinRow[]>> = {
   version: 1,
   partialKeys: ["prior-wins"],
   async run(ctx) {
-    const won = ctx.calibration.stages.filter((s) => s.category === "won").map((s) => `'${s.name.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`);
+    const won = ctx.calibration.stages.filter((s) => s.category === "won").map((s) => soqlString(s.name));
     const where = `AccountId != null AND (IsWon = true${won.length ? ` OR StageName IN (${won.join(", ")})` : ""}) AND CloseDate < ${soqlDate(ctx.windowStart)}`;
     const source: SourceInfo = { kind: "soql", api: "rest", query: `SELECT Id, AccountId, CloseDate FROM Opportunity WHERE ${where}` };
     try {

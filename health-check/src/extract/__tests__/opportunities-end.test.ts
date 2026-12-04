@@ -609,7 +609,8 @@ describe("a run in flight with a deals checkpoint from version 4", () => {
     const sim = new Simulator({ records: later.records });
     const resumed = await runHealthCheck({ provider: syntheticProvider, connectedUser: org.CONNECTED_USER, calibration: loadCalibration(), answers: loadAnswers(), modules: ALL_MODULES, outDir: dirname(first.dir), now: new Date(), transport: sim, resume: first.run.id, log: () => {} });
     assert.ok(sim.requests.some((r) => decodeURIComponent(r.url).includes("FROM Opportunity WHERE (CreatedDate")), "the deals were read again");
-    assert.equal(resumed.run.steps.find((s) => s.id === "opportunities")?.version, 5);
+    // 6 since DECISIONS.md 916 (an Amount past 1e15 read as none); the re-read from 4 is the same.
+    assert.equal(resumed.run.steps.find((s) => s.id === "opportunities")?.version, 6);
 
     const step = checkpoint<OpportunityExtract>(first.dir, "opportunities");
     const lateRead = checkpoint<OpportunityExtract>(fresh.dir, "opportunities");

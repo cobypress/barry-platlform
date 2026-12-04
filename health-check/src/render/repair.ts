@@ -251,7 +251,7 @@ export function maskInput(input: ReportInput, raws: string[], o: { keepTitles?: 
 const escapeXml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 /** Page furniture, references and chart ticks: never masked and never counted. */
-const FURNITURE = /<(\w+)\b[^>]*(?:\bdata-chrome\b|\bdata-ref\b|\bclass="[^"]*\btick\b[^"]*")[^>]*>[\s\S]*?<\/\1>/g;
+const FURNITURE = /<(\w+)\b[^<>]*(?:\bdata-chrome\b|\bdata-ref\b|\bclass="[^"]*\btick\b[^"]*")[^>]*>[\s\S]*?<\/\1>/g;
 
 /** The HTML with furniture, styles and scripts set aside, a function over its text, then put back. */
 function aside(html: string, fn: (text: string) => string): string {

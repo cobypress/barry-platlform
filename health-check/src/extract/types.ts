@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Calibration, RefusedRead } from "../schemas/index.ts";
 import { refusalSentence, type RefusalKind } from "../salesforce/refusal-words.ts";
-import { classifyError, isUnavailable, lastDelivery, NotInOrgError, type OrgLimit, type QueryApi, type QueryOptions, type SalesforceClient, type SalesforceError } from "../salesforce/client.ts";
+import { classifyError, isUnavailable, lastDelivery, NotInOrgError, UnsentReadError, type OrgLimit, type QueryApi, type QueryOptions, type SalesforceClient, type SalesforceError } from "../salesforce/client.ts";
 import type { ApexSourceStore } from "./apex-source.ts";
 import type { CodeLintTools } from "./code-lint.ts";
 
@@ -111,7 +111,23 @@ export type Extractor<T = unknown> = {
 
 export function unavailable<T>(source: SourceInfo, err: unknown): Sourced<T> {
   if (isUnavailable(err)) return { status: "unavailable", reason: refusalReason(err, readName(source)), source };
+  if (isOurOwnRead(err)) return { status: "unavailable", reason: unsentReason(readName(source)), source };
   throw err;
+}
+
+/**
+ * A read the client couldn't build from what the org holds, so it was never sent (DECISIONS.md 916). It costs
+ * that read alone, as a refused read does. Only the client's own UnsentReadError: any other error of ours, a
+ * stack overflow in a parser among them, still stops the run, as it isn't true that a value couldn't be sent.
+ */
+export function isOurOwnRead(err: unknown): err is UnsentReadError {
+  return err instanceof UnsentReadError;
+}
+
+/** The reason a read we couldn't send takes: our sentence, noted for our log and run.json. */
+function unsentReason(what: string): string {
+  refusals.getStore()?.({ read: what, code: "UNSENT_READ", status: 0 });
+  return refusalSentence(what, "unsent");
 }
 
 // Where a step's refused reads are noted while it runs (DECISIONS.md 702):
@@ -198,6 +214,7 @@ function refusalKind(err: SalesforceError, kind: ReturnType<typeof classifyError
  * the daily limit, an outage, our own fault).
  */
 export function batchRefused(err: unknown, soqls: string[]): string[] {
+  if (isOurOwnRead(err)) return soqls.map((query) => unsentReason(readName({ kind: "soql", api: "rest", query })));
   if (!isUnavailable(err)) throw err;
   return soqls.map((query) => refusalReason(err, readName({ kind: "soql", api: "rest", query })));
 }
@@ -257,9 +274,19 @@ export function soqlUpTo(field: string, now: Date): string {
   return `${field} <= ${soqlDateTime(upToItsSecond(now))}`;
 }
 
-/** A SOQL string literal, quotes and all: a backslash or quote in the value can't end it early. */
+/** A UTF-16 half with no other half beside it: no text Salesforce keeps can hold one. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** Whether text holds no lone UTF-16 half, so it can be sent (String.prototype.isWellFormed, before ES2024's lib). */
+export const isWellFormed = (value: string): boolean => !new RegExp(LONE_SURROGATE.source).test(value);
+
+/**
+ * A SOQL string literal, quotes and all: a backslash or quote in the value can't end it early.
+ * A lone UTF-16 half becomes U+FFFD first (DECISIONS.md 916), as String.prototype.toWellFormed does:
+ * a URL can't encode one, and no value Salesforce keeps could match it.
+ */
 export function soqlString(value: string): string {
-  return `'${value.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+  return `'${value.replace(LONE_SURROGATE, "\uFFFD").replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
 }
 
 export function soqlDate(date: Date): string {

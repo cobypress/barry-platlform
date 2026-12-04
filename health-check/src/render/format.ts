@@ -1,3 +1,5 @@
+import { printableMoney } from "../engine/money-limit.ts";
+
 // How figures are written in reports. Each form here has to get past the number
 // check, so a format change that loses accuracy shows up as a blocked section.
 
@@ -29,12 +31,21 @@ export const moneySymbol = (currency: string): string => (currency === NO_CURREN
 /** The whole units `money` prints: the precision at which a re-check says the money moved (DECISIONS.md 791). */
 export const moneyUnits = (amount: number): number => Math.round(amount);
 
+/**
+ * What prints in place of an amount past MONEY_LIMIT (DECISIONS.md 916): the words a chart or table already
+ * prints for a figure with no value. A last backstop only: a deal's own Amount past the limit is read as no
+ * amount, so only a sum of many deals each just under it can reach here.
+ */
+export const MONEY_NOT_MEASURED = "not measured";
+
 export function money(amount: number, currency: string): string {
+  if (!printableMoney(amount)) return MONEY_NOT_MEASURED;
   return `${moneySymbol(currency)}${moneyUnits(amount).toLocaleString("en-GB")}`;
 }
 
 /** Keeps three significant figures, so the rounding stays within what the number check allows. */
 export function compactMoney(amount: number, currency: string): string {
+  if (!printableMoney(amount)) return MONEY_NOT_MEASURED;
   const symbol = moneySymbol(currency);
   if (amount >= 1e6) return `${symbol}${threeFigures(amount / 1e6)}m`;
   if (amount >= 1e3) return `${symbol}${threeFigures(amount / 1e3)}k`;
@@ -76,8 +87,11 @@ export function escapeXml(text: string): string {
 // "the calibrated minimum", "the connected user", "rules", an object's API
 // name. A customer reads a consultant's report, so what's printed says the same
 // things the way we'd say them to the customer. The figures are untouched.
+const NONE_YET = /\b0 ([^.]{1,200}?) is below the calibrated minimum of (\d+)/g;
 const PLAIN: Array<[RegExp, string | ((...groups: string[]) => string)]> = [
-  [/\b0 ([^.]+?) is below the calibrated minimum of (\d+)/g, "There are no $1 yet, and we need at least $2 for a reliable figure"],
+  // Sentence by sentence, as no match holds a full stop, and bounded: a long run of "0 0 0" in an org's words
+  // would otherwise cost the square of its length (DECISIONS.md 916).
+  [/[^.]+/g, (sentence: string) => (sentence.includes(" is below the calibrated minimum of ") ? sentence.replace(NONE_YET, "There are no $1 yet, and we need at least $2 for a reliable figure") : sentence)],
   [/ is below the calibrated minimum of (\d+)/g, " is fewer than the $1 we need for a reliable figure"],
   [/,? under the calibrated minimum of (\d+)/g, ", fewer than the $1 we need"],
   [/Sample below the calibrated minimum(?: \((\d+) of (\d+)\))?/g, "Too few to measure reliably"],

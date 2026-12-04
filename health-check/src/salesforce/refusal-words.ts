@@ -9,13 +9,15 @@
  * was down, or sent something we couldn't read), which is no refusal, so it
  * is never said as one.
  */
-export type RefusalKind = "not_available" | "no_permission" | "refused" | "unanswered";
+export type RefusalKind = "not_available" | "no_permission" | "refused" | "unanswered" | "unsent";
 
 const BECAUSE: Readonly<Record<RefusalKind, string>> = {
   not_available: "it isn't available in this Salesforce edition or isn't switched on",
   no_permission: "the person who connected Salesforce doesn't have permission to see it",
   refused: "Salesforce refused this read",
   unanswered: "Salesforce didn't answer as it should",
+  // Never sent: a value from the org couldn't be put into the read (DECISIONS.md 916). No refusal, so never said as one.
+  unsent: "a value in the org couldn't be put into the request to Salesforce",
 };
 
 /**
