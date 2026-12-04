@@ -149,6 +149,7 @@ const res = await run(planted("one"));
 const every = await run(planted("all"));
 const edges = await run(planted("edges"));
 const sparse = await run(planted("sparse"));
+const clean = await run(null);
 
 const namedIn = (dir: string): Record<string, Record<string, number>> => JSON.parse(readFileSync(join(dir, "named-values.json"), "utf8"));
 const said = (f: Finding | undefined): string => (f ? (f.status === "not_measurable" ? f.notMeasurableReason! : f.summary) : "");
@@ -240,6 +241,26 @@ describe("one dropped where the figure doesn't change", () => {
     // A lost deal's quote feeds the comparison of won and lost.
     assert.ok(finding(input.findings, "cpq.discount-leakage").summary.endsWith(` ${QUOTE_NOTE}`));
   });
+});
+
+describe("the strict trace finds every figure and date the notes and reasons print (DECISIONS.md 919)", () => {
+  const OWNERS = new Set(["cur.coverage", "fct.quota-gaps", "fct.manager-adjustments", "cpq.discount-leakage", "cpq.discount-approvals", "cpq.quote-to-order", "lead.campaign-return", "forecast.commit_against_quota"]);
+  const untracedIn = (dir: string) => {
+    const { input, pseudonyms } = loadRun(dir);
+    const checked = checkedDigest({ input, pseudonyms, inventory: null, madeAt: "2026-11-24T09:00:00.000Z", named: namedIn(dir) });
+    assert.equal(checked.unmatched, 0);
+    assert.ok(checked.strictShadow?.ok);
+    return checked.strictShadow.shadow.figures.filter((f) => OWNERS.has(f.ruleId));
+  };
+  // What the strict trace already leaves untraced on the clean org in these checks, none of it from these amounts.
+  const before = (f: { ruleId: string; kind: string; figure: string }) => `${f.ruleId} ${f.kind} ${f.figure}`;
+  test("on the clean org: only the coverage recommendation's word, as released", () => assert.deepEqual(untracedIn(clean.dir).map(before), ["cur.coverage recommendation a quarter", "cur.coverage fixPrompt a quarter"]));
+  for (const [name, run_] of [["one of each", () => res], ["every one", () => every], ["zero or none left", () => edges], ["one where the figure doesn't change", () => sparse]] as const) {
+    test(`${name}: nothing untraced in the checks that read these amounts beyond the clean org's`, () => {
+      const known = new Set(untracedIn(clean.dir).map(before));
+      assert.deepEqual(untracedIn(run_().dir).map(before).filter((f) => !known.has(f)), []);
+    });
+  }
 });
 
 describe("a run in flight with these steps done at their earlier versions", async () => {
