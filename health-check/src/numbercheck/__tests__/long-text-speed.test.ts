@@ -29,33 +29,33 @@ function list(n: number): { text: string; spans: Array<{ start: number; end: num
   return { text: `${head}${names.join(", ")}.`, spans };
 }
 
-/**
- * The time one run takes, in milliseconds: run as often as fills 50 ms, and the
- * best of a few such samples, so a fast run isn't lost in the timer's noise.
- * A run of over a second is timed once.
- */
-function timeOf(run: () => unknown, samples: number): number {
-  let fastest = Infinity;
-  for (let i = 0; i < samples; i++) {
-    let runs = 0;
-    const start = performance.now();
-    do {
-      run();
-      runs++;
-    } while (performance.now() - start < 50);
-    const each = (performance.now() - start) / runs;
-    fastest = Math.min(fastest, each);
-    if (each > 1000) break;
-  }
-  return fastest;
+/** The time one run takes, in milliseconds: run as often as fills 50 ms, so a fast run isn't lost in the timer's noise. */
+function sample(run: () => unknown): number {
+  let runs = 0;
+  const start = performance.now();
+  do {
+    run();
+    runs++;
+  } while (performance.now() - start < 50);
+  return (performance.now() - start) / runs;
 }
 
-/** How many times longer four times the names takes. `make` builds a run outside the timing. */
+/**
+ * How many times longer four times the names takes. `make` builds a run outside
+ * the timing. The two sizes are timed in turn and the best of each kept, so a
+ * burst of load on the machine slows both alike or neither; a run of over a
+ * second is timed once more at most.
+ */
 function growth(make: (n: number) => () => unknown): { ratio: number; small: number; large: number } {
   const [few, many] = [make(NAMES), make(4 * NAMES)];
   few();
-  const small = timeOf(few, 5);
-  const large = timeOf(many, 3);
+  many();
+  let [small, large] = [Infinity, Infinity];
+  for (let i = 0; i < 7; i++) {
+    small = Math.min(small, sample(few));
+    large = Math.min(large, sample(many));
+    if (large > 1000 && i >= 1) break;
+  }
   return { ratio: large / small, small, large };
 }
 
