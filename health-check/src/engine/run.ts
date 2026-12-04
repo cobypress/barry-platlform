@@ -33,6 +33,7 @@ import { renderRawNotes } from "../notes/raw-notes.ts";
 import { ACTION_LISTS_FILE, buildActionLists } from "../actions/lists.ts";
 import { Pseudonymiser, UNKNOWN_USER, type PseudonymEntry } from "../privacy/pseudonymiser.ts";
 import { registerSharedNames } from "../privacy/names.ts";
+import { defuseTokens } from "../privacy/forged-tokens.ts";
 import { checkedByCode, Run, type Calibration, type ManualAnswer, type OrgProfile, type RefusedRead, type RunScope, type RunStep, type SkippedRead } from "../schemas/index.ts";
 import { ApiBudget, BudgetStopError } from "../salesforce/budget.ts";
 import { classifyError, lastDelivery, readGate, runStoppedWords, SalesforceClient, SalesforceError } from "../salesforce/client.ts";
@@ -357,7 +358,7 @@ async function runHealthCheckWithin(options: RunOptions): Promise<RunResult> {
     }
     const path = checkpointPath(dir, extractor.id);
     if (step.status === "done" && step.version === extractor.version && existsSync(path)) {
-      extracts.set(extractor.id, shareRepeatedValues(readCheckpoint(path)));
+      extracts.set(extractor.id, shareRepeatedValues(defuseTokens(readCheckpoint(path))));
       if (extractor.id === orgProfileExtractor.id) keepProfile(extracts.get(extractor.id) as OrgProfile);
       log(`  ${extractor.id}: reused from checkpoint`);
       continue;
@@ -393,7 +394,8 @@ async function runHealthCheckWithin(options: RunOptions): Promise<RunResult> {
       const delivered = (): Promise<unknown> => (options.lastDelivery === true ? lastDelivery.run(true, () => extractor.run(ctx)) : extractor.run(ctx));
       const read = (): Promise<unknown> => (gate ? readGate.run(gate, delivered) : delivered());
       // A step's line about how it read, for our log only (DECISIONS.md 908).
-      const output = shareRepeatedValues(await noteRefusals((r) => refused.push({ step: extractor.id, ...r }), () => withStepLog((line) => log(`  ${extractor.id}: ${line}`), read)));
+      // A token's shape typed into the org is made plain text as it enters, so no document prints a name for it (DECISIONS.md 915).
+      const output = shareRepeatedValues(defuseTokens(await noteRefusals((r) => refused.push({ step: extractor.id, ...r }), () => withStepLog((line) => log(`  ${extractor.id}: ${line}`), read))));
       keepRefused(run, refused, log);
       if (extractor.id === orgProfileExtractor.id) keepProfile(output as OrgProfile);
       keepSkipped(run, skipped, log);

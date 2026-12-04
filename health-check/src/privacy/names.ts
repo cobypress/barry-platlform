@@ -68,7 +68,28 @@ for (const [formal, nicknames] of Object.entries(DIMINUTIVES)) for (const n of n
 // kept, because a capital decides whether a common word is a name. Each folded
 // character remembers where it came from, so replacements land on the original.
 
-const SPECIAL: Record<string, string> = { ø: "o", Ø: "O", ł: "l", Ł: "L", ß: "ss", ẞ: "SS", æ: "ae", Æ: "Ae", œ: "oe", Œ: "Oe", đ: "d", Đ: "D", ı: "i", þ: "th", Þ: "Th", ð: "d", Ð: "D", ħ: "h", Ħ: "H" };
+const SPECIAL: Record<string, string> = { ø: "o", Ø: "O", ł: "l", Ł: "L", ß: "ss", ẞ: "SS", æ: "ae", Æ: "Ae", œ: "oe", Œ: "Oe", đ: "d", Đ: "D", ı: "i", þ: "th", Þ: "Th", ð: "d", Ð: "D", ħ: "h", Ħ: "H", ...lookAlikes() };
+
+/**
+ * Cyrillic and Greek letters drawn like Latin ones, as the Latin letter
+ * (DECISIONS.md 915): "Аlex" with a Cyrillic А is Alex to a reader. One
+ * lookup a character, as the rest of the fold. A word that is all Cyrillic or
+ * Greek is folded too, so one that happens to spell a name part is masked: we
+ * prefer over-scrubbing to leaking.
+ */
+function lookAlikes(): Record<string, string> {
+  const pairs: Array<[string, string]> = [
+    // Cyrillic
+    ["АВЕЅІЈКМНОРСТХУ", "ABESIJKMHOPCTXY"],
+    ["аеѕіјорсухԁһԛԝ", "aesijopcyxdhqw"],
+    // Greek
+    ["ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ", "ABEZHIKMNOPTYX"],
+    ["οικνρτυχ", "oikvptux"],
+  ];
+  const out: Record<string, string> = {};
+  for (const [from, to] of pairs) [...from].forEach((ch, i) => (out[ch] = to[i]!));
+  return out;
+}
 const APOSTROPHE = /^['‘’ʼ`´′＇]$/u;
 const HYPHEN = /^[‐‑‒–—−﹣－]$/u;
 
@@ -99,7 +120,11 @@ export const isStrictWord = (key: string): boolean => key.length <= 2 || COMMON_
 
 const WORD = /\p{L}+(?:['-]\p{L}+)*/gu;
 const NAME_WORD = /[\p{L}\p{M}]+(?:['’ʼ‐‑-][\p{L}\p{M}]+)*/gu;
-const TOKEN = new RegExp(String.raw`\[\[[a-z]+(?::${tokenCode()})?\]\]`, "g");
+// Only the tokens the engine writes count as tokens (DECISIONS.md 915): its record kinds with a code, and the
+// scrub's own [[email]] and [[id]]. Any other text in double brackets, "[[alex]] [[morgan]]" typed into an org,
+// is read as words like the rest, so a name inside it is masked, or refused.
+const TOKEN_KINDS = [...PERSON_KINDS, "account", "customer"].join("|");
+const TOKEN = new RegExp(String.raw`\[\[(?:(?:${TOKEN_KINDS}):${tokenCode()}|email|id)\]\]`, "g");
 const capitalised = (word: string): boolean => /^\p{Lu}/u.test(word);
 
 // ---------------------------------------------------------------------------
@@ -339,6 +364,8 @@ function maskWords(text: string, pseudonyms: Pseudonymiser): string {
 // findNames: every run of letters on its own, as the last check before a send.
 
 export type NameLeak = { token: string; what: "name" | "email" | "id" };
+/** The longest name part looked for in spaced letters. */
+const SPACED_LONGEST = 24;
 const RECORD_ID = /^[A-Za-z0-9]{15,18}$/;
 
 /**
@@ -356,8 +383,21 @@ export function findNames(text: string, pseudonyms: Pseudonymiser): NameLeak[] {
   // reported too, so the guard never lets through an address the scrub knows (DECISIONS.md 856). It reads a
   // look-alike dot exactly as the scrub does, not everywhere, so Japanese prose with an at sign passes (859).
   else if (!scrubEmailSpans(text.replace(TOKEN, (t) => " ".repeat(t.length))).next().done) leaks.set("email", { token: "[[email]]", what: "email" });
+  // Written so a word check misses it (DECISIONS.md 915): a name run into a capital ("AMorgan"), spelt in spaced or
+  // dotted letters ("A l e x", "m.o.r.g.a.n") or backwards ("nagroM"). Only parts that are no ordinary word, so
+  // "UnitPrice" stays; a word that is a name part backwards ("deer" for Reed) is refused, a false alarm we accept
+  // since it only keeps the engine's text. Looked for in the same pass over the words, and each letter of a spaced
+  // run a fixed number of times, so the check stays linear.
+  const flag = (key: string, derivedToo: boolean): void => {
+    const slot = index.atoms.get(key);
+    if (!slot || slot.strict || isStrictWord(key) || (!derivedToo && slot.tokens === slot.derived)) return;
+    const token = tokenFor(index, key, slot);
+    leaks.set(token, { token, what: "name" });
+  };
   for (const m of folded.matchAll(/\p{L}+/gu)) {
     const key = m[0].toLowerCase();
+    if (key.length >= 4 && key.length <= SPACED_LONGEST) flag([...key].reverse().join(""), false);
+    if (key.length > 1 && /\p{Ll}\p{Lu}|\p{Lu}\p{Lu}\p{Ll}/u.test(m[0])) for (const piece of m[0].matchAll(/\p{Lu}+(?!\p{Ll})|\p{Lu}?\p{Ll}+/gu)) if (piece[0] !== m[0]) flag(piece[0].toLowerCase(), true);
     const slot = index.atoms.get(key);
     if (!slot) continue;
     const strict = slot.strict || isStrictWord(key);
@@ -367,6 +407,13 @@ export function findNames(text: string, pseudonyms: Pseudonymiser): NameLeak[] {
     if (strict && (!capitalised(m[0]) || hyphenated)) continue;
     const token = tokenFor(index, key, slot);
     leaks.set(token, { token, what: "name" });
+  }
+  let lengths: number[] | null = null;
+  for (const m of folded.matchAll(/(?<!\p{L})\p{L}(?:[\s._-]{1,2}\p{L}(?!\p{L})){2,}/gu)) {
+    // Only the lengths a name part has, so a long run of single letters costs a few lookups a letter.
+    lengths ??= [...new Set([...index.atoms.keys()].map((k) => k.length))].filter((n) => n >= 3 && n <= SPACED_LONGEST);
+    const letters = m[0].replace(/[^\p{L}]/gu, "").toLowerCase();
+    for (let i = 0; i < letters.length; i++) for (const n of lengths) if (i + n <= letters.length) flag(letters.slice(i, i + n), false);
   }
   for (const entry of pseudonyms.entries()) {
     if (!PERSON_KINDS.has(entry.token.slice(2, entry.token.indexOf(":")))) continue;
