@@ -72,7 +72,7 @@ const BEFORE_853: Record<string, { "metrics.json": string; "raw-notes.md": strin
 
 // findings.json before decision 714 put a difficulty on each issue: that key is all that moved it, and nothing else moved.
 // decision 924: spans dropped from 6 marks; texts unchanged (recorded before 714: cfcd5d33ea25f50a -> 2e856089e97da145).
-const BEFORE_714: Record<string, string> = { recorded: "2e856089e97da145", generated: "998e50194fd092df" };
+const BEFORE_714: Record<string, string> = { recorded: "2e856089e97da145" };
 
 // Before decision 844 kept an average beside the printed parts of three places: with those taken out, metrics.json
 // hashes as it did. No other file moved.

@@ -67,6 +67,23 @@ describe("adoption: the login history's first whole month (adoption/index.ts, th
     }
   });
 
+  test("the capped history's form: marked as ours, traced, and a wrong day untraced", () => {
+    const changed = clone(extracts);
+    (changed.get("login-activity") as { data: { truncated: boolean } }).data.truncated = true;
+    const out = analysed(changed);
+    for (const id of ["adoption.monthly_active_users", "adoption.monthly_active_share"]) {
+      const m = out.metrics.find((x) => x.id === id)!;
+      const i = m.assumptions.findIndex((a) => a.startsWith("The login history covers"));
+      const text = m.assumptions[i]!;
+      const day = /^The login history covers \d+ whole months, from (\d{4}-\d{2}-01)\. The read reached its cap, so older months were left out$/.exec(text)?.[1];
+      assert.ok(day, text);
+      // Ours: no span of the org's in it.
+      assert.deepEqual(m.orgWords?.assumptions?.[i]?.spans, [], id);
+      holdsAWrongDay(m, text, m.orgWords?.assumptions?.[i]?.spans ?? [], out.named ?? {}, day);
+      assert.equal(out.named![m.id]!["firstMonth@date"], Number(day.replaceAll("-", "")));
+    }
+  });
+
   test("the automatic run's digest: a wrong month in the share's assumption holds the check (both checks passed it with the month marked)", () => {
     const l = loadWithStrict(made.dir);
     const input = clone(l.input);
@@ -141,16 +158,31 @@ describe("cpq.renewals-not-started: the first contract's end (cpq/quoting.ts)", 
     holdsAWrongDay(f, f.summary, f.orgWords?.summary?.spans ?? [], out.named ?? {}, day);
   });
 
-  test("an end that is not a day in digits stays marked as the org's text, and names nothing", () => {
+  /** The run with one contract left with no renewal, its end set to `end`. */
+  const oneLeft = (end: string | null) => {
     const changed = clone(extracts);
-    const cpq = changed.get("cpq-quotes") as { contracts: { data: Array<{ EndDate: string; SBQQ__RenewalOpportunity__c: string | null }> } };
-    const pending = cpq.contracts.data.filter((c) => !c.SBQQ__RenewalOpportunity__c).sort((a, b) => a.EndDate.localeCompare(b.EndDate));
-    pending[0]!.EndDate = "0000 soon";
+    const cpq = changed.get("cpq-quotes") as { contracts: { data: Array<{ EndDate: string | null; SBQQ__RenewalOpportunity__c: string | null }> } };
+    const pending = cpq.contracts.data.filter((c) => !c.SBQQ__RenewalOpportunity__c);
+    cpq.contracts.data = [...cpq.contracts.data.filter((c) => c.SBQQ__RenewalOpportunity__c), { ...pending[0]!, EndDate: end }];
     const out = analysed(changed);
-    const f = findingOf(out, "cpq.renewals-not-started");
-    assert.match(f.summary, /The first ends on 0000 soon\.$/);
-    const start = f.summary.indexOf("0000 soon");
-    assert.ok(f.orgWords?.summary?.spans.some((s) => s.start === start && s.end === start + "0000 soon".length), JSON.stringify(f.orgWords?.summary));
+    return { out, f: findingOf(out, "cpq.renewals-not-started"), total: cpq.contracts.data.length };
+  };
+
+  // Text shaped like a day but with more to it, as an org's record could hold: only a day in digits and nothing else is ours.
+  for (const end of ["0000 soon", "2026-11-15 then call Ann at 555-0100", "2026-11-15\n", "\uff12\uff10\uff12\uff16-\uff11\uff11-\uff11\uff15", "2026-11-15T00:00:00"]) {
+    test(`an end of ${JSON.stringify(end)} stays marked as the org's text, and files nothing`, () => {
+      const { out, f } = oneLeft(end);
+      assert.ok(f.summary.endsWith(` The first ends on ${end}.`), f.summary);
+      const start = f.summary.lastIndexOf(end);
+      assert.ok(f.orgWords?.summary?.spans.some((s) => s.start === start && s.end === start + end.length), JSON.stringify(f.orgWords?.summary));
+      assert.equal(out.named?.[f.id]?.["firstEnd@date"], undefined);
+    });
+  }
+
+  test("no end at all (the query can't return one, as it filters EndDate >= today): the sentence says nothing of an end", () => {
+    const { out, f, total } = oneLeft(null);
+    assert.equal(f.summary, `1 of ${total} activated contracts ending in the next 120 days has no renewal opportunity, so it isn't in the pipeline or the forecast.`);
+    assert.deepEqual(f.orgWords?.summary?.spans, []);
     assert.equal(out.named?.[f.id]?.["firstEnd@date"], undefined);
   });
 });

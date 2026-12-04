@@ -92,11 +92,11 @@ const personalIntegrations: Rule = {
       apiOnlySetsEvidence(ctx, sets.status === "ok" ? sets.data.length : null),
     ];
     const segments = [{ dimension: "user kind", segments: new Set(people.map((u) => kindOf(ctx, u.Id) ?? "Not calibrated")).size }, { dimension: "role", segments: new Set(people.map((u) => u.UserRole?.Name ?? "No role")).size }];
-    // The day the login read starts is worked out from the run's date and the dormant period: our date, said in our words and
-    // filed with each sentence that writes it as a named date, never marked as the org's (DECISIONS.md 924).
+    // The day the login read starts is worked out from the run's date and the dormant period: our date, said in our words,
+    // never marked as the org's (DECISIONS.md 924). It traces to the logins evidence's own date range, so it names nothing.
     if (hits.length === 0) {
       if (logins.truncated) return { outcome: "not_measurable", reason: said`The login log was too long to read in full, so we can't say no personal account is used this way.`, evidence };
-      return { outcome: "pass", summary: valued(said`None of the ${people.length} personal accounts made ${MIN_API_LOGINS} or more API logins since ${eng(logins.data.from)}.`, { people: people.length, minApiLogins: MIN_API_LOGINS, loginsFrom: [logins.data.from, "date"] }), evidence, segmentsChecked: segments };
+      return { outcome: "pass", summary: valued(said`None of the ${people.length} personal accounts made ${MIN_API_LOGINS} or more API logins since ${eng(logins.data.from)}.`, { people: people.length, minApiLogins: MIN_API_LOGINS }), evidence, segmentsChecked: segments };
     }
     const applications = [...new Set(hits.flatMap((u) => api[u.Id]!.applications))].sort();
     const total = hits.reduce((sum, u) => sum + api[u.Id]!.logins, 0);
@@ -104,7 +104,7 @@ const personalIntegrations: Rule = {
       outcome: "issue",
       title: said`Integrations look to be running on personal logins`,
       // A cut-off log holds only some of the logins, so its counts are floors (DECISIONS.md 325).
-      summary: valued(said`${logins.truncated ? "At least " : ""}${plural(hits.length, "personal account")} made ${logins.truncated ? "at least " : ""}${total} API logins since ${eng(logins.data.from)}, through ${applications.join(", ") ? joinSaid(applications.map((a) => said`${org(a)}`), ", ") : "an unnamed application"}.${logins.truncated ? " The login log was too long to read in full, so there may be more." : ""} If that person leaves and the account is deactivated, the integration stops.`, { hits: hits.length, total, loginsFrom: [logins.data.from, "date"] }),
+      summary: valued(said`${logins.truncated ? "At least " : ""}${plural(hits.length, "personal account")} made ${logins.truncated ? "at least " : ""}${total} API logins since ${eng(logins.data.from)}, through ${applications.join(", ") ? joinSaid(applications.map((a) => said`${org(a)}`), ", ") : "an unnamed application"}.${logins.truncated ? " The login log was too long to read in full, so there may be more." : ""} If that person leaves and the account is deactivated, the integration stops.`, { hits: hits.length, total }),
       // An org with no API Only User permission isn't told to set it (DECISIONS.md 828).
       recommendation: noApiOnlyPermission(ctx) ? said`Move each integration to its own integration account, with only the access it needs.` : said`Move each integration to its own integration account, with an API-only profile and only the access it needs.`,
       recommendationType: "investigate",
@@ -153,7 +153,7 @@ const selfAuthorisedApps: Rule = {
     return {
       outcome: "issue",
       title: said`Any user can authorise some connected apps`,
-      summary: valued(said`${open.length} of ${connectedApps.data.length} connected apps let users authorise them for themselves, without an admin approving who can: ${joinSaid(open.map((a) => said`${org(a.Name)}`), ", ")}.${busy.length ? said` ${joinSaid(busy.map((a) => said`${org(a.Name)}`), ", ")} ${busy.length === 1 ? "has" : "have"} had API logins since ${logins.status === "ok" ? eng(logins.data.from) : ""}, so ${busy.length === 1 ? "it carries" : "they carry"} data now.` : ""}${logins.status !== "ok" ? " We couldn't read the login history, so we can't say which are in use." : ""}`, { open: open.length, data: connectedApps.data.length, loginsFrom: [logins.status === "ok" ? logins.data.from : null, "date"] }),
+      summary: valued(said`${open.length} of ${connectedApps.data.length} connected apps let users authorise them for themselves, without an admin approving who can: ${joinSaid(open.map((a) => said`${org(a.Name)}`), ", ")}.${busy.length ? said` ${joinSaid(busy.map((a) => said`${org(a.Name)}`), ", ")} ${busy.length === 1 ? "has" : "have"} had API logins since ${logins.status === "ok" ? eng(logins.data.from) : ""}, so ${busy.length === 1 ? "it carries" : "they carry"} data now.` : ""}${logins.status !== "ok" ? " We couldn't read the login history, so we can't say which are in use." : ""}`, { open: open.length, data: connectedApps.data.length }),
       recommendation: said`Set each app to admin-approved users only, then give access through a permission set to the people and integration accounts that need it.`,
       recommendationType: "change",
       severity: busy.length ? "high" : "medium",
@@ -359,7 +359,7 @@ const interactiveIntegrations: Rule = {
     return {
       outcome: "issue",
       title: said`Integration accounts can log in like a person`,
-      summary: valued(said`${open.length} of ${plural(accounts.length, "integration account")} ${open.length === 1 ? "isn't" : "aren't"} set to API only, so anyone with the password can log in through the browser${byHand.length && logins.status === "ok" ? said`, and ${byHand.length === open.length && open.length === 1 ? "it has" : said`${byHand.length} ${byHand.length === 1 ? "has" : "have"}`} since ${eng(logins.data.from)}` : ""}.${logins.status !== "ok" ? " We couldn't read the login history, so we can't say whether anyone has." : ""}`, { open: open.length, accounts: accounts.length, loginsFrom: [logins.status === "ok" ? logins.data.from : null, "date"] }),
+      summary: valued(said`${open.length} of ${plural(accounts.length, "integration account")} ${open.length === 1 ? "isn't" : "aren't"} set to API only, so anyone with the password can log in through the browser${byHand.length && logins.status === "ok" ? said`, and ${byHand.length === open.length && open.length === 1 ? "it has" : said`${byHand.length} ${byHand.length === 1 ? "has" : "have"}`} since ${eng(logins.data.from)}` : ""}.${logins.status !== "ok" ? " We couldn't read the login history, so we can't say whether anyone has." : ""}`, { open: open.length, accounts: accounts.length }),
       recommendation: said`Give each integration account the API Only User permission, through its profile or a permission set, so it can reach Salesforce only through the API.`,
       recommendationType: "change",
       severity: byHand.length ? "high" : "medium",

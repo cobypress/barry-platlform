@@ -49,8 +49,8 @@ const SIGNED_OFF: string[] = [
   // The login history's first whole month's first day, from the months the engine counts (both sentences).
   "src/domains/adoption/index.ts: firstDay",
   "src/domains/adoption/index.ts: firstDay",
-  // The earliest end among the contracts with no renewal, only when it is a day in digits (otherwise org()).
-  "src/domains/cpq/quoting.ts: firstEnd",
+  // The earliest end among the contracts with no renewal, only when it is a day in digits and nothing else (otherwise org()).
+  "src/domains/cpq/quoting.ts: firstDay",
   // The stale-lead cut-off, the run's date less STALE_LEAD_DAYS, written by our extractor.
   "src/domains/data-quality/index.ts: health.staleBefore",
   // The day the login read starts, the run's date less the longer of 90 days and the dormant period, written by our extractor.
