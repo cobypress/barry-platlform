@@ -9,16 +9,6 @@ import { loadAnswers } from "../../testing/replay.ts";
 import type { NarrativeClient, NarrativeRequest } from "../client.ts";
 import { draftSection } from "../draft.ts";
 import { AUTOMATIC_SYSTEM_PROMPT, metricSource, PROMPT_SEGMENTS, promptSegments, SYSTEM_PROMPT } from "../prompt.ts";
-import { buildScaleOrg, FIVE_HUNDRED_USERS, scaled } from "../../testing/scale-org.ts";
-import { Simulator } from "../../testing/simulator.ts";
-import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
-import { runHealthCheck } from "../../engine/run.ts";
-import { loadCalibration, syntheticProvider } from "../../testing/replay.ts";
-import { tempDir } from "../../testing/harness.ts";
-import { loadRun } from "../../render/render-run.ts";
-import { guardDeep } from "../guard.ts";
-import { buildReport } from "../sections.ts";
-import { cutSegmentsOf, RANK_PATTERNS, SEGMENT_RANK, segmentRankProblems } from "../steering.ts";
 
 // Decision 917 (KAN-186): a section prompt's width no longer grows with the
 // number of reps. A metric carries at most PROMPT_SEGMENTS segments of each
@@ -164,145 +154,18 @@ describe("the number check on a segment left out of the prompt", () => {
   });
 });
 
-describe("a draft may not rank a segment against a set it saw only part of", () => {
-  // Values that make the false claims below figures the number check accepts.
-  const valued: MetricSegment[] = Array.from({ length: 40 }, (_, i) => ({ dimension: "region", key: region(i), n: 1000 + i * 7, value: Math.round((30 + Math.abs(i - 10) * 1.37) * 10) / 10, notMeasurableReason: null }));
-  const cut: Measured = { ...winRate, segments: [...winRate.segments, ...valued] };
-  const shown = (metricSource(cut).segments as MetricSegment[]).filter((s) => s.dimension === "region");
-  const lowest = shown.reduce((a, b) => (b.value! < a.value! ? b : a));
-  const highest = shown.reduce((a, b) => (b.value! > a.value! ? b : a));
-  const second = [...shown].sort((a, b) => a.value! - b.value!)[1]!;
-
-  async function drafted(text: string, metric: Measured) {
-    const client: NarrativeClient = { async complete() { return { text: JSON.stringify({ paragraphs: [{ text, sources: [metric.id] }] }), model: "claude-test", stopReason: "end_turn" }; } };
-    return draftSection({ brief: { title: "Pipeline", purpose: "Explain it.", sources: [metricSource(metric)], maxWords: 200 }, dataset: buildDataset({ findings: [], metrics: [metric], currency: "GBP" }), client, pseudonyms: new Pseudonymiser() });
-  }
-
-  test("a false second-lowest and a false 'only' are refused, written plainly, in markdown or with an en dash, and the engine's text stands", async () => {
-    for (const text of [
-      `${second.key} is the second lowest region at ${second.value}%.`,
-      `Only ${lowest.key} won as little as ${lowest.value}%; every other region won more than ${Math.floor(second.value!)}%.`,
-      `The *second* highest win rate is ${second.value}%, in ${second.key}.`,
-      `${second.key} is the **second–lowest** region, at ${second.value}%.`,
-    ]) {
-      assert.deepEqual(await drafted(text, cut), { status: "rejected", reasons: [SEGMENT_RANK], attempts: 2 }, text);
-    }
-  });
-
-  test("the guard reads the sentence as a reader sees it: a tag inside the word hides nothing", async () => {
-    assert.deepEqual(await drafted(`${second.key} is the sec<span>ond</span> lowest region at ${second.value}%.`, cut), { status: "rejected", reasons: [SEGMENT_RANK], attempts: 2 });
-  });
-
-  test("the highest and the lowest it was given may still be named", async () => {
-    for (const text of [`${highest.key} has the highest win rate, at ${highest.value}%.`, `${lowest.key} has the lowest, at ${lowest.value}%.`, `${lowest.key} has the lowest win rate, at ${lowest.value}%.`]) {
-      assert.equal((await drafted(text, cut)).status, "accepted", text);
-    }
-  });
-
-  test("off where nothing was left out: the same words pass on a metric sent whole", async () => {
-    const whole: Measured = { ...winRate, segments: [...winRate.segments, ...valued.slice(0, 15)] };
-    assert.ok(!("segmentsLeftOut" in metricSource(whole)));
-    const key = valued[1]!;
-    assert.equal((await drafted(`${key.key} won ${key.value}%, and every other region won more.`, whole)).status, "accepted");
-  });
-
-  test("a rank beside a key of a metric that wasn't cut passes, though another metric of the section was", () => {
-    const whole: Measured = { ...winRate, id: "historic.whole", segments: [{ dimension: "market", key: "Benelux", n: 5, value: 40, notMeasurableReason: null }] };
-    const sources = [metricSource(cut), metricSource(whole)];
-    assert.deepEqual(segmentRankProblems(["Benelux is the second highest market."], cutSegmentsOf(sources, "", PROMPT_SEGMENTS)), []);
-    assert.deepEqual(segmentRankProblems([`${second.key} is the second highest.`], cutSegmentsOf(sources, "", PROMPT_SEGMENTS)), [SEGMENT_RANK]);
-  });
-
-  test("words the section's own sources or engine text use are never the match", () => {
-    const source = { ...metricSource(cut), definition: "Win rate, every other region excluded." };
-    assert.deepEqual(segmentRankProblems(["Every other region was excluded."], cutSegmentsOf([source], "", PROMPT_SEGMENTS)), []);
-    assert.deepEqual(segmentRankProblems(["No other region was measured."], cutSegmentsOf([metricSource(cut)], "There is no other region data.", PROMPT_SEGMENTS)), []);
-    assert.deepEqual(segmentRankProblems(["No other region was measured."], cutSegmentsOf([metricSource(cut)], "", PROMPT_SEGMENTS)), [SEGMENT_RANK]);
-  });
-
-  test("the patterns, each on its own, and words they leave alone", () => {
-    const caught = ["the second lowest", "its 3rd-highest", "the next largest", "every other region", "all others", "all the other regions", "no other team", "the only region", "none of the others"];
-    for (const text of caught) assert.ok(RANK_PATTERNS.some((p) => p.test(text)), text);
-    const free = ["the highest win rate", "the lowest", "a second look at the largest", "others such as these", "only 30% of deals"];
-    for (const text of free) assert.ok(!RANK_PATTERNS.some((p) => p.test(text)), text);
-  });
-});
-
-/** Honest sentences a section may write, the round 2 review's 40 and our own wording that holds a rank phrase. */
-const HONEST = [
-  "Opportunity Stage is the only stage with no exit criteria.",
-  "No other change is needed before the next quarter.",
-  "We suggest a review every other week.",
-  "The next most useful step is to agree the stage definitions.",
-  "The second largest account holds 14% of open pipeline.",
-  "All other fields are filled on more than 90% of records.",
-  "The only object without an owner field is Invoice.",
-  "No other team logs calls this way.",
-  "Every other rule we ran passed.",
-  "All the others passed.",
-  "This is the only flow that fires on every save.",
-  "There is no other record of why deals were lost.",
-  "The next best option is to archive the old record types.",
-  "None of the others needs attention now.",
-  "Win rate is 31%, the lowest of the quarter's four months.",
-  "The most common loss reason is Price.",
-  "The team closed 42 deals, the most in any quarter we read.",
-  "Lead response is fastest from Web leads.",
-  "The only figure we could not measure is forecast accuracy.",
-  "Fix this first; the only cost is an hour of admin time.",
-  "No other org setting blocks this change.",
-  "Every other year the licences renew.",
-  "Of the 12 validation rules, all others are active.",
-  "The next largest risk is the unused licences.",
-  "The second biggest cost is the unused Sales Cloud seats.",
-  "Your admins are the only people who can change this.",
-  "The only way to measure this is to add a close reason field.",
-  "No other field is required on Opportunity.",
-  "Every other stage has a probability set.",
-  "The 2nd-largest gap is in Contact email.",
-  "Reps log activity on 64% of open deals.",
-  "Deals in Proposal take a median 21 days.",
-  "Win rate by value is 28% against 31% by count.",
-  "The largest segment, New Business, wins 33%.",
-  "Pipeline coverage is 2.1 times the quarter's target.",
-  "Deals marked Closed Lost without a reason are 18%.",
-  "This is the only rule that needs a person's decision.",
-  "We found no other duplicates.",
-  "Every other month, a rep reassigns ownership.",
-  "Only one stage has no exit criteria, and that is Discovery.",
-];
-const ENGINE_WORDING = [
-  "Most won deals took Prospecting to Proposal to Closed Won (41%), with the next most common paths each under 10%.",
-  "There's no other source to compare with.",
-  "We don't put a figure on this: the only one to hand would be a guess at upkeep hours.",
-  "Every lead came from Web, so there's no other source to compare with.",
-];
-
-// The 30-user scale org: its rep segments pass the line in every pipeline metric.
-const scaleRun = await runHealthCheck({ provider: syntheticProvider, connectedUser: CONNECTED_USER, calibration: loadCalibration(), answers: loadAnswers(), modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator({ records: buildScaleOrg({ ...scaled(FIVE_HUNDRED_USERS, 0.005), users: 30 }), pageSize: 2000 }) });
-
-describe("honest sentences pass in a section whose segments were cut", () => {
-  const { input, pseudonyms } = loadRun(scaleRun.dir);
-  const report = buildReport(input);
-  const sections = [...report.briefs.values()].map((b) => ({ title: b.title, cut: cutSegmentsOf(guardDeep(b.sources, pseudonyms), "", PROMPT_SEGMENTS) })).filter((s) => s.cut);
-
-  test("the scale org has cut sections, and the guard knows the rep dimension there", () => {
-    assert.ok(sections.length >= 3, `${sections.length} cut sections`);
-    assert.ok(sections.every((s) => s.cut!.dimensions.includes("rep")));
-  });
-
-  test("the 40 honest sentences and our own wording: none refused, with or without the section's own words", () => {
-    for (const { title, cut } of sections) {
-      for (const text of [...HONEST, ...ENGINE_WORDING]) assert.deepEqual(segmentRankProblems([text], { ...cut!, own: "" }), [], `${title}: ${text}`);
-    }
-  });
-
-  test("every finding and metric text the cut sections carry passes the guard, as a draft quoting it would", () => {
-    for (const brief of report.briefs.values()) {
-      const cut = cutSegmentsOf(guardDeep(brief.sources, pseudonyms), "", PROMPT_SEGMENTS);
-      if (!cut) continue;
-      const texts = guardDeep(brief.sources, pseudonyms).flatMap((s) => ["title", "summary", "recommendation", "label", "definition", "reason", "notMeasurableReason"].map((k) => s[k]).filter((v): v is string => typeof v === "string"));
-      for (const text of texts) assert.deepEqual(segmentRankProblems([text], { ...cut, own: "" }), [], text);
-    }
+describe("known limit (DECISIONS.md 917): a rank among segments left out is not caught", () => {
+  test("KNOWN LIMIT: with segments left out, a false 'second lowest' is accepted today", async () => {
+    // Decision 917 tried a draft guard for ranks and "every other" claims and took it out: it refused honest
+    // sentences naming a rep and still missed half the false ranks. The system prompt's sentence is the only
+    // defence. This test pins that the claim passes, so nobody takes it as covered. If it starts failing, a check
+    // now catches it: update the decision and this test.
+    const valued: MetricSegment[] = Array.from({ length: 40 }, (_, i) => ({ dimension: "region", key: region(i), n: 1000 + i * 7, value: Math.round((30 + Math.abs(i - 10) * 1.37) * 10) / 10, notMeasurableReason: null }));
+    const cut: Measured = { ...winRate, segments: [...winRate.segments, ...valued] };
+    assert.equal(metricSource(cut).segmentsLeftOut, 20);
+    const text = "Region Va is the second lowest region at 45.1%.";
+    const client: NarrativeClient = { async complete() { return { text: JSON.stringify({ paragraphs: [{ text, sources: [cut.id] }] }), model: "claude-test", stopReason: "end_turn" }; } };
+    const result = await draftSection({ brief: { title: "Pipeline", purpose: "Explain it.", sources: [metricSource(cut)], maxWords: 200 }, dataset: buildDataset({ findings: [], metrics: [cut], currency: "GBP" }), client, pseudonyms: new Pseudonymiser() });
+    assert.equal(result.status, "accepted");
   });
 });
