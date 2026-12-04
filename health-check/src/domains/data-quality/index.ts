@@ -18,7 +18,7 @@ import { loadPipeline, unsplitLostReason, type Deal } from "../historic-pipeline
 import { potentialRevenue, SITUATIONS, type Situation } from "../historic-pipeline/potential.ts";
 import type { Value } from "../../schemas/index.ts";
 import type { DomainModule } from "../types.ts";
-import { joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
+import { eng, joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
 import { andList, grouped } from "../../engine/said-forms.ts";
 
 // Every title, summary, recommendation and reason of its own is written with
@@ -455,7 +455,8 @@ const staleLeads: Rule = {
     const evidence = [ctx.ev(stale.source, { count: stale.data, exclusions: ["Converted leads", `Leads created since ${health.staleBefore}`] }), ctx.ev(open.source, { count: open.data })];
     const segments = [{ dimension: "lead source", segments: openBySource.size }];
     if (rate <= LEAD_STALE_LIMIT && hotspots.length === 0) {
-      return { outcome: "pass", summary: named(said`Open leads with no activity since ${org(health.staleBefore)}: ${stale.data} of ${open.data} (${rate}%), with no source above ${LEAD_SOURCE_LIMIT_PCT}%.`, { data: stale.data, data2: open.data, rate: [rate, "percent"], sourceLimitPct: LEAD_SOURCE_LIMIT_PCT }), evidence, segmentsChecked: segments, facts: { stale: stale.data, open: open.data, rate } };
+      // The cut-off day is worked out from the run's date, so it is ours: said in our words and filed as a named date (DECISIONS.md 924).
+      return { outcome: "pass", summary: named(said`Open leads with no activity since ${eng(health.staleBefore)}: ${stale.data} of ${open.data} (${rate}%), with no source above ${LEAD_SOURCE_LIMIT_PCT}%.`, { staleBefore: [health.staleBefore, "date"], data: stale.data, data2: open.data, rate: [rate, "percent"], sourceLimitPct: LEAD_SOURCE_LIMIT_PCT }), evidence, segmentsChecked: segments, facts: { stale: stale.data, open: open.data, rate } };
     }
     const worst = hotspots[0];
     const worstPct = worst ? pct(worst.stale, worst.open) : null;

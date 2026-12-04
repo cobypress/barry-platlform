@@ -282,11 +282,15 @@ const renewalsNotStarted: Rule = {
     const facts = { contracts: contracts.data.length, pending: pending.length, days: RENEWAL_DAYS };
     if (contracts.data.length === 0) return { outcome: "pass", summary: valued(said`No activated contract ends in the next ${RENEWAL_DAYS} days.`, { renewalDays: [RENEWAL_DAYS, "day"] }), evidence, segmentExemptReason: "There are no contracts to segment.", facts };
     const segments = [{ dimension: "owner", segments: new Set(contracts.data.map((c) => c.OwnerId)).size }];
+    // The first end is the earliest the engine picked, a date to check: said in our words and filed with the sentence
+    // (DECISIONS.md 924). Anything but a day in digits stays marked as the org's text.
+    const firstEnd = pending[0]?.EndDate ?? "";
+    const firstEndSaid = /^\d{4}-\d{2}-\d{2}$/.test(firstEnd) ? eng(firstEnd) : org(firstEnd);
     if (pending.length === 0) return { outcome: "pass", summary: valued(said`All ${plural(contracts.data.length, "activated contract")} ending in the next ${RENEWAL_DAYS} days have a renewal opportunity.`, { data: contracts.data.length, renewalDays: [RENEWAL_DAYS, "day"] }), evidence, segmentsChecked: segments, facts };
     return {
       outcome: "issue",
       title: said`Contracts are ending with no renewal opportunity`,
-      summary: valued(said`${pending.length} of ${plural(contracts.data.length, "activated contract")} ending in the next ${RENEWAL_DAYS} days ${pending.length === 1 ? "has" : "have"} no renewal opportunity, so ${pending.length === 1 ? "it isn't" : "they aren't"} in the pipeline or the forecast. The first ends on ${org(pending[0]!.EndDate)}.`, { pending: pending.length, data: contracts.data.length, renewalDays: [RENEWAL_DAYS, "day"] }),
+      summary: valued(said`${pending.length} of ${plural(contracts.data.length, "activated contract")} ending in the next ${RENEWAL_DAYS} days ${pending.length === 1 ? "has" : "have"} no renewal opportunity, so ${pending.length === 1 ? "it isn't" : "they aren't"} in the pipeline or the forecast. The first ends on ${firstEndSaid}.`, { pending: pending.length, data: contracts.data.length, renewalDays: [RENEWAL_DAYS, "day"], firstEnd: [firstEnd, "date"] }),
       recommendation: said`Create each renewal opportunity now, give it an owner, and have CPQ create renewals automatically from here on.`,
       recommendationType: "change",
       severity: "high",
