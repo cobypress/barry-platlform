@@ -29,7 +29,7 @@ Worktrees go in `Black Cloud/worktrees/<lane>-<slug>`, one branch each, named `h
 
 Subagents can't start subagents: the orchestrator starts every one, and each reports back to it.
 
-**Lanes and agents.** A lane is a piece of work: a plan, a branch, a worktree, a letter (A, B, C) and a block of ten decision numbers. Agents are the workers sent into lanes. At most three lanes run at once.
+**Lanes and agents.** A lane is a piece of work: a plan, a branch, a worktree, a letter (A, B, C) and a block of ten decision numbers. Agents are the workers sent into lanes. At least five lanes run at once (the owner's rule, 4 December 2026): when one closes, open the next, filling spare slots with scouts and attack lanes. At most two of them need the browser port, and read `uptime` before starting another full suite.
 
 ## The loop for one task
 
