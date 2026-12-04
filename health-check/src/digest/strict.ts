@@ -4,7 +4,7 @@ import { orgFree } from "../numbercheck/dataset.ts";
 import { countOf } from "../fix/hours.ts";
 import { fixRuleOf } from "../fix/table.ts";
 import { assembleMarked } from "../fix/prompt.ts";
-import { PROSE_SOURCES, type BuiltReport } from "../narrative/sections.ts";
+import { OVERALL, PLAN, PROSE_SOURCES, VALUE_TOTAL, valueSource, type BuiltReport } from "../narrative/sections.ts";
 import { ONE_PERSON, peopleRewritten } from "../narrative/select.ts";
 import { MONEY_FACTS } from "../value/model.ts";
 import type { Finding, Metric } from "../schemas/index.ts";
@@ -275,7 +275,7 @@ function yearsOf(figures: readonly DatasetFigure[]): FigureSet["dates"] {
   return out;
 }
 
-/** The sources a digest text's figures may trace to under the strict check, or null for the whole computed set (a run-wide line). */
+/** The sources a digest text's figures may trace to under the strict check, or null for the whole computed set (readiness's and the paths' run-wide lines, never held). */
 export function strictScope(digest: RunDigest, report: BuiltReport, t: DigestText): string[] | null {
   const at = t.at[0]!;
   if (t.path.startsWith("findings[].")) {
@@ -298,9 +298,30 @@ export function strictScope(digest: RunDigest, report: BuiltReport, t: DigestTex
   if (t.path === "paths.headline.text") return digest.paths?.headline ? [digest.paths.headline.insightId, RUN_DATES] : null;
   // The stage probability block speaks only of its own finding (845).
   if (t.path.startsWith("probability.")) return [digest.probability!.findingId, RUN_DATES];
+  // The run-wide blocks (909 review): each to the run's own sources and what the
+  // block itself is made from, never to every finding's figures.
+  if (t.path.startsWith("plan.phases[].")) {
+    const ids = digest.plan.phases[at]!.findingIds;
+    return [...RUN_WIDE, PLAN, ...ids, ...ids.flatMap((id) => digest.plan.alsoFor[id] ?? [])];
+  }
+  if (t.path.startsWith("plan.hoursTotal.")) {
+    const h = digest.plan.hoursTotal!;
+    return [...RUN_WIDE, PLAN, ...h.findingIds, ...h.partialFindingIds, ...h.withoutHoursFindingIds, ...(h.notTotalledFindingIds ?? [])];
+  }
+  if (t.path.startsWith("value.groups[].")) {
+    const g = digest.value.groups[at]!;
+    return [...RUN_WIDE, VALUE_TOTAL, valueSource(g.id), g.counted, ...g.lineIds];
+  }
+  if (t.path.startsWith("value.")) return [...RUN_WIDE, VALUE_TOTAL];
+  if (t.path.startsWith("overall.") || t.path === "editionNote") return [...RUN_WIDE, OVERALL, ...digest.areas.map((a) => `score:${a.domain}`)];
+  // Readiness and the paths' run-wide lines are shown in the shadow, never held (909); any other text the run's own sources alone.
+  if (t.path.startsWith("readiness.") || t.path.startsWith("paths.")) return null;
   void report;
-  return null;
+  return [...RUN_WIDE];
 }
+
+/** The run's own sources: its dates, budget and API version, the summary's counts and the report's shape. */
+const RUN_WIDE: readonly string[] = [SOURCE.run, SOURCE.summary, SOURCE.structure, RUN_DATES];
 
 /** Whose a text is, for the shadow's references: its finding's rule, its metric, or the block. */
 export function ownerOf(digest: RunDigest, report: BuiltReport, t: DigestText): string {
