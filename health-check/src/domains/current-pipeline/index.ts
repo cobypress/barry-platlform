@@ -367,7 +367,8 @@ export function coverageOf(ctx: RuleContext | Omit<RuleContext, "metrics">, deal
     if (quota.ForecastingTypeId !== type.id || quota.QuotaAmount === null || quota.StartDate < quarter.from || quota.StartDate > quarter.to || !owners.has(quota.QuotaOwnerId)) continue;
     reps.set(quota.QuotaOwnerId, (reps.get(quota.QuotaOwnerId) ?? 0) + quota.QuotaAmount);
   }
-  if (reps.size === 0) return { reason: said`No deal owner has a revenue quota for the quarter starting ${eng(quarter.from)}.`, evidence: noTarget };
+  // The quarter's first day is worked out from the as-of day and the fiscal year, so it is filed with the sentence (DECISIONS.md 921).
+  if (reps.size === 0) return { reason: named(said`No deal owner has a revenue quota for the quarter starting ${eng(quarter.from)}.`, { quarterStart: [quarter.from, "date"] }), evidence: noTarget };
   const inQuarter = (day: string): boolean => day >= quarter.from && day <= quarter.to;
   const rows = [...reps].map(([owner, quota]) => ({
     owner,
