@@ -9,59 +9,106 @@ import { inOrgWords } from "../extract.ts";
 // about 30 seconds, blocking the worker: the working string was rebuilt for each
 // figure, each figure was looked up again in the list, and the text was
 // normalised again for each of the org's names in it. Each now grows with the
-// text. The limits are generous, for a loaded machine; each took several times
-// as long before.
+// text. Timed as growth, not against a clock, so a loaded machine doesn't fail
+// them: four times the names must take well under the sixteen times the time
+// that growing with the square of the text would.
 
-const LIMIT_MS = 2000;
-const NAMES = Array.from({ length: 1000 }, (_, i) => `${i} ${"0 ".repeat(130)}`.slice(0, 255));
-const HEAD = "1000 stages in the org aren't in the calibration: ";
-const TEXT = `${HEAD}${NAMES.join(", ")}.`;
-const SPANS = (() => {
-  const out: Array<{ start: number; end: number }> = [];
-  let at = HEAD.length;
-  for (const name of NAMES) {
-    out.push({ start: at, end: at + name.length });
+const NAMES = 250;
+const MOST_GROWTH = 8;
+
+/** The list of `n` stage names as the rule printed it, and where each name lies. */
+function list(n: number): { text: string; spans: Array<{ start: number; end: number }> } {
+  const names = Array.from({ length: n }, (_, i) => `${i} ${"0 ".repeat(130)}`.slice(0, 255));
+  const head = `${n} stages in the org aren't in the calibration: `;
+  const spans: Array<{ start: number; end: number }> = [];
+  let at = head.length;
+  for (const name of names) {
+    spans.push({ start: at, end: at + name.length });
     at += name.length + 2;
   }
-  return out;
-})();
+  return { text: `${head}${names.join(", ")}.`, spans };
+}
 
-const timed = <T>(run: () => T): { value: T; ms: number } => {
-  const start = performance.now();
-  const value = run();
-  return { value, ms: performance.now() - start };
-};
+/**
+ * The time one run takes, in milliseconds: run as often as fills 50 ms, and the
+ * best of a few such samples, so a fast run isn't lost in the timer's noise.
+ * A run of over a second is timed once.
+ */
+function timeOf(run: () => unknown, samples: number): number {
+  let fastest = Infinity;
+  for (let i = 0; i < samples; i++) {
+    let runs = 0;
+    const start = performance.now();
+    do {
+      run();
+      runs++;
+    } while (performance.now() - start < 50);
+    const each = (performance.now() - start) / runs;
+    fastest = Math.min(fastest, each);
+    if (each > 1000) break;
+  }
+  return fastest;
+}
 
-describe("the number check on a 257,000-character list of stage names", () => {
-  test("every figure is read, quickly", () => {
-    assert.ok(TEXT.length > 257_000);
-    const { value, ms } = timed(() => extractFigures(TEXT));
-    assert.equal(value.figures.length, 127_011);
-    assert.ok(ms < LIMIT_MS, `reading the figures took ${Math.round(ms)} ms`);
+/** How many times longer four times the names takes. `make` builds a run outside the timing. */
+function growth(make: (n: number) => () => unknown): { ratio: number; small: number; large: number } {
+  const [few, many] = [make(NAMES), make(4 * NAMES)];
+  few();
+  const small = timeOf(few, 5);
+  const large = timeOf(many, 3);
+  return { ratio: large / small, small, large };
+}
+
+const said = (g: { ratio: number; small: number; large: number }): string => `${g.small.toFixed(1)} ms, then ${g.large.toFixed(1)} ms: ${g.ratio.toFixed(1)} times`;
+
+describe("the number check on a long list of stage names grows with the text, not its square", () => {
+  test("every figure is read", () => {
+    const { text } = list(1000);
+    assert.ok(text.length > 257_000);
+    assert.equal(extractFigures(text).figures.length, 127_011);
+    const g = growth((n) => {
+      const { text: t } = list(n);
+      return () => extractFigures(t);
+    });
+    assert.ok(g.ratio < MOST_GROWTH, said(g));
   });
 
-  test("which figures lie in the org's words is worked out quickly, however many places they are", () => {
-    const { figures } = extractFigures(TEXT);
-    // Each name in five pieces: 5,000 places.
-    const pieces = SPANS.flatMap((s) => Array.from({ length: 5 }, (_, k) => ({ start: s.start + k * 51, end: Math.min(s.end, s.start + (k + 1) * 51) })));
-    const { value, ms } = timed(() => inOrgWords(TEXT, figures, pieces));
-    assert.equal(value.filter(Boolean).length, 127_010);
-    assert.equal(value[0], false, "the count before the list is ours");
-    assert.ok(ms < LIMIT_MS, `placing the figures took ${Math.round(ms)} ms`);
+  test("which figures lie in the org's words, however many places they are", () => {
+    const { text, spans } = list(1000);
+    const pieces = (s: Array<{ start: number; end: number }>) => s.flatMap((x) => Array.from({ length: 5 }, (_, k) => ({ start: x.start + k * 51, end: Math.min(x.end, x.start + (k + 1) * 51) })));
+    const placed = inOrgWords(text, extractFigures(text).figures, pieces(spans));
+    assert.equal(placed.filter(Boolean).length, 127_010);
+    assert.equal(placed[0], false, "the count before the list is ours");
+    const g = growth((n) => {
+      const { text: t, spans: s } = list(n);
+      const figures = extractFigures(t).figures;
+      const p = pieces(s);
+      return () => inOrgWords(t, figures, p);
+    });
+    assert.ok(g.ratio < MOST_GROWTH, said(g));
   });
 
-  test("the data set is read from it quickly", () => {
-    // Someone else's text throughout, so only the reading and the filing are timed; the list twice over, 254,022 figures.
-    const { value, ms } = timed(() => buildDataset({ findings: [], metrics: [], extraText: [{ source: "stages", text: `${TEXT} ${TEXT}`, org: true }] }));
-    assert.equal(value.figures.filter((f) => f.org).length, 254_022);
-    assert.ok(ms < LIMIT_MS, `building the data set took ${Math.round(ms)} ms`);
+  test("the data set is read from it", () => {
+    // Someone else's text throughout, so only the reading and the filing are timed.
+    const set = buildDataset({ findings: [], metrics: [], extraText: [{ source: "stages", text: list(1000).text, org: true }] });
+    assert.equal(set.figures.filter((f) => f.org).length, 127_011);
+    const g = growth((n) => {
+      const { text } = list(n);
+      return () => buildDataset({ findings: [], metrics: [], extraText: [{ source: "stages", text, org: true }] });
+    });
+    assert.ok(g.ratio < MOST_GROWTH, said(g));
   });
 
-  test("the whole check passes, and quickly", () => {
-    const set = buildDataset({ findings: [], metrics: [], extraText: [{ source: "stages", text: TEXT, orgWords: SPANS }] });
-    const { value, ms } = timed(() => checkNumbers(TEXT, set, { orgWords: SPANS }));
-    assert.equal(value.passed, true);
-    assert.equal(value.checked, 1);
-    assert.ok(ms < LIMIT_MS, `the check took ${Math.round(ms)} ms`);
+  test("the whole check passes", () => {
+    const { text, spans } = list(1000);
+    const outcome = checkNumbers(text, buildDataset({ findings: [], metrics: [], extraText: [{ source: "stages", text, orgWords: spans }] }), { orgWords: spans });
+    assert.equal(outcome.passed, true);
+    assert.equal(outcome.checked, 1);
+    const g = growth((n) => {
+      const { text: t, spans: s } = list(n);
+      const set = buildDataset({ findings: [], metrics: [], extraText: [{ source: "stages", text: t, orgWords: s }] });
+      return () => checkNumbers(t, set, { orgWords: s });
+    });
+    assert.ok(g.ratio < MOST_GROWTH, said(g));
   });
 });
