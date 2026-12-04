@@ -191,7 +191,8 @@ describe("the synthetic org", () => {
     // then 853's first response in hours with its average, then 879's count of nothing worded at the source, then
     // 898's quarterly cycle point naming the deals it counts and four shares naming
     // the set they are of, which the fingerprint test holds.
-    assert.equal(print["findings.json"], "bbfb4faea4dd3691");
+    // decision 924: spans dropped from 6 marks; texts unchanged (bbfb4faea4dd3691 -> e3a19c446f5dc7b2).
+    assert.equal(print["findings.json"], "e3a19c446f5dc7b2");
     assert.equal(print["metrics.json"], "368ac42e23b6952d");
     assert.equal(print["raw-notes.md"], "f52a87577c94ddcb");
     const scores = JSON.parse(readFileSync(join(dir, "scores.json"), "utf8")) as Score[];

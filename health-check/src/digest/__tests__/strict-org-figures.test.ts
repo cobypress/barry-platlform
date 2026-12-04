@@ -154,3 +154,58 @@ describe("cpq.renewals-not-started: the first contract's end (cpq/quoting.ts)", 
     assert.equal(out.named?.[f.id]?.["firstEnd@date"], undefined);
   });
 });
+
+// The marks after decision 924, as served and stored: each date's span is gone, every other span is where it was, and
+// no text moved (the pins in strict-hold.test.ts, fingerprint.test.ts and complexity.test.ts moved by these alone).
+describe("the new marks on the recorded synthetic runs: the date's span gone, the rest as before", () => {
+  type Span = { start: number; end: number };
+  const S = (...pairs: Array<[number, number]>): Span[] => pairs.map(([start, end]) => ({ start, end }));
+  const FINDINGS: Record<string, { summary: Span[]; fixPrompt: Span[] }> = {
+    "sec.self-authorised-connected-apps": { summary: S([99, 110], [112, 123]), fixPrompt: S([386, 397], [399, 410], [829, 840]) },
+    "sec.personal-integration-accounts": { summary: S([63, 82]), fixPrompt: S([358, 377]) },
+  };
+  const DATE = /\d{4}-\d{2}-\d{2}/g;
+  const noDateMarked = (text: string, spans: Span[]): void => {
+    for (const m of text.matchAll(DATE)) assert.ok(!spans.some((s) => s.start < m.index + m[0].length && s.end > m.index), `${m[0]} marked in: ${text.slice(0, 120)}`);
+  };
+
+  for (const lane of ["automatic", "gated scan"] as const) {
+    test(`${lane}: the digest's marks`, async () => {
+      const { checkedDigests } = await import("../../worker/run-job.ts");
+      const { Simulator } = await import("../../testing/simulator.ts");
+      const run =
+        lane === "automatic"
+          ? await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay(), runId: "hc-2026-11-24-00000909" })
+          : await runFromRecording({ calibration, answers: [], product: "pulse", gated: true, transport: new Simulator(), runId: "hc-2026-11-24-00000910" });
+      const l = loadWithStrict(run.dir);
+      const out = checkedDigests({ runId: "hc-strict", dir: run.dir, reportInput: l.input, pseudonyms: l.pseudonyms, inventory: null, automatic: lane === "automatic", gatedPulse: lane !== "automatic", wording: false, now: () => new Date("2026-11-24T09:00:00.000Z"), log: () => {} });
+      const digest = (lane === "automatic" ? out.checkedOne : out.checkedPulse)!.digest!;
+      for (const [ruleId, want] of Object.entries(FINDINGS)) {
+        const f = digest.findings.find((x) => x.ruleId === ruleId)!;
+        assert.deepEqual(f.orgWords?.summary?.orgWords, want.summary, `${ruleId} summary`);
+        assert.deepEqual(f.orgWords?.fixPrompt?.orgWords, want.fixPrompt, `${ruleId} fixPrompt`);
+        noDateMarked(f.summary, want.summary);
+      }
+      for (const id of ["adoption.monthly_active_users", "adoption.monthly_active_share"]) {
+        const m = digest.metrics.find((x) => x.id === id)!;
+        assert.ok(m.status === "measured", id);
+        assert.match(m.assumptions[0]!, /^The login history covers \d+ whole months, from \d{4}-\d{2}-01$/);
+        assert.deepEqual(m.orgWords?.assumptions?.[0]?.orgWords, [], id);
+      }
+    });
+  }
+
+  test("consultant-led, every module: findings.json's marks", async () => {
+    const { loadAnswers } = await import("../../testing/replay.ts");
+    const { readFileSync } = await import("node:fs");
+    const run = await runFromRecording({ answers: loadAnswers(), modules: ALL_MODULES });
+    const findings = JSON.parse(readFileSync(`${run.dir}/findings.json`, "utf8")) as Finding[];
+    const want = { ...FINDINGS, "cpq.renewals-not-started": { summary: [], fixPrompt: [] } };
+    for (const [ruleId, w] of Object.entries(want)) {
+      const f = findings.find((x) => x.ruleId === ruleId)!;
+      assert.deepEqual(f.orgWords?.summary?.spans, w.summary, `${ruleId} summary`);
+      assert.deepEqual(f.orgWords?.fixPrompt?.spans, w.fixPrompt, `${ruleId} fixPrompt`);
+      noDateMarked(f.summary, w.summary);
+    }
+  });
+});

@@ -140,7 +140,12 @@ function plantMetric(lane: Lane, key: MetricKey): ReportInput {
 
 describe("a clean run is released as today: strict 0, strictFailed 0, the digest byte for byte (DECISIONS.md 909)", () => {
   // The clean digests' SHA-256 under the engine before 909 (754cbd95), with these ids and this time.
-  const TODAY = { automatic: "6a72c92a943ea3d643bb3fc4587b825e1f22825535eeddc092e703a4dbee0f44", "gated scan": "edf5c98a10c63ac624e6ec487b8999db3795e111484f28a516dda8c47cadd3b5" } as const;
+  const TODAY = {
+    // decision 924: spans dropped from 6 marks; texts unchanged (6a72c92a943ea3d643bb3fc4587b825e1f22825535eeddc092e703a4dbee0f44 before).
+    automatic: "33d067cdf97aa502af70d8c1e03f1afbdca3ed9c69c6d72d35d212d8249d231e",
+    // decision 924: spans dropped from 6 marks; texts unchanged (edf5c98a10c63ac624e6ec487b8999db3795e111484f28a516dda8c47cadd3b5 before).
+    "gated scan": "89022fb5eb3f9be5b473665a6a10915843952eb70e58093a7e7b86b390d37283",
+  } as const;
   for (const lane of LANES) {
     test(`${lane}: released, the strict trace's line says so, the digest is today's`, () => {
       const { checked, decision, lines, record } = judge(lane);
