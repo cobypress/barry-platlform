@@ -145,7 +145,7 @@ const judgedLeads = (months: number | null): Said =>
   months === null ? named(said`Leads made in the last year and more than ${RESPONSE_GRACE_DAYS} days ago`, { graceDays: RESPONSE_GRACE_DAYS }) : named(said`Leads made in the last ${months} months and more than ${RESPONSE_GRACE_DAYS} days ago`, { windowMonths: months, graceDays: RESPONSE_GRACE_DAYS });
 const thinSaid = (data: Ready, n: number, minSample: number, what: "response" | "leads", months: number | null): Said =>
   data.statusHistory.kind === "from"
-    ? named(said`${judgedClause(n, minSample, months, what)}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS, windowMonths: months })
+    ? named(said`${judgedClause(n, minSample, months, what)}. The earliest lead status change we found is on ${daySaid(data.statusHistory.day)}, so leads made before then are left out.`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS, windowMonths: months, statusHistoryStart: [data.statusHistory.day, "date"] })
     : named(said`${judgedClause(n, minSample, months, what)}.`, { n, minSample, graceDays: RESPONSE_GRACE_DAYS, windowMonths: months });
 
 const responseTime: Rule = {
