@@ -841,7 +841,7 @@ export function checkedDigests(o: {
   log: (line: string) => void;
   /** Tests only: how the strict trace is worked out (checkedDigest's own seam). */
   strict?: Parameters<typeof checkedDigest>[0]["strict"];
-}): { checkedOne: CheckedDigest | null; checkedPulse: CheckedDigest | null; shadowRecord: StrictShadowAtRun | null } {
+}): { checkedOne: CheckedDigest | null; checkedPulse: CheckedDigest | null; shadowRecord: StrictShadowAtRun | null; shadowNotKept: string | null } {
   const { runId, dir, reportInput, pseudonyms, inventory, automatic, gatedPulse, wording, now, log, strict } = o;
   const named = automatic || gatedPulse ? namedValuesOf(dir) : {};
   const notFigures = automatic || gatedPulse ? notFiguresOf(dir) : {};
@@ -850,8 +850,8 @@ export function checkedDigests(o: {
   const checkedPulse = gatedPulse ? checkedDigest({ input: reportInput, pseudonyms, inventory, madeAt: now().toISOString(), named, notFigures, wording, ...(strict ? { strict } : {}) }) : null;
   // What the strict trace couldn't trace, and whether it held the check (DECISIONS.md 768, 909): counts in the log, the figures in the run folder.
   const shadowFor = checkedOne ?? checkedPulse;
-  const shadowRecord = keepStrictShadow(dir, runId, shadowFor?.strictShadow, log, shadowFor ? { masks: shadowFor.masks, held: shadowFor.held } : undefined, now().toISOString());
-  return { checkedOne, checkedPulse, shadowRecord };
+  const kept = keptStrictShadow(dir, runId, shadowFor?.strictShadow, log, shadowFor ? { masks: shadowFor.masks, held: shadowFor.held } : undefined, now().toISOString());
+  return { checkedOne, checkedPulse, shadowRecord: kept.record, shadowNotKept: kept.notKept };
 }
 
 /** The run folder's not-figures (DECISIONS.md 773), or none: a missing or unreadable file makes the strict trace count more, and so holds the check rather than shows it (909). */
@@ -889,7 +889,18 @@ export function namedValuesOf(dir: string): NamedValues {
  * null where no trace was worked out (a consultant-led run).
  */
 export function keepStrictShadow(dir: string, runId: string, shadow: CheckedDigest["strictShadow"], log: (line: string) => void, current?: { masks: number; held: string | null }, at: string = new Date().toISOString()): StrictShadowAtRun | null {
-  if (!shadow) return null;
+  return keptStrictShadow(dir, runId, shadow, log, current, at).record;
+}
+
+/**
+ * As keepStrictShadow, and why a trace that was worked out has no record: its
+ * counts couldn't be made into one, or couldn't be kept (909 review). The trace
+ * itself held nothing then (strictFailed 0), so the row goes without a record
+ * rather than one that says the trace failed, and the line says the record's
+ * reason beside the decision, never "held".
+ */
+export function keptStrictShadow(dir: string, runId: string, shadow: CheckedDigest["strictShadow"], log: (line: string) => void, current?: { masks: number; held: string | null }, at: string = new Date().toISOString()): { record: StrictShadowAtRun | null; notKept: string | null } {
+  if (!shadow) return { record: null, notKept: null };
   let record: StrictShadowAtRun | null = null;
   try {
     if (!shadow.ok) {
@@ -897,7 +908,7 @@ export function keepStrictShadow(dir: string, runId: string, shadow: CheckedDige
       record = StrictShadowAtRun.parse({ version: 1, at, failed });
       log(`Run ${runId}: Strict trace: couldn't be worked out (${failed}); held: yes.`);
       rmSync(join(dir, STRICT_SHADOW_FILE), { force: true });
-      return record;
+      return { record, notKept: null };
     }
     const summary = shadowSummary(shadow.shadow, current);
     for (const line of linesOf(runId, summary)) log(line);
@@ -907,7 +918,7 @@ export function keepStrictShadow(dir: string, runId: string, shadow: CheckedDige
     writeFileSync(join(dir, STRICT_SHADOW_FILE), `${JSON.stringify(shadow.shadow, null, 2)}\n`, { mode: 0o600 });
     if (!parsed.success) {
       log(`Run ${runId}: the strict trace couldn't be recorded on the run (invalid), so its row goes without it; the hold or release stands.`);
-      return { version: 1, at, failed: "invalid" };
+      return { record: null, notKept: "invalid" };
     }
   } catch (err) {
     // An earlier delivery's file never stands in for this one's.
@@ -918,10 +929,10 @@ export function keepStrictShadow(dir: string, runId: string, shadow: CheckedDige
     }
     const failed = shadowFailedWord(err instanceof Error ? err.name : typeof err);
     log(`Run ${runId}: the strict trace couldn't be kept (${failed}), so the run folder goes without it; the hold or release stands.`);
-    // Counts already said in the log stay the record; otherwise the failure's word, as this line gives it.
-    return record ?? { version: 1, at, failed };
+    // Counts already said in the log stay the record; otherwise none, and the reason the line gives.
+    return record ? { record, notKept: null } : { record: null, notKept: failed };
   }
-  return record;
+  return { record, notKept: null };
 }
 
 /**

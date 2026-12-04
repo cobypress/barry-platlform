@@ -25,7 +25,7 @@ import { Simulator } from "../../testing/simulator.ts";
 import { ORG_ID } from "../../testing/synthetic-org.ts";
 import { automatic, base, folderStrict, MADE_AT } from "../../digest/__tests__/readiness-scenarios.ts";
 import { PostgresWorkerStore, RUN_STRICT_SHADOW_MIGRATION, RUN_STRICT_SHADOW_SQL, type SqlPool, type SqlResult } from "../postgres-store.ts";
-import { keepStrictShadow } from "../run-job.ts";
+import { keepStrictShadow, keptStrictShadow } from "../run-job.ts";
 import { STRICT_SHADOW_COLUMN_MAX, StrictShadowAtRun } from "../strict-at-run.ts";
 import { createJobHandler } from "../worker.ts";
 import { baseDeps, consoleRun, RUN_ID, runInput, syntheticConnection } from "./helpers.ts";
@@ -255,20 +255,21 @@ describe("a shadow that failed, or none at all (DECISIONS.md 812)", () => {
     assert.deepEqual(lines, []);
   });
 
-  test("counts the console couldn't read are never the record: the file is kept, and the record says \"invalid\" as its line does", () => {
+  // The trace was worked out (strictFailed 0), so no record says it failed (909 review): none is kept, and the reason is the record's.
+  test("counts the console couldn't read are never the record: the file is kept, no record, and the reason is \"invalid\" as its line says", () => {
     const lines: string[] = [];
     const dir = mkdtempSync(join(tmpdir(), "hc-shadow-row-"));
-    const record = keepStrictShadow(dir, "hc-run", { ok: true, shadow: { ...hostileShadow, checked: -1 } }, (l) => lines.push(l), undefined, AT);
-    assert.deepEqual(record, { version: 1, at: AT, failed: "invalid" });
+    const kept = keptStrictShadow(dir, "hc-run", { ok: true, shadow: { ...hostileShadow, checked: -1 } }, (l) => lines.push(l), undefined, AT);
+    assert.deepEqual(kept, { record: null, notKept: "invalid" });
     assert.match(lines.at(-1)!, /couldn't be recorded on the run \(invalid\)/);
     assert.ok(readFileSync(join(dir, STRICT_SHADOW_FILE), "utf8").length > 0);
   });
 
-  test("a shadow that couldn't be kept: the record says the word the line says; counts already said stay the record", () => {
+  test("a shadow that couldn't be kept: no record, the reason the line says; counts already said stay the record", () => {
     const lines: string[] = [];
     const broken = { ok: true as const, shadow: { ...hostileShadow, checked: 1n as unknown as number } };
-    const record = keepStrictShadow(mkdtempSync(join(tmpdir(), "hc-shadow-row-")), "hc-run", broken, (l) => lines.push(l), undefined, AT);
-    assert.deepEqual(record, { version: 1, at: AT, failed: "TypeError" });
+    const lost = keptStrictShadow(mkdtempSync(join(tmpdir(), "hc-shadow-row-")), "hc-run", broken, (l) => lines.push(l), undefined, AT);
+    assert.deepEqual(lost, { record: null, notKept: "TypeError" });
     assert.match(lines.at(-1)!, /couldn't be kept \(TypeError\)/);
     // A folder that can't be written: the lines were said, and the record is them.
     const said: string[] = [];

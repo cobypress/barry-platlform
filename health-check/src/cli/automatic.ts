@@ -72,6 +72,8 @@ export type AutomaticResult =
       sections: SectionResult[];
       digest: { made: boolean; masks: number; unmatched: number; unmarked: number; held: string | null; readinessWithheld: number; strict: number; strictFailed: number };
       strictShadow: StrictShadowAtRun | null;
+      /** Why a trace that was worked out has no record (909 review): the record's reason, never the trace's. */
+      strictShadowNotKept?: string;
       score: { score: number; grade: string } | null;
       /** Findings by status, as decideRelease reads them; the path insights apart (DECISIONS.md 703). */
       findings: Record<string, number>;
@@ -157,7 +159,7 @@ export async function runAutomatic(o: AutomaticOptions): Promise<AutomaticResult
   // The worker's steps after the engine, by the same functions.
   const { reportInput, pseudonyms, report, outputs } = await sectionsAfterEngine({ runId: run.id, dir, product: "barometer", automatic: true, awaiting: run.status === "awaiting_manual", narrative: undefined, apexSummaries: false, now, log });
   const inventory = inventoryOf(dir, log, { runId: run.id, madeAt: run.asOf, scope: run.scope });
-  const { checkedOne, shadowRecord } = checkedDigests({ runId: run.id, dir, reportInput, pseudonyms, inventory, automatic: true, gatedPulse: false, wording: false, now, log });
+  const { checkedOne, shadowRecord, shadowNotKept } = checkedDigests({ runId: run.id, dir, reportInput, pseudonyms, inventory, automatic: true, gatedPulse: false, wording: false, now, log });
   const checked = checkedOne!;
   const sections = outputs.flatMap((x) => x.sections);
   const lost = (run.readsRefused ?? []).filter((r) => r.lost === true);
@@ -178,6 +180,7 @@ export async function runAutomatic(o: AutomaticOptions): Promise<AutomaticResult
     sections: sections.map((s) => ({ output: s.output, key: s.key, status: s.status, ...(s.status === "checked" ? {} : { unmatched: unmatchedOf(unmatchedFigures(report, s, pseudonyms)) }) })),
     digest: { made: checked.digest !== null, masks: checked.masks, unmatched: checked.unmatched, unmarked: checked.unmarked, held: checked.held, readinessWithheld: checked.readinessWithheld, strict: checked.strict, strictFailed: checked.strictFailed },
     strictShadow: shadowRecord,
+    ...(shadowNotKept ? { strictShadowNotKept: shadowNotKept } : {}),
     score: overall,
     findings: byStatus(output.findings),
     insights: byStatus(output.insights),
@@ -251,7 +254,8 @@ export function automaticLines(r: AutomaticResult): string[] {
   lines.push(`Digest: ${d.made ? `made; ${d.masks} masked, ${d.unmatched} unmatched, ${d.unmarked} unmarked, ${d.readinessWithheld} AI readiness texts withheld${d.held ? `; held: ${d.held}` : ""}` : "none could be made"}.`);
   // The strict trace (DECISIONS.md 909): what it couldn't trace, by kind, and whether it held the check.
   const s = r.strictShadow;
-  if (!s) lines.push("Strict trace: none.");
+  if (!s && r.strictShadowNotKept) lines.push(`Strict trace: its record couldn't be kept (${r.strictShadowNotKept}); the check was decided as above.`);
+  else if (!s) lines.push("Strict trace: none.");
   else if ("failed" in s) lines.push(`Strict trace: couldn't be worked out (${s.failed}); held: yes.`);
   else lines.push(strictTraceLine(s, Object.entries(s.byKind).map(([k, v]) => `${k} ${v!.untraced} of ${v!.checked}`)));
   lines.push(`Not measurable: ${r.notMeasurable.length} rules.`);
