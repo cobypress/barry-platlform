@@ -181,7 +181,7 @@ describe("an automatic customer's pulse, held: nothing customer-visible, its fla
 
 describe("which holds apply to a pulse (746)", () => {
   const digest = { findings: [] } as unknown as RunDigest;
-  const checked = (o: Partial<CheckedDigest> = {}): CheckedDigest => ({ digest, masks: 0, unmatched: 0, unmarked: 0, held: null, readinessWithheld: 0, ...o });
+  const checked = (o: Partial<CheckedDigest> = {}): CheckedDigest => ({ digest, masks: 0, unmatched: 0, unmarked: 0, held: null, readinessWithheld: 0, strict: 0, strictFailed: 0, ...o });
   const finding = (ruleId: string, status: Finding["status"]) => ({ ruleId, status, notMeasurableReason: status === "not_measurable" ? "Salesforce didn't answer" : undefined }) as unknown as Finding;
   const measured = [finding("a", "issue"), finding("b", "passed"), finding("c", "passed")];
 

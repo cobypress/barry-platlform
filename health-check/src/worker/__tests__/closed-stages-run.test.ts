@@ -4,10 +4,10 @@ import { automaticCalibration } from "../../connect/auto-calibration.ts";
 import { parseStageAnswer, type StageAnswer } from "../../connect/stage-outcomes.ts";
 import { checkedDigest } from "../../digest/checked.ts";
 import { compareWithBaseline } from "../../progress/compare.ts";
-import { loadRun } from "../../render/render-run.ts";
 import type { Calibration } from "../../schemas/calibration.ts";
 import { AutomaticReplay, stagesOf } from "../../testing/automatic.ts";
 import { runFromRecording } from "../../testing/harness.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // The synthetic org's automatic run with the customer's answer about its
 // closed stages, or with the name rule, against one whose calibration states
@@ -32,7 +32,7 @@ describe("an automatic run of the synthetic org with its closed stages set", asy
   const stated = (c: Calibration): Calibration => ({ ...c, stages: c.stages.map(({ from: _f, ...s }) => s) });
   /** A calibration whose closed stages no name could be read for: as for an org whose stage names say nothing of an outcome. */
   const unnamed = (c: Calibration): Calibration => ({ ...c, stages: c.stages.filter((x) => x.from !== "name") });
-  const run = async (calibration: Calibration) => loadRun((await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
+  const run = async (calibration: Calibration) => loadWithStrict((await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
   const none = await run(unnamed(calibrate()));
   const answered = await run(calibrate({ stageAnswer: answer(ALL) }));
   const plain = await run(stated(calibrate({ stageAnswer: answer(ALL) })));
@@ -108,12 +108,12 @@ describe("an automatic run of the synthetic org with its closed stages set", asy
 
   test("released as an automatic run must be: nothing held, unmarked or unmatched, the stage names marked as the org's and nothing else in the sentence", () => {
     for (const r of [answered, named, partial]) {
-      const d = checkedDigest({ input: r.input, pseudonyms: r.pseudonyms, inventory: null, madeAt: MADE });
+      const d = checkedDigest({ input: r.input, pseudonyms: r.pseudonyms, inventory: null, madeAt: MADE, ...r.strict });
       assert.equal(d.held, null);
       assert.equal(d.unmarked, 0);
       assert.equal(d.unmatched, 0);
     }
-    const d = checkedDigest({ input: named.input, pseudonyms: named.pseudonyms, inventory: null, madeAt: MADE }).digest!;
+    const d = checkedDigest({ input: named.input, pseudonyms: named.pseudonyms, inventory: null, madeAt: MADE, ...named.strict }).digest!;
     const f = d.findings.find((x) => x.summary?.includes(ASSUMED))!;
     assert.ok(f, "the assumption reaches the digest");
     const at = f.summary!.indexOf(ASSUMED);
@@ -160,7 +160,7 @@ describe("an automatic run of the synthetic org with its closed stages set", asy
     const json = (d: string) => JSON.parse(readFileSync(join(d, "run.json"), "utf8"));
     writeFileSync(join(earlier, "run.json"), JSON.stringify({ ...json(before), id: "hc-2026-10-09-earlier", asOf: "2026-10-09T12:00:00.000Z" }));
     writeFileSync(join(dir, "run.json"), JSON.stringify({ ...json(now), id: "hc-2026-11-09-now", baselineRunId: "hc-2026-10-09-earlier" }));
-    const report = buildReport(loadRun(dir).input);
+    const report = buildReport(loadWithStrict(dir).input);
     const p = report.progress!;
     assert.deepEqual(p.added.map((c) => [c.ruleId, c.findingIds.length]), [["pipe.segment-divergence", 3]]);
     const moved = ["dq.loss-reason-missing", "act.deals-without-activity", "rev.win-backs"];
@@ -194,7 +194,7 @@ describe("an automatic run of the synthetic org with its closed stages set", asy
       const json = (d: string) => JSON.parse(readFileSync(join(d, "run.json"), "utf8"));
       writeFileSync(join(earlier, "run.json"), JSON.stringify({ ...json(noneDir), id: "hc-2026-10-09-earlier", asOf: "2026-10-09T12:00:00.000Z" }));
       writeFileSync(join(dir, "run.json"), JSON.stringify({ ...json(nowDir), baselineRunId: "hc-2026-10-09-earlier" }));
-      const report = buildReport(loadRun(dir).input);
+      const report = buildReport(loadWithStrict(dir).input);
       const p = report.progress!;
       assert.deepEqual(p.added, [], JSON.stringify(p.added));
       assert.ok(p.newlyMeasured!.filter((c) => c.ruleId === "pipe.segment-divergence").flatMap((c) => c.findingIds).length === 3, "all three win-rate segments, the team's and the reps'");
@@ -217,7 +217,7 @@ describe("a value's period marked only where code checks the digest (DECISIONS.m
   const decided = automaticCalibration(stages, { orgId: first.run.orgId, at: "2026-10-31T09:00:00.000Z", currency: "GBP", stageAnswer: parseStageAnswer(ALL) as StageAnswer });
   assert.ok(decided.ok);
   const pulse = async (gated: boolean, transport = new Simulator()) =>
-    loadRun((await runHealthCheck({ provider: syntheticProvider, calibration: decided.calibration, modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport, connectedUser: CONNECTED_USER, log: () => {}, product: "pulse", ...(gated ? { gated: true } : {}) })).dir);
+    loadWithStrict((await runHealthCheck({ provider: syntheticProvider, calibration: decided.calibration, modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport, connectedUser: CONNECTED_USER, log: () => {}, product: "pulse", ...(gated ? { gated: true } : {}) })).dir);
   const PERIOD = /^in wins the gap may have cost, \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d$/;
 
   test("a gated monthly scan on a decided calibration is released: its periods marked as ours, nothing unmarked or held", async () => {
@@ -226,7 +226,7 @@ describe("a value's period marked only where code checks the digest (DECISIONS.m
       const withPeriod = r.input.findings.filter((f) => f.value.kind !== "not_sized" && PERIOD.test(f.value.period));
       assert.ok(withPeriod.length > 0, "the win-rate segments are sized");
       for (const f of withPeriod) assert.deepEqual(f.orgWords?.valuePeriod?.spans, []);
-      const d = checkedDigest({ input: r.input, pseudonyms: r.pseudonyms, inventory: null, madeAt: MADE });
+      const d = checkedDigest({ input: r.input, pseudonyms: r.pseudonyms, inventory: null, madeAt: MADE, ...r.strict });
       assert.equal(d.held, null);
       assert.equal(d.unmarked, 0);
     }

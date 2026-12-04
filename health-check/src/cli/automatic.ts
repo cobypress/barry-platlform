@@ -19,6 +19,7 @@ import { decideRelease, type FlagCounts, type HoldReason, unmatchedFigures } fro
 import { checkedDigests, lossLooksLikeOutage, sectionsAfterEngine } from "../worker/run-job.ts";
 import type { StrictShadowAtRun } from "../worker/strict-at-run.ts";
 import { runOverall } from "../worker/types.ts";
+import { strictTraceLine } from "../digest/strict.ts";
 
 // `hc run --org <alias> --automatic` (DECISIONS.md 873): a check run the way an
 // automatic one runs, on this machine, to say whether code would release it.
@@ -26,7 +27,7 @@ import { runOverall } from "../worker/types.ts";
 // reads them and built by the same function; the engine as the worker runs an
 // automatic health check; then the worker's own steps after the engine, called
 // here, never copied: sections in our own wording (no Claude), their check, the
-// digest, the strict shadow and the decision. Nothing is written but the run
+// digest, the strict trace and the decision. Nothing is written but the run
 // folder: no store, no queue, no Drive, nothing sealed, no portal wording.
 //
 // Not the worker: there is no earlier released run to compare a score with, so
@@ -69,8 +70,10 @@ export type AutomaticResult =
       /** The hold's reason and counts, and every other check that failed. */
       held: { reason: HoldReason; counts: FlagCounts; also: Array<{ kind: HoldReason; counts: FlagCounts }> } | null;
       sections: SectionResult[];
-      digest: { made: boolean; masks: number; unmatched: number; unmarked: number; held: string | null; readinessWithheld: number };
+      digest: { made: boolean; masks: number; unmatched: number; unmarked: number; held: string | null; readinessWithheld: number; strict: number; strictFailed: number };
       strictShadow: StrictShadowAtRun | null;
+      /** Why a trace that was worked out has no record (909 review): the record's reason, never the trace's. */
+      strictShadowNotKept?: string;
       score: { score: number; grade: string } | null;
       /** Findings by status, as decideRelease reads them; the path insights apart (DECISIONS.md 703). */
       findings: Record<string, number>;
@@ -156,7 +159,7 @@ export async function runAutomatic(o: AutomaticOptions): Promise<AutomaticResult
   // The worker's steps after the engine, by the same functions.
   const { reportInput, pseudonyms, report, outputs } = await sectionsAfterEngine({ runId: run.id, dir, product: "barometer", automatic: true, awaiting: run.status === "awaiting_manual", narrative: undefined, apexSummaries: false, now, log });
   const inventory = inventoryOf(dir, log, { runId: run.id, madeAt: run.asOf, scope: run.scope });
-  const { checkedOne, shadowRecord } = checkedDigests({ runId: run.id, dir, reportInput, pseudonyms, inventory, automatic: true, gatedPulse: false, wording: false, now, log });
+  const { checkedOne, shadowRecord, shadowNotKept } = checkedDigests({ runId: run.id, dir, reportInput, pseudonyms, inventory, automatic: true, gatedPulse: false, wording: false, now, log });
   const checked = checkedOne!;
   const sections = outputs.flatMap((x) => x.sections);
   const lost = (run.readsRefused ?? []).filter((r) => r.lost === true);
@@ -175,8 +178,9 @@ export async function runAutomatic(o: AutomaticOptions): Promise<AutomaticResult
     decision: decision.kind,
     held: decision.kind === "hold" ? { reason: decision.reason, counts: decision.counts, also: decision.also } : null,
     sections: sections.map((s) => ({ output: s.output, key: s.key, status: s.status, ...(s.status === "checked" ? {} : { unmatched: unmatchedOf(unmatchedFigures(report, s, pseudonyms)) }) })),
-    digest: { made: checked.digest !== null, masks: checked.masks, unmatched: checked.unmatched, unmarked: checked.unmarked, held: checked.held, readinessWithheld: checked.readinessWithheld },
+    digest: { made: checked.digest !== null, masks: checked.masks, unmatched: checked.unmatched, unmarked: checked.unmarked, held: checked.held, readinessWithheld: checked.readinessWithheld, strict: checked.strict, strictFailed: checked.strictFailed },
     strictShadow: shadowRecord,
+    ...(shadowNotKept ? { strictShadowNotKept: shadowNotKept } : {}),
     score: overall,
     findings: byStatus(output.findings),
     insights: byStatus(output.insights),
@@ -248,13 +252,12 @@ export function automaticLines(r: AutomaticResult): string[] {
   }
   const d = r.digest;
   lines.push(`Digest: ${d.made ? `made; ${d.masks} masked, ${d.unmatched} unmatched, ${d.unmarked} unmarked, ${d.readinessWithheld} AI readiness texts withheld${d.held ? `; held: ${d.held}` : ""}` : "none could be made"}.`);
+  // The strict trace (DECISIONS.md 909): what it couldn't trace, by kind, and whether it held the check.
   const s = r.strictShadow;
-  if (!s) lines.push("Strict shadow: none.");
-  else if ("failed" in s) lines.push(`Strict shadow: couldn't be worked out (${s.failed}).`);
-  else {
-    const kinds = Object.entries(s.byKind).map(([k, v]) => `${k} ${v!.untraced} of ${v!.checked}`);
-    lines.push(`Strict shadow: would mask ${s.untraced} of ${s.checked} figures${kinds.length ? ` (${kinds.join(", ")})` : ""}; current check masks ${s.currentMasks ?? "?"}; would hold: ${s.wouldHold === null ? "?" : s.wouldHold ? "yes" : "no"}.`);
-  }
+  if (!s && r.strictShadowNotKept) lines.push(`Strict trace: its record couldn't be kept (${r.strictShadowNotKept}); the check was decided as above.`);
+  else if (!s) lines.push("Strict trace: none.");
+  else if ("failed" in s) lines.push(`Strict trace: couldn't be worked out (${s.failed}); held: yes.`);
+  else lines.push(strictTraceLine(s, Object.entries(s.byKind).map(([k, v]) => `${k} ${v!.untraced} of ${v!.checked}`)));
   lines.push(`Not measurable: ${r.notMeasurable.length} rules.`);
   for (const n of r.notMeasurable) lines.push(`  ${n.ruleId}: ${n.reasons.join(" | ")}`);
   if (!r.connectedUserTold) lines.push("The run wasn't told who connected, so connected-app use is unavailable.");

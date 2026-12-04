@@ -658,11 +658,13 @@ const recordTypeUse: Rule = {
     if (judged.length === 0) {
       // Deduplicated and sorted by their text, as the plain list was.
       const kinds = [...new Map(why.partlyHidden.map((o) => [kindOf(o), kindWords(o)] as const)).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, words]) => words);
+      // Worked out once, so the sentence's count and the value the strict trace reads are one (DECISIONS.md 909).
+      const refusedOrCut = why.refused.length + why.truncated.length;
       const parts = [
         why.partlyHidden.length ? said`we don't count ${listedSaid(kinds, 4)}, because a count can't show all of them` : null,
         why.notSeenWhole.length ? named(said`the connected user can't see every record on ${plural(why.notSeenWhole.length, "object")}`, { notSeenWhole: why.notSeenWhole.length }) : null,
         why.under.length ? named(said`${plural(why.under.length, "object has", "objects have")} fewer than ${RECORD_TYPE_MIN_RECENT} records made in the last ${RECENT_MONTHS} months`, { recentMonths: RECENT_MONTHS, under: why.under.length, recordTypeMinRecent: RECORD_TYPE_MIN_RECENT }) : null,
-        why.refused.length + why.truncated.length ? said`Salesforce refused or cut short the count on ${plural(why.refused.length + why.truncated.length, "object")}` : null,
+        refusedOrCut ? named(said`Salesforce refused or cut short the count on ${plural(refusedOrCut, "object")}`, { refusedOrCut }) : null,
         why.notRead.length ? named(said`${plural(why.notRead.length, "object is", "objects are")} past the ${RECORD_TYPE_OBJECTS} we count`, { notRead: why.notRead.length, recordTypeObjects: RECORD_TYPE_OBJECTS }) : null,
       ].filter((p) => p !== null);
       return { outcome: "not_measurable", reason: named(said`None of your ${plural(candidates.length, "record type")} could be judged: ${joinSaid(parts, "; ")}.`, { candidates: candidates.length }), evidence: [...evidence.slice(0, 2), accessEvidence] };

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { said, type Said } from "../engine/org-words.ts";
 import { grouped } from "../engine/said-forms.ts";
+import { named } from "../engine/named.ts";
 import { DEALS_UNREAD, lossFieldUnusable, tooManyUnfit } from "../salesforce/refusal-words.ts";
 import { schemaExtractor } from "./configuration.ts";
 import { batchRefused, daysBefore, readName, refusalReason, readSoql, soqlDate, soqlDateTime, soqlUpTo, unavailable, upToItsSecond, type ExtractContext, type Extractor, type Sourced, type SourceInfo } from "./types.ts";
@@ -177,10 +178,11 @@ function rowsThatFit<T>(raw: unknown[], parse: (row: any) => { success: true; da
 export function leftOutNotes(extract: Pick<OpportunityExtract, "leftOut">): Said[] {
   const { deals = 0, history = 0 } = extract.leftOut ?? {};
   const notes: Said[] = [];
-  if (deals === 1) notes.push(said`1 deal couldn't be read and is left out.`);
-  else if (deals > 1) notes.push(said`${grouped(deals)} deals couldn't be read and are left out.`);
-  if (history === 1) notes.push(said`1 entry in the deals' stage history couldn't be read and is left out.`);
-  else if (history > 1) notes.push(said`${grouped(history)} entries in the deals' stage history couldn't be read and are left out.`);
+  // Each count named for whatever reads the step, so the strict trace reads it as that finding's or metric's own (DECISIONS.md 909). The words don't change.
+  if (deals === 1) notes.push(named(said`1 deal couldn't be read and is left out.`, { deals }));
+  else if (deals > 1) notes.push(named(said`${grouped(deals)} deals couldn't be read and are left out.`, { deals }));
+  if (history === 1) notes.push(named(said`1 entry in the deals' stage history couldn't be read and is left out.`, { history }));
+  else if (history > 1) notes.push(named(said`${grouped(history)} entries in the deals' stage history couldn't be read and are left out.`, { history }));
   return notes;
 }
 

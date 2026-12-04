@@ -6,7 +6,6 @@ import { scoreDomains } from "../../domains/scoring.ts";
 import { checkedDigest, digestTextsAt, marksOf, type CheckedDigest } from "../checked.ts";
 import { ALL_MODULES } from "../../domains/index.ts";
 import { runHealthCheck } from "../../engine/run.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { buildReport } from "../../narrative/sections.ts";
 import { tempDir } from "../../testing/harness.ts";
 import { caseOrg, caseRecords, richCases, straightCases, stuckCases, type CaseSpec, type CaseStatus } from "../../testing/case-paths-org.ts";
@@ -16,6 +15,7 @@ import type { Transport } from "../../salesforce/transport.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 import { automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { NAMED_PEOPLE_SENTENCE } from "../../schemas/digest.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // A run with Service Cloud and the case status paths (DECISIONS.md 776, part of
 // the engine since 781), end to end through the real reads, analysis and digest
@@ -25,11 +25,11 @@ import { NAMED_PEOPLE_SENTENCE } from "../../schemas/digest.ts";
 const MADE_AT = "2026-11-27T09:00:00.000Z";
 const consultant = async (transport: Transport) => {
   const run = await runHealthCheck({ provider: syntheticProvider, calibration: loadCalibration(), answers: loadAnswers(), modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport, connectedUser: CONNECTED_USER, log: () => {} });
-  const { input, pseudonyms } = loadRun(run.dir);
+  const { input, pseudonyms, strict } = loadWithStrict(run.dir);
   // The same run's digest without the paths' checks, insights and table: what the paths add is all that may differ.
   const PATHS = new Set(["svc.reopened-time", "svc.closed-straight", "svc.sent-back-cases", "svc.stuck-in-status"]);
   const without = { ...input, findings: input.findings.filter((f) => !PATHS.has(f.ruleId)), metrics: input.metrics.filter((m) => m.id !== "service.status_paths"), scores: scoreDomains(input.run.modules, input.findings.filter((f) => !PATHS.has(f.ruleId)), input.run.ruleSetVersion) };
-  return { dir: run.dir, input, checked: checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT }), withoutPaths: checkedDigest({ input: without, pseudonyms, inventory: null, madeAt: MADE_AT }) };
+  return { dir: run.dir, input, checked: checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT, ...strict }), withoutPaths: checkedDigest({ input: without, pseudonyms, inventory: null, madeAt: MADE_AT, ...strict }) };
 };
 const counts = (c: CheckedDigest) => ({ held: c.held, unmarked: c.unmarked, unmatched: c.unmatched, masks: c.masks });
 const CLEAN = { held: null, unmarked: 0, unmatched: 0, masks: 0 };
@@ -105,8 +105,8 @@ describe("a consultant-led run with Service Cloud", () => {
       const records = caseOrg(caseRecords(stuckCases({ backlog: true, waiting: true }), statuses));
       const automatic = async () => {
         const run = await runHealthCheck({ provider: syntheticProvider, calibration, reviewMode: "automatic", modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator({ records }), connectedUser: CONNECTED_USER, log: () => {} });
-        const { input, pseudonyms } = loadRun(run.dir);
-        return checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT });
+        const { input, pseudonyms, strict } = loadWithStrict(run.dir);
+        return checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT, ...strict });
       };
       const on = await automatic();
       assert.deepEqual(counts(on), CLEAN, label);
@@ -123,8 +123,8 @@ describe("a consultant-led run with Service Cloud", () => {
       const records = caseOrg(caseRecords([...worked(), ...odd], STATUSES));
       const automatic = async () => {
         const run = await runHealthCheck({ provider: syntheticProvider, calibration, reviewMode: "automatic", modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator({ records }), connectedUser: CONNECTED_USER, log: () => {} });
-        const { input, pseudonyms } = loadRun(run.dir);
-        return checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT });
+        const { input, pseudonyms, strict } = loadWithStrict(run.dir);
+        return checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT, ...strict });
       };
       const on = await automatic();
       assert.deepEqual(counts(on), CLEAN, name);

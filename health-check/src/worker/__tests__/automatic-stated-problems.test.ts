@@ -2,7 +2,6 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { AUTOMATIC_NO_STATED_PROBLEMS, buildReport, type BuiltReport } from "../../narrative/sections.ts";
 import { fullReportHtml } from "../../render/full-report.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { AutomaticReplay, automaticSyntheticCalibration, CONSOLE_AUTOMATIC_LINE } from "../../testing/automatic.ts";
 import { runFromRecording } from "../../testing/harness.ts";
 import { applyNarrative } from "../../narrative/apply.ts";
@@ -20,6 +19,7 @@ import { checkSections } from "../release.ts";
 import { createJobHandler } from "../worker.ts";
 import { baseDeps, consoleRun, RUN_ID, runInput, syntheticConnection } from "./helpers.ts";
 import { AUTOMATIC_STATED_UNLINKED } from "../../narrative/sections.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // The automatic run as production makes it (DECISIONS.md 860): the console
 // starts every automatic check with its own line as the intake's stated
@@ -32,7 +32,7 @@ const CONSOLE_LINE = CONSOLE_AUTOMATIC_LINE;
 const CONSULTANT_LINK = "A consultant hasn't yet linked the stated problems to findings.";
 
 const made = await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() });
-const loaded = loadRun(made.dir);
+const loaded = loadWithStrict(made.dir);
 const run = loaded.input.run;
 
 /** The intake production gives an automatic run: the console's line, and the customer's answers when they gave some. */
@@ -128,7 +128,7 @@ function printed(intake: ReturnType<typeof productionIntake>): Record<string, st
   // Released by code: each section checked, and a failed draft fallen back to ours (there are no drafts here: every word is the engine's).
   assert.deepEqual(checkSections(report, loaded.pseudonyms), { fellBack: 0, failed: 0 });
   const p = loaded.pseudonyms;
-  const digest = checkedDigest({ input, pseudonyms: p, inventory: null, madeAt: "2026-11-24T09:00:00.000Z" }).digest;
+  const digest = checkedDigest({ input, pseudonyms: p, inventory: null, madeAt: "2026-11-24T09:00:00.000Z", ...loaded.strict }).digest;
   const org = [...input.calibration.stages.map((x) => x.name), ...(input.calibration.scope.recordTypes === "all" ? [] : input.calibration.scope.recordTypes), ...intake.statedProblems.filter((x) => x.raisedBy === "customer").map((x) => x.statement), ...(ANSWERS.goals ? [ANSWERS.goals] : [])];
   const leaveOut = (text: string): string => org.reduce((t, w) => t.split(w).join(" "), p.scrub(text));
   return {

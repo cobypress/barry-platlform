@@ -162,10 +162,20 @@ function maskAt(value: unknown, path: string, masked: ReadonlySet<string>, patte
 }
 
 const MASKED = { finding: new Set<string>(FIELDS.finding.masked), metric: new Set<string>(FIELDS.metric.masked), step: new Set<string>(FIELDS.step.masked) };
+/**
+ * The digest's check (DECISIONS.md 909): a finding's title and a metric's label
+ * are never masked, so a figure there that doesn't trace is left as written, is
+ * counted unmatched, and holds the check. Every other field as MASKED.
+ */
+const TITLES_KEPT = {
+  finding: new Set<string>([...MASKED.finding].filter((f) => f !== "title")),
+  metric: new Set<string>([...MASKED.metric].filter((f) => f !== "label")),
+  step: MASKED.step,
+};
 
-function maskFinding(f: Finding, patterns: RegExp[], hit: Hit): Finding {
+function maskFinding(f: Finding, patterns: RegExp[], hit: Hit, fields: ReadonlySet<string> = MASKED.finding): Finding {
   let any = false;
-  const out = maskAt(f, "", MASKED.finding, patterns, (field) => {
+  const out = maskAt(f, "", fields, patterns, (field) => {
     any = true;
     hit(field);
   }) as Finding;
@@ -184,8 +194,8 @@ function maskFinding(f: Finding, patterns: RegExp[], hit: Hit): Finding {
 /** "(detail withheld A)", "(detail withheld B)": letters, so none reads as a figure. */
 const lettered = (i: number): string => `(detail withheld ${i < 26 ? String.fromCharCode(65 + i) : `${String.fromCharCode(65 + Math.floor(i / 26) - 1)}${String.fromCharCode(65 + (i % 26))}`})`;
 
-function maskMetric(m: Metric, patterns: RegExp[], hit: Hit): Metric {
-  return maskAt(m, "", MASKED.metric, patterns, hit) as Metric;
+function maskMetric(m: Metric, patterns: RegExp[], hit: Hit, fields: ReadonlySet<string> = MASKED.metric): Metric {
+  return maskAt(m, "", fields, patterns, hit) as Metric;
 }
 
 /**
@@ -211,9 +221,13 @@ function maskStep(s: ManualStep, patterns: RegExp[], hit: Hit): ManualStep {
   return maskAt(s, "", MASKED.step, patterns, hit) as ManualStep;
 }
 
-/** The run's own data with every one of these figures masked where the engine wrote it, and where each was. */
-export function maskInput(input: ReportInput, raws: string[]): { input: ReportInput; repairs: SourceRepair[] } {
+/**
+ * The run's own data with every one of these figures masked where the engine wrote it, and where each was.
+ * `keepTitles`: never in a finding's title or a metric's label (the digest's check, DECISIONS.md 909).
+ */
+export function maskInput(input: ReportInput, raws: string[], o: { keepTitles?: boolean } = {}): { input: ReportInput; repairs: SourceRepair[] } {
   if (raws.length === 0) return { input, repairs: [] };
+  const fields = o.keepTitles ? TITLES_KEPT : MASKED;
   const repairs: SourceRepair[] = [];
   const each = <T>(rows: T[], mask: (row: T, patterns: RegExp[], hit: Hit) => T, where: (row: T) => Omit<SourceRepair, "raw" | "field">): T[] => {
     let out = rows;
@@ -226,8 +240,8 @@ export function maskInput(input: ReportInput, raws: string[]): { input: ReportIn
   return {
     input: {
       ...input,
-      findings: each(input.findings, maskFinding, (f) => ({ ruleId: f.ruleId })),
-      metrics: each(input.metrics, maskMetric, (m) => ({ metricId: m.id })).map((m, i) => keepKeysApart(input.metrics[i]!, m, raws.map(heldPattern))),
+      findings: each(input.findings, (f, p, hit) => maskFinding(f, p, hit, fields.finding), (f) => ({ ruleId: f.ruleId })),
+      metrics: each(input.metrics, (m, p, hit) => maskMetric(m, p, hit, fields.metric), (m) => ({ metricId: m.id })).map((m, i) => keepKeysApart(input.metrics[i]!, m, raws.map(heldPattern))),
       manualSteps: each(input.manualSteps, maskStep, (s) => ({ stepId: s.id })),
     },
     repairs,

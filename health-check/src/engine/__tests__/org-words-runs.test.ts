@@ -1,4 +1,5 @@
 import { describe, test } from "node:test";
+import { strictFromFolder } from "../../testing/strict-folder.ts";
 import assert from "node:assert/strict";
 import { checkedDigest } from "../../digest/checked.ts";
 import { SALES_CLOUD_MODULES } from "../../domains/index.ts";
@@ -32,7 +33,7 @@ type Org = "renamed" | "plain";
 async function check(org: Org) {
   const run = await runHealthCheck({ provider: syntheticProvider, calibration, modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: org === "renamed" ? new Renamed() : new Simulator(), connectedUser: CONNECTED_USER, log: () => {}, reviewMode: "automatic" });
   const { input, pseudonyms } = loadRun(run.dir);
-  const c = checkedDigest({ input, pseudonyms, inventory: null, madeAt: "2026-11-25T09:00:00.000Z" });
+  const c = checkedDigest({ input, pseudonyms, inventory: null, madeAt: "2026-11-25T09:00:00.000Z", ...strictFromFolder(run.dir) });
   // What the run's marks and its check come to, without its id or folder.
   return JSON.stringify({
     findings: input.findings.map((f) => [f.ruleId, f.status, f.title, f.summary, f.notMeasurableReason, f.orgWords ?? null]),

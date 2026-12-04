@@ -17,6 +17,7 @@ import { RUN, runSql, BUDGET_FLAG_SQL, FAILURE_FLAG_SQL, FLAG_CONFLICT, HELD_REA
 import { checkSections, decideRelease, SCORE_MOVE_POINTS, unmeasuredRules, type HoldReason } from "../release.ts";
 import { progressOf, RunClosedError, type RunOutputRecord, type RunOverall } from "../types.ts";
 import { consoleRun, RUN_ID, runInput } from "./helpers.ts";
+import { strictFromFolder } from "../../testing/strict-folder.ts";
 
 // How an automatic run is released or held, check by check (DECISIONS.md 693),
 // over the synthetic org as an automatic run reads it.
@@ -25,7 +26,11 @@ const calibration = await automaticSyntheticCalibration();
 const made = await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() });
 const loaded = loadRun(made.dir);
 const NOW = "2026-11-24T09:00:00.000Z";
-const checked = (input: ReportInput = loaded.input): CheckedDigest => checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: NOW });
+// The folder's named values and not-figures, as the worker gives the strict trace (DECISIONS.md 909).
+const folder = strictFromFolder(made.dir);
+const checked = (input: ReportInput = loaded.input): CheckedDigest => checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: NOW, ...folder });
+/** A strict trace that finds nothing: the loose check alone, as it decided before decision 909. */
+const looseOnly = { strict: () => ({ version: 1 as const, checked: 0, untraced: 0, byKind: {}, figures: [] }) };
 const sectionsOf = (): ReportSection[] => {
   const report = buildReport(loaded.input);
   checkSections(report, loaded.pseudonyms);
@@ -57,14 +62,18 @@ describe("rule 10 on the digest: figures trace, an untraceable detail is withhel
     report.dataset = { ...report.dataset, figures: report.dataset.figures.filter((f) => f.value !== PLANTED) };
     return report;
   };
-  const checkedWithout = (input: ReportInput): CheckedDigest => checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: NOW, build: withoutPlanted });
+  const checkedWithout = (input: ReportInput, more: Partial<Parameters<typeof checkedDigest>[0]> = {}): CheckedDigest => checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: NOW, build: withoutPlanted, ...folder, ...more });
 
-  test("a figure the data doesn't hold is withheld where the data writes it, and the digest still traces, its sentence still marked", () => {
+  test("a figure the data doesn't hold is withheld where the data writes it, its sentence still marked; the strict trace holds it (909)", () => {
+    // Before 909: released, { held: null, masks: 1, unmatched: 0, unmarked: 0 }. The loose check still masks it, and the
+    // strict trace, which can't trace it to the finding's own values either, now holds the check.
     const c = checkedWithout(planting(1));
-    assert.deepEqual({ held: c.held, masks: c.masks, unmatched: c.unmatched, unmarked: c.unmarked }, { held: null, masks: 1, unmatched: 0, unmarked: 0 });
+    assert.deepEqual({ held: c.held, masks: c.masks, unmatched: c.unmatched, unmarked: c.unmarked, strict: c.strict, strictFailed: c.strictFailed }, { held: "digest_held", masks: 1, unmatched: 0, unmarked: 0, strict: 1, strictFailed: 0 });
     const text = JSON.stringify(c.digest);
     assert.ok(!text.includes(String(PLANTED)));
     assert.ok(text.includes(`It took ${MASK} steps.`));
+    // The loose check alone releases it, as before.
+    assert.equal(checkedWithout(planting(1), looseOnly).held, null);
   });
 
   test(`more than ${HELD_FOR_US_MASKS} masks is held for us: digest_held`, () => {
@@ -72,9 +81,11 @@ describe("rule 10 on the digest: figures trace, an untraceable detail is withhel
     assert.equal(c.masks, HELD_FOR_US_MASKS + 1);
     assert.equal(c.held, "digest_held");
     const d = decideRelease({ ...base, checked: c });
-    assert.deepEqual(d.kind === "hold" && [d.reason, d.counts], ["digest_held", { masks: HELD_FOR_US_MASKS + 1, ceiling: HELD_FOR_US_MASKS, unmatched: 0, unmarked: 0 }]);
-    // Exactly the ceiling is not past it.
-    assert.equal(checkedWithout(planting(HELD_FOR_US_MASKS)).held, null);
+    // Before 909 the counts had no strict and strictFailed.
+    assert.deepEqual(d.kind === "hold" && [d.reason, d.counts], ["digest_held", { masks: HELD_FOR_US_MASKS + 1, ceiling: HELD_FOR_US_MASKS, unmatched: 0, unmarked: 0, strict: HELD_FOR_US_MASKS + 1, strictFailed: 0 }]);
+    // The loose check's ceiling still holds on its own: past it held, exactly it not.
+    assert.equal(checkedWithout(planting(HELD_FOR_US_MASKS + 1), looseOnly).held, "digest_held");
+    assert.equal(checkedWithout(planting(HELD_FOR_US_MASKS), looseOnly).held, null);
   });
 
   test("a figure no mask can reach is held: digest_held", () => {
@@ -112,7 +123,7 @@ describe("rule 10 on the digest: figures trace, an untraceable detail is withhel
 
   test("no digest at all is held: no_digest", () => {
     const c = checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: NOW, build: () => { throw new Error("no report"); } });
-    assert.deepEqual(c, { digest: null, masks: 0, unmatched: 0, unmarked: 0, held: "no_digest", readinessWithheld: 0 });
+    assert.deepEqual(c, { digest: null, masks: 0, unmatched: 0, unmarked: 0, held: "no_digest", readinessWithheld: 0, strict: 0, strictFailed: 0 });
     const d = decideRelease({ ...base, checked: c });
     assert.equal(d.kind === "hold" && d.reason, "no_digest");
   });

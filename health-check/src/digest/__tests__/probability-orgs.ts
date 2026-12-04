@@ -4,7 +4,7 @@ import { PROBABILITY_FIELD } from "../../extract/opportunities.ts";
 import type { Sourced } from "../../extract/types.ts";
 import { historicPipelineModule } from "../../domains/historic-pipeline/index.ts";
 import { PROBABILITY_RULE } from "../../domains/historic-pipeline/probability/index.ts";
-import type { NamedValues } from "../../engine/named.ts";
+import type { NamedValues, NotFigures } from "../../engine/named.ts";
 import type { Calibration, Finding } from "../../schemas/index.ts";
 import { analyseExtracts, clone, loadExtracts, runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers, loadCalibration } from "../../testing/replay.ts";
@@ -85,6 +85,16 @@ export function probabilityFinding(specs: Spec[], options: Options = {}): Findin
   return probabilityAnalysis(specs, options).finding;
 }
 
+/**
+ * What the analyses made here named for their probability finding, and where its number words claim nothing, by finding id: the latest of each
+ * (DECISIONS.md 768, 773). A test that puts one of these findings in a run's place gives them to the strict trace with
+ * the run folder's own, as the worker gives a run's, since the trace now holds a check (909).
+ */
+const madeHere: { named: Record<string, NamedValues[string]>; notFigures: Record<string, NotFigures[string]> } = { named: {}, notFigures: {} };
+export function strictMadeHere(): { named: NamedValues; notFigures: NotFigures } {
+  return { named: { ...madeHere.named }, notFigures: { ...madeHere.notFigures } };
+}
+
 /** The same, with the values its analysis named for the strict check (DECISIONS.md 768). */
 export function probabilityAnalysis(specs: Spec[], options: Options = {}): { finding: Finding; named: NamedValues } {
   const r = options.rename;
@@ -95,5 +105,9 @@ export function probabilityAnalysis(specs: Spec[], options: Options = {}): { fin
   const output = analyseExtracts(extractsOf(renamed, options), { calibration, modules: [historicPipelineModule] });
   const ours = output.insights.filter((f) => f.ruleId === PROBABILITY_RULE);
   assert.equal(ours.length, 1);
+  // The probability finding's alone: the rest of this small org's analysis has nothing to do with the run it is put in.
+  const id = ours[0]!.id;
+  if (output.named?.[id]) madeHere.named[id] = output.named[id]!;
+  if (output.notFigures?.[id]) madeHere.notFigures[id] = output.notFigures[id]!;
   return { finding: ours[0]!, named: output.named ?? {} };
 }

@@ -8,7 +8,6 @@ import { rewordFinding } from "../../engine/automatic-words.ts";
 import { NAMED_VALUES_FILE, NOT_FIGURES_FILE } from "../../engine/named.ts";
 import { textSha256 } from "../../engine/org-words.ts";
 import { buildReport, type BuiltReport, type ReportInput } from "../../narrative/sections.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { MASK } from "../../render/repair.ts";
 import { DIGEST_KEYS, PROBABILITY_NOT_STATED, type RunDigest } from "../../schemas/digest.ts";
 import type { Finding } from "../../schemas/index.ts";
@@ -18,7 +17,8 @@ import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/au
 import { checkSections, decideRelease } from "../../worker/release.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { deals, EARLY, openDeals, probabilityAnalysis, probabilityFinding, real, small, USUAL, type Options, type Spec } from "./probability-orgs.ts";
+import { deals, EARLY, openDeals, probabilityAnalysis, probabilityFinding, real, strictMadeHere, small, USUAL, type Options, type Spec } from "./probability-orgs.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // The digest's probability block (DECISIONS.md 845): the rule's one finding
 // (706) cut into a sentence per stage, served only on a check made by code, and
@@ -30,8 +30,8 @@ import { deals, EARLY, openDeals, probabilityAnalysis, probabilityFinding, real,
 
 const MADE_AT = "2026-12-02T09:00:00.000Z";
 const automaticDir = (await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() })).dir;
-const automatic = loadRun(automaticDir);
-const consultant = loadRun((await runFromRecording({ answers: loadAnswers() })).dir);
+const automatic = loadWithStrict(automaticDir);
+const consultant = loadWithStrict((await runFromRecording({ answers: loadAnswers() })).dir);
 type Loaded = typeof automatic;
 
 const [A, , , D] = USUAL as [string, string, string, string];
@@ -41,7 +41,21 @@ const SET = { Prospecting: 66, Discovery: 66, Proposal: 66, Negotiation: 90 };
 const withOurs = (f: Finding | null, l: Loaded = automatic): ReportInput => ({ ...l.input, findings: [...l.input.findings.filter((x) => x.ruleId !== PROBABILITY_RULE), ...(f ? [f] : [])] });
 const noBlock = (i: ReportInput): BuiltReport => ({ ...buildReport(i), probabilityInsights: undefined });
 const check = (input: ReportInput, l: Loaded = automatic, build?: (i: ReportInput) => BuiltReport): CheckedDigest =>
-  checkedDigest({ input, pseudonyms: l.pseudonyms, inventory: null, madeAt: MADE_AT, ...(build ? { build } : {}) });
+  checkedDigest({ input, pseudonyms: l.pseudonyms, inventory: null, madeAt: MADE_AT, ...(build ? { build } : {}), ...strictOf(l, input) });
+
+/**
+ * What the worker would give the strict trace (909): the run folder's named values and not-figures, and for a finding
+ * made here in place of the run's own, the values its analysis named. The run's own finding keeps the folder's.
+ */
+const strictOf = (l: Loaded, input: ReportInput = l.input) => {
+  const here = strictMadeHere();
+  const own = new Map(l.input.findings.map((f) => [f.id, f.summary]));
+  const madeHere = input.findings.filter((f) => f.ruleId === PROBABILITY_RULE && own.get(f.id) !== f.summary && here.named[f.id]).map((f) => f.id);
+  return {
+    named: { ...l.strict.named, ...Object.fromEntries(madeHere.map((id) => [id, here.named[id]!])) },
+    notFigures: { ...l.strict.notFigures, ...Object.fromEntries(madeHere.filter((id) => here.notFigures[id]).map((id) => [id, here.notFigures[id]!])) },
+  };
+};
 
 /** The counts a hold is decided on, the hold, and the digest apart from `probability`: the same with the block as without it. */
 function assertSameAsWithout(c: CheckedDigest, w: CheckedDigest, what: string): void {
@@ -406,15 +420,15 @@ describe("a failure in the block never takes the digest down (DECISIONS.md 849)"
   ];
   for (const [what, breakIt] of broken) {
     test(`a block made that breaks its schema, ${what}: left out before the guard`, (t) => {
-      leftOut(t, "parse", () => checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, probabilitySteps: steps((r) => breakIt(digestProbability(r)!) as ReturnType<typeof digestProbability>) }));
+      leftOut(t, "parse", () => checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, ...strictOf(automatic, input), probabilitySteps: steps((r) => breakIt(digestProbability(r)!) as ReturnType<typeof digestProbability>), ...automatic.strict }));
     });
     test(`a block marked that breaks its schema, ${what}: left out after the guard`, (t) => {
-      leftOut(t, "parse", () => checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, probabilitySteps: steps(PROBABILITY_STEPS.made, (after, r) => breakIt(probabilityWords(after, r)) as ReturnType<typeof probabilityWords>) }));
+      leftOut(t, "parse", () => checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, ...strictOf(automatic, input), probabilitySteps: steps(PROBABILITY_STEPS.made, (after, r) => breakIt(probabilityWords(after, r)) as ReturnType<typeof probabilityWords>), ...automatic.strict }));
     });
   }
 
   test("a throw in the words step: left out", (t) => {
-    leftOut(t, "words", () => checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, probabilitySteps: steps(PROBABILITY_STEPS.made, () => { throw new TypeError("words"); }) }));
+    leftOut(t, "words", () => checkedDigest({ input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, ...strictOf(automatic, input), probabilitySteps: steps(PROBABILITY_STEPS.made, () => { throw new TypeError("words"); }) }));
   });
 
   test("the synthetic org's own automatic run, its block made in full: released with it, no line logged", (t) => {
@@ -493,7 +507,7 @@ describe("what vouches for the numbers, said plainly (DECISIONS.md 849)", () => 
         const { finding, named } = probabilityAnalysis(specs);
         const f = words === "automatic" ? rewordFinding(finding) : finding;
         assert.equal(f.notMeasurableReason, reason, "an automatic run stores it unchanged");
-        const c = checkedDigest({ input: withOurs(f), pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, named: { ...read(NAMED_VALUES_FILE), ...named }, notFigures: read(NOT_FIGURES_FILE) });
+        const c = checkedDigest({ input: withOurs(f), pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, named: { ...read(NAMED_VALUES_FILE), [f.id]: named[f.id] ?? {} }, notFigures: read(NOT_FIGURES_FILE) });
         assert.deepEqual([c.digest!.probability!.notStated!.kind, c.digest!.probability!.notStated!.reason, c.digest!.probability!.notStated!.unlock], ["history_too_recent", reason, unlock]);
         assert.deepEqual({ held: c.held, unmarked: c.unmarked, unmatched: c.unmatched, withheld: c.probabilityWithheld }, { held: null, unmarked: 0, unmatched: 0, withheld: 0 }, words);
         assert.ok(c.strictShadow?.ok);
@@ -507,15 +521,14 @@ describe("what vouches for the numbers, said plainly (DECISIONS.md 849)", () => 
     }
   });
 
-  test("the strict shadow of the synthetic org's run, with its named values: this rule's only untraced figures are the period's two dates", () => {
+  test("the strict trace of the synthetic org's run, with its named values: nothing of this rule's is untraced, the period's two dates named (909)", () => {
     const read = (file: string) => (existsSync(join(automaticDir, file)) ? JSON.parse(readFileSync(join(automaticDir, file), "utf8")) : {});
     const c = checkedDigest({ input: automatic.input, pseudonyms: automatic.pseudonyms, inventory: null, madeAt: MADE_AT, named: read(NAMED_VALUES_FILE), notFigures: read(NOT_FIGURES_FILE) });
     assert.ok(c.strictShadow?.ok);
     const ours = c.strictShadow.ok ? c.strictShadow.shadow.figures.filter((x) => x.ruleId === PROBABILITY_RULE) : [];
-    assert.deepEqual(ours, [
-      { ruleId: PROBABILITY_RULE, kind: "other", figure: "5 November 2024" },
-      { ruleId: PROBABILITY_RULE, kind: "other", figure: "17 September 2026" },
-    ]);
+    // Before 909 the period's two dates were this rule's only untraced figures: "5 November 2024" and "17 September 2026", kind other.
+    assert.deepEqual(ours, []);
+    assert.equal(c.held, null);
   });
 });
 

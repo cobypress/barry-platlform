@@ -10,6 +10,7 @@ import { readOrgCurrency } from "../../connect/org-currency.ts";
 import { readOrgStages, type OrgStage } from "../../connect/org-stages.ts";
 import { ALL_MODULES, SALES_CLOUD_MODULES } from "../../domains/index.ts";
 import type { DomainModule } from "../../domains/types.ts";
+import { said } from "../../engine/org-words.ts";
 import type { Transport, TransportRequest, TransportResponse } from "../../salesforce/transport.ts";
 import { ApiBudget } from "../../salesforce/budget.ts";
 import { SalesforceClient } from "../../salesforce/client.ts";
@@ -101,7 +102,7 @@ describe("hc run --automatic gives what the worker gives, on the same simulated 
     assert.deepEqual(both, counts);
   });
 
-  test("the result file holds what was printed, and the strict shadow's counts", () => {
+  test("the result file holds what was printed, and the strict trace's counts", () => {
     if (cli.kind !== "decided") return assert.fail(cli.kind);
     const file = JSON.parse(readFileSync(join(cli.dir, AUTOMATIC_RESULT_FILE), "utf8")) as { decision: string; strictShadow: unknown; sections: unknown[] };
     assert.equal(file.decision, cli.decision);
@@ -109,7 +110,10 @@ describe("hc run --automatic gives what the worker gives, on the same simulated 
     assert.ok(cli.strictShadow && "checked" in cli.strictShadow, "the shadow was worked out");
     const printed = automaticLines(cli);
     assert.match(printed[0]!, cli.decision === "release" ? /released/ : /held/);
-    assert.ok(printed.some((l) => l.startsWith("Strict shadow: would mask ")));
+    // Before 909: "Strict shadow: would mask N of M figures (...); current check masks N; would hold: yes|no."
+    assert.ok(printed.some((l) => /^Strict trace: \d+ of \d+ figures untraced(?: \(.*\))?; held: (?:yes|no)\.$/.test(l)), printed.join("\n"));
+    const line = printed.find((l) => l.startsWith("Strict trace: "))!;
+    assert.ok(line.startsWith("Strict trace: 0 of " + (cli.strictShadow as { checked: number }).checked + " figures untraced (") && line.endsWith("); held: no."), line);
     assert.ok(cli.calls.calibration > 0 && cli.calls.run > 0);
   });
 
@@ -267,6 +271,50 @@ const SERVER_FAULT: TransportResponse = {
 };
 const soapDown = (inner: Transport): Transport => ({ send: async (r: TransportRequest) => (r.headers?.SOAPAction ? SERVER_FAULT : inner.send(r)) });
 
+/** A module whose one rule says a figure it computed nowhere: the loose check masks it, the strict trace can't trace it (909). */
+const STRICT_PROBE: DomainModule = {
+  id: "strict_probe",
+  cloud: "sales",
+  label: "Strict probe",
+  extractors: [],
+  rules: [
+    {
+      id: "cfg.strict-probe",
+      version: 1,
+      domain: "configuration",
+      title: "A strict probe",
+      evaluate: (ctx) => ({
+        outcome: "issue",
+        title: said`A strict probe`,
+        summary: said`We counted 4,321 widgets.`,
+        recommendation: said`Look at the probe.`,
+        recommendationType: "investigate",
+        severity: "high",
+        confidence: "high",
+        evidence: [ctx.ev({ kind: "metadata", path: "flows/*.flow" })],
+        value: { kind: "not_sized", reason: said`A probe.` },
+        effort: { size: "S" },
+        owner: "Admin",
+        segmentsChecked: [{ dimension: "probe", segments: 1 }],
+      }),
+    },
+  ],
+  metrics: [],
+};
+
+describe("a figure only the strict trace can't trace: the command prints held (DECISIONS.md 909)", async () => {
+  const cli = await runAutomatic(cliOptions(new Simulator(), { modules: [...automaticModules({}), STRICT_PROBE] }));
+  test("the line counts it under summary and says held: yes; digest_held carries strict 1", () => {
+    if (cli.kind !== "decided") return assert.fail(cli.kind);
+    const printed = automaticLines(cli).join("\n");
+    assert.match(printed, /^Strict trace: 1 of \d+ figures untraced \(.*\bsummary 1 of \d+.*\); held: yes\.$/m, printed);
+    assert.equal(cli.decision, "hold");
+    const held = [{ kind: cli.held!.reason, counts: cli.held!.counts }, ...cli.held!.also].find((f) => f.kind === "digest_held");
+    assert.ok(held, printed);
+    assert.deepEqual([held.counts.strict, held.counts.strictFailed], [1, 0]);
+  });
+});
+
 describe("a held run: the command holds it as the worker does (DECISIONS.md 874)", async () => {
   const calibration = await connectJobCalibration();
   const out = tempDir();
@@ -299,6 +347,13 @@ describe("a held run: the command holds it as the worker does (DECISIONS.md 874)
     assert.ok(failed.length > 0);
     assert.ok(failed.some((s) => [...s.unmatched!.stored, ...s.unmatched!.printed.map((u) => u.raw)].some((raw) => raw.includes("1.234.567"))), JSON.stringify(failed));
     assert.match(printed, /unmatched as (stored|printed): 1\.234\.567/);
+  });
+
+  test("the planted title's figure is one the check can't read, so the strict trace counts none: the line says the strict trace didn't hold it (909)", () => {
+    if (cli.kind !== "decided") return assert.fail(cli.kind);
+    assert.match(printed, /^Strict trace: 0 of \d+ figures untraced \(.*\); held: no\.$/m);
+    // The title is never masked (909): it is in the served digest as written, and the loose check holds it as unmatched.
+    assert.ok(readFileSync(join(cli.dir, AUTOMATIC_DIGEST_FILE), "utf8").includes("1.234.567"));
   });
 
   test("the strict shadow is the worker's, its figures and its record", () => {

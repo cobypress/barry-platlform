@@ -6,12 +6,12 @@ import { checkedDigest } from "../../digest/checked.ts";
 import { CURRENCY_NOT_NAMED, currencyStanding, NO_CURRENCY } from "../../engine/currency.ts";
 import { buildReport } from "../../narrative/sections.ts";
 import { fullReportHtml } from "../../render/full-report.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { Calibration } from "../../schemas/calibration.ts";
 import { AutomaticReplay, stagesOf } from "../../testing/automatic.ts";
 import { runFromRecording } from "../../testing/harness.ts";
 import { HOURS_IN_POUNDS, valueCurrency } from "../../value/model.ts";
 import { calibrationFromRow, calibrationRow } from "../postgres-store.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // A single-currency org's currency as its settings name it through the Connect
 // REST API (DECISIONS.md 740): "connect_api". It prints exactly as a currency
@@ -90,12 +90,12 @@ describe("a run made with the settings' currency (synthetic org)", async () => {
     assert.ok(b.ok);
     return b.calibration;
   };
-  const run = async (calibration: Calibration) => loadRun((await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
+  const run = async (calibration: Calibration) => loadWithStrict((await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() })).dir);
   const settings = await run(calibrate({ kind: "settings", code: "EUR" }));
   const read = await run(calibrate("EUR"));
   const plain = await run(calibrate({ kind: "single", suggested: null }));
   const MADE = "2026-11-25T09:00:00.000Z";
-  const digest = (r: typeof read) => checkedDigest({ input: r.input, pseudonyms: r.pseudonyms, inventory: null, madeAt: MADE });
+  const digest = (r: typeof read) => checkedDigest({ input: r.input, pseudonyms: r.pseudonyms, inventory: null, madeAt: MADE, ...r.strict });
 
   test("byte for byte the run of an org whose own code was read: findings, metrics, digest, report", () => {
     assert.deepEqual(settings.input.findings, read.input.findings);

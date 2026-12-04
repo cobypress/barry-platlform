@@ -5,16 +5,17 @@ import { scoreDomains } from "../../domains/scoring.ts";
 import { SALES_CLOUD_MODULES } from "../../domains/index.ts";
 import { runHealthCheck } from "../../engine/run.ts";
 import { buildReport, type ReportInput } from "../../narrative/sections.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { fieldsNotInOrg, refusalSentence, type RefusalKind } from "../../salesforce/refusal-words.ts";
 import type { RunDigest } from "../../schemas/digest.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { analyseExtracts, clone, loadExtracts, runFromRecording, tempDir } from "../../testing/harness.ts";
 import { syntheticProvider } from "../../testing/replay.ts";
 import { Simulator, type SimulatorOptions } from "../../testing/simulator.ts";
-import type { Transport, TransportRequest, TransportResponse } from "../../salesforce/transport.ts";
+import type { Transport } from "../../salesforce/transport.ts";
+import { ManyRules } from "../../testing/many-rules.ts";
 import { MAX_ITEM_READS } from "../../extract/metadata-tooling.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
+import { loadWithStrict, strictOfAnalysis } from "../../testing/strict-folder.ts";
 
 // The branches a real org reaches and the synthetic org doesn't (DECISIONS.md
 // 743), driven through the real analysis, digest build and check of an
@@ -31,14 +32,14 @@ import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 const MADE_AT = "2026-11-25T09:00:00.000Z";
 const calibration = await automaticSyntheticCalibration();
 const made = await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay() });
-const loaded = loadRun(made.dir);
+const loaded = loadWithStrict(made.dir);
 const extracts = loadExtracts(made.dir);
 
 /** The automatic run's digest check over these extracts, as the worker makes it. */
 function checked(changed: Map<string, unknown>, cal = calibration): CheckedDigest {
   const analysis = analyseExtracts(changed, { calibration: cal, markPeriods: true });
   const input: ReportInput = { ...loaded.input, calibration: cal, findings: analysis.findings, metrics: analysis.metrics, scores: scoreDomains(loaded.input.run.modules, analysis.findings, loaded.input.run.ruleSetVersion) };
-  return checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT });
+  return checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT, ...strictOfAnalysis(analysis) });
 }
 
 /** What a failure names: every text served unmarked, by path. */
@@ -110,8 +111,8 @@ describe("every sample too thin, on an automatic run (DECISIONS.md 743)", () => 
     for (const [cal, changed] of [[thin, extracts], [calibration, new Map([...extracts].map(([id, v]) => [id, unreadable(v, REASONS[0]!)]))]] as const) {
       const analysis = analyseExtracts(changed, { calibration: cal, markPeriods: true });
       const input: ReportInput = { ...loaded.input, calibration: cal, findings: analysis.findings, metrics: analysis.metrics, scores: scoreDomains(loaded.input.run.modules, analysis.findings, loaded.input.run.ruleSetVersion) };
-      const withBlock = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT });
-      const without = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT, build: (i) => ({ ...buildReport(i), readiness: undefined }) as unknown as ReturnType<typeof buildReport> });
+      const withBlock = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT, ...strictOfAnalysis(analysis) });
+      const without = checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT, build: (i) => ({ ...buildReport(i), readiness: undefined }) as unknown as ReturnType<typeof buildReport>, ...strictOfAnalysis(analysis) });
       assert.ok(withBlock.digest?.readiness);
       const counts = (c: CheckedDigest) => ({ held: c.held, unmarked: c.unmarked, unmatched: c.unmatched, masks: c.masks });
       assert.deepEqual(counts(withBlock), counts(without));
@@ -164,37 +165,21 @@ describe("the org's own words, hostile, on an automatic run (DECISIONS.md 743)",
   });
 });
 
-/** The simulator, with this many more Workflow Rules listed than it holds: as an org past the item reads' limit. */
-class ManyRules implements Transport {
-  readonly #inner: Simulator;
-  readonly #extra: number;
-  constructor(options: SimulatorOptions, extra: number) {
-    this.#inner = new Simulator(options);
-    this.#extra = extra;
-  }
-  async send(request: TransportRequest): Promise<TransportResponse> {
-    const r = await this.#inner.send(request);
-    if (!/FROM\+WorkflowRule(?!\+WHERE)/.test(request.url) && !/FROM WorkflowRule(?! WHERE)/.test(decodeURIComponent(request.url).replace(/\+/g, " "))) return r;
-    const body = JSON.parse(r.text) as { totalSize: number; records: unknown[] };
-    for (let i = 0; i < this.#extra; i++) body.records.push({ attributes: { type: "WorkflowRule" }, Id: `01Q${String(i).padStart(15, "0")}`, Name: `Rule_${i}`, TableEnumOrId: "Account", NamespacePrefix: null });
-    body.totalSize = body.records.length;
-    return { status: r.status, header: (name) => r.header(name), text: JSON.stringify(body) };
-  }
-}
-
 describe("Workflow Rules unread on the Tooling route, end to end (DECISIONS.md 743)", () => {
   // The Tooling route is the one a read-only or Professional Edition connection takes; both of its ways to leave
   // Workflow Rules unread are driven through the real reads, never an `unread` put in by hand.
   const automatic = async (transport: Transport) => {
     const run = await runHealthCheck({ provider: syntheticProvider, calibration, modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport, connectedUser: CONNECTED_USER, log: () => {}, reviewMode: "automatic" });
-    const { input, pseudonyms } = loadRun(run.dir);
-    return checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT });
+    const { input, pseudonyms, strict } = loadWithStrict(run.dir);
+    return checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT, ...strict });
   };
   const served = (c: CheckedDigest, words: RegExp) => digestTextsAt(c.digest!).filter((t) => words.test(t.text));
 
-  test("more Workflow Rules and flows than we read one at a time: said, and released", async () => {
+  test("more Workflow Rules and flows than we read one at a time: said, released, and traced whole by the strict trace (909)", async () => {
     const c = await automatic(new ManyRules({ readOnly: true }, MAX_ITEM_READS + 1));
-    released(c, "too many rules");
+    // The read's sentence is made when the step reads, outside any rule: its counts are named there, and "one" set aside.
+    released(c, "many rules");
+    assert.deepEqual({ strict: c.strict, strictFailed: c.strictFailed }, { strict: 0, strictFailed: 0 });
     assert.ok(served(c, /Workflow Rules and \d+ flows, more than the \d+ we read one at a time/).length > 0);
   });
 
@@ -221,8 +206,8 @@ describe("the connections a customer brings, end to end on the simulator (DECISI
   for (const [name, options] of VARIANTS) {
     test(`${name}: released, nothing unmarked or withheld`, async () => {
       const run = await runHealthCheck({ provider: syntheticProvider, calibration, modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: new Simulator(options), connectedUser: CONNECTED_USER, log: () => {}, reviewMode: "automatic" });
-      const { input, pseudonyms } = loadRun(run.dir);
-      released(checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT }), name);
+      const { input, pseudonyms, strict } = loadWithStrict(run.dir);
+      released(checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT, ...strict }), name);
     });
   }
 });

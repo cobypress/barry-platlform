@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { checkedDigest, digestTextsAt, marksOf, type CheckedDigest } from "../checked.ts";
 import { SALES_CLOUD_MODULES } from "../../domains/index.ts";
 import { runHealthCheck } from "../../engine/run.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { buildReport } from "../../narrative/sections.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { tempDir } from "../../testing/harness.ts";
@@ -14,6 +13,7 @@ import { syntheticProvider } from "../../testing/replay.ts";
 import { Simulator, type SimulatorOptions } from "../../testing/simulator.ts";
 import type { Transport } from "../../salesforce/transport.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // An automatic run with the lead journey (DECISIONS.md 770; the engine since 781),
 // end to end through the real reads, analysis and digest check: released with
@@ -24,8 +24,8 @@ const MADE_AT = "2026-11-26T09:00:00.000Z";
 const calibration = await automaticSyntheticCalibration();
 const automatic = async (transport: Transport) => {
   const run = await runHealthCheck({ provider: syntheticProvider, calibration, modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport, connectedUser: CONNECTED_USER, log: () => {}, reviewMode: "automatic" });
-  const { input, pseudonyms } = loadRun(run.dir);
-  return { dir: run.dir, input, checked: checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT }) };
+  const { input, pseudonyms, strict } = loadWithStrict(run.dir);
+  return { dir: run.dir, input, checked: checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT, ...strict }) };
 };
 /**
  * Released, nothing unmarked or unmatched, and no detail withheld but what the lead journey's absence withheld too:

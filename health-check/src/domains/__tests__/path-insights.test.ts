@@ -1,4 +1,5 @@
 import { describe, test } from "node:test";
+import { strictFromFolder } from "../../testing/strict-folder.ts";
 import assert from "node:assert/strict";
 import type { HistoryRow, OpportunityExtract, OpportunityRow } from "../../extract/opportunities.ts";
 import { notMeasurableKind } from "../../engine/not-measurable.ts";
@@ -686,9 +687,10 @@ function digestsOf(runDir: string): [string, string] {
   const without = { ...loaded.input, findings: loaded.input.findings.filter((f) => f.ruleId !== RULE), metrics: loaded.input.metrics.filter((m) => m.id !== PATH_VARIANTS) };
   // Apart from the digest's own paths block (DECISIONS.md 758), which serves the raised insights alone.
   // And apart from the strict shadow (DECISIONS.md 768), which counts the paths block's figures too and is never served.
-  const { digest, pathsWithheld: _w, strictShadow: _s, ...counts } = checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt });
+  const folder = strictFromFolder(runDir);
+  const { digest, pathsWithheld: _w, strictShadow: _s, ...counts } = checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt, ...folder });
   const { paths: _p, ...rest } = digest ?? {};
-  const { strictShadow: _t, ...plain } = checkedDigest({ input: without, pseudonyms: loaded.pseudonyms, inventory: null, madeAt });
+  const { strictShadow: _t, ...plain } = checkedDigest({ input: without, pseudonyms: loaded.pseudonyms, inventory: null, madeAt, ...folder });
   return [JSON.stringify({ digest: digest ? rest : null, ...counts }), JSON.stringify(plain)];
 }
 
@@ -713,7 +715,7 @@ describe("the synthetic org keeps the insights in its files and serves none of t
 
   test("the automatic run's checked digest is not held", () => {
     const loaded = loadRun(automatic.dir);
-    const c = checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: "2026-11-24T09:00:00.000Z" });
+    const c = checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: "2026-11-24T09:00:00.000Z", ...strictFromFolder(automatic.dir) });
     assert.equal(c.held, null);
   });
 });

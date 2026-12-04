@@ -8,7 +8,6 @@ import { compareWithBaseline, progressFigures, stricterHeading, stricterNote, ty
 import { buildDigest } from "../../digest/build.ts";
 import { checkedDigest } from "../../digest/checked.ts";
 import { buildReport, type BuiltReport } from "../../narrative/sections.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { progressPage } from "../../render/progress.ts";
 import { renderContext } from "../../render/html.ts";
 import { executiveHtml } from "../../render/executive.ts";
@@ -26,6 +25,7 @@ import { Simulator } from "../../testing/simulator.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 import { withDeclared } from "../../testing/tightened.ts";
 import type { Finding } from "../../schemas/index.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // Rule versions that tightened a rule (DECISIONS.md 754), the mirror of 732. The one
 // rule tightened, cur.stuck-in-stage 3 (777), no longer runs (781), so every test here
@@ -64,12 +64,12 @@ function plant(recorded: string, earlier: (f: Finding) => Finding | null, now: (
 }
 /** The rule passed under version 1 in the earlier run, its reading unchanged. */
 const passedAtV1 = (f: Finding): Finding => (f.ruleId === RULE ? { ...f, status: "passed", ruleVersion: 1 } : f);
-const report = (dir: string): { built: BuiltReport; loaded: ReturnType<typeof loadRun> } => {
-  const loaded = loadRun(dir);
+const report = (dir: string): { built: BuiltReport; loaded: ReturnType<typeof loadWithStrict> } => {
+  const loaded = loadWithStrict(dir);
   return { built: buildReport(loaded.input), loaded };
 };
 const rawNotes = (r: BuiltReport): string => JSON.stringify(r.outputs.raw_notes.versions);
-const deck = (r: BuiltReport, loaded: ReturnType<typeof loadRun>): string => progressPage(renderContext(loaded.pseudonyms, r.input.calibration.currency, false), r);
+const deck = (r: BuiltReport, loaded: ReturnType<typeof loadWithStrict>): string => progressPage(renderContext(loaded.pseudonyms, r.input.calibration.currency, false), r);
 
 const consultant = (await runFromRecording({ answers: loadAnswers() })).dir;
 
@@ -342,7 +342,7 @@ describe("a pulse, and an automatic customer's gated pulse (decisions 746, 754)"
     await withDeclared(tightened(judged()), () => {
       const { built, loaded } = report(dir);
       assert.deepEqual(where(built.progress!), ["stricter"]);
-      const checked = checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: built.input.run.asOf });
+      const checked = checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: built.input.run.asOf, ...loaded.strict });
       assert.equal(checked.held, null, "not held");
       assert.equal(checked.unmatched, 0);
       assert.equal(checked.unmarked, 0);

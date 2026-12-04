@@ -20,7 +20,6 @@ import { buildThemes } from "../../interviews/readings.ts";
 import { checkedDigest } from "../../digest/checked.ts";
 import { buildReport } from "../../narrative/sections.ts";
 import { fullReportHtml, fullReportHtmlAt } from "../../render/full-report.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { plainWords, ukDates } from "../../render/format.ts";
 import { pageDataset } from "../../render/page-dataset.ts";
 import { checkNumbers } from "../../numbercheck/index.ts";
@@ -29,6 +28,7 @@ import { serviceCasesExtractor, type ServiceCases } from "../../extract/service.
 import { ALL_MODULES } from "../index.ts";
 import { loadAnswers } from "../../testing/replay.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // The average beside a duration's median (DECISIONS.md 709): kept as the stat
 // `mean` from five values, shown in brackets after the median only when more
@@ -184,7 +184,7 @@ describe("what people told us: a sales cycle", () => {
 
 // The synthetic org, end to end: the figures it carries and the lines that show them.
 const { dir } = await runFromRecording({ answers: loadAnswers() });
-const loaded = loadRun(dir);
+const loaded = loadWithStrict(dir);
 const report = buildReport(loaded.input);
 const byId = new Map(report.metrics.map((m) => [m.id, m]));
 
@@ -253,8 +253,8 @@ describe("the synthetic org", () => {
   });
   test("an automatic run's digest carries the averages it shows, and is still released", async () => {
     const auto = await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() });
-    const run = loadRun(auto.dir);
-    const checked = checkedDigest({ input: run.input, pseudonyms: run.pseudonyms, inventory: null, madeAt: "2026-10-31T12:00:00.000Z" });
+    const run = loadWithStrict(auto.dir);
+    const checked = checkedDigest({ input: run.input, pseudonyms: run.pseudonyms, inventory: null, madeAt: "2026-10-31T12:00:00.000Z", ...run.strict });
     assert.equal(checked.held, null);
     const shown = Object.fromEntries(checked.digest!.metrics.flatMap((m) => (m.status === "measured" && m.average !== undefined ? [[m.id, [m.value, m.average]]] : [])));
     // The lost deals' cycle is measured on an automatic run since its closed stages are read from their names (781).

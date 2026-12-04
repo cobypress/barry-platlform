@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { namedFor, namedIn, notFiguresIn, withNamedValues, type NotFigures } from "./named.ts";
+import { toolingCountsIn } from "../salesforce/refusal-words.ts";
+import { MAX_ITEM_READS } from "../extract/metadata-tooling.ts";
 import { stagesExtractor } from "../extract/opportunities.ts";
 import { guardPassedOn, marksOfMetric, orgValuesOf, rewordFinding, rewordMetric, rewrittenNotFigures } from "./automatic-words.ts";
 import type { DomainModule } from "../domains/types.ts";
@@ -536,9 +538,8 @@ function analyseWithin(input: AnalysisInput): AnalysisOutput {
   const notFigures: Record<string, NonNullable<ReturnType<typeof notFiguresIn>>> = {};
   for (const m of metrics) {
     const texts = [m.label, m.definition, ...m.assumptions, ...m.exclusions, m.status === "not_measurable" ? m.reason : null];
-    const values = namedIn(texts, builtBy.get(m.id) ?? "");
+    const [values, words] = withToolingCounts(texts, namedIn(texts, builtBy.get(m.id) ?? ""), notFiguresIn(texts, builtBy.get(m.id) ?? ""));
     if (values) namedValues[m.id] = values;
-    const words = notFiguresIn(texts, builtBy.get(m.id) ?? "");
     if (words) notFigures[m.id] = words;
   }
   const ctx: RuleContext = { ...base, metrics };
@@ -563,9 +564,8 @@ function analyseWithin(input: AnalysisInput): AnalysisOutput {
       // And each finding's, from its own texts as made, before any is reworded (DECISIONS.md 768).
       for (const f of made) {
         const texts = [f.title, f.summary, f.recommendation, f.notMeasurableReason, ...(f.value.kind === "not_sized" ? [f.value.reason] : [f.value.period, ...f.value.assumptions])];
-        const values = namedIn(texts, [`rule:${rule.id}`, ...leanedBuilders]);
+        const [values, words] = withToolingCounts(texts, namedIn(texts, [`rule:${rule.id}`, ...leanedBuilders]), notFiguresIn(texts, [`rule:${rule.id}`, ...leanedBuilders]));
         if (values) namedValues[f.id] = values;
-        const words = notFiguresIn(texts, [`rule:${rule.id}`, ...leanedBuilders]);
         if (words) notFigures[f.id] = words;
       }
       findings.push(...made);
@@ -607,3 +607,27 @@ function analyseWithin(input: AnalysisInput): AnalysisOutput {
   }
   return { findings: findings.filter((f) => !INSIGHT_RULES.has(f.ruleId)), insights: findings.filter((f) => INSIGHT_RULES.has(f.ruleId)), metrics: metrics.filter((m) => !INSIGHT_METRICS.has(m.id)), insightMetrics: metrics.filter((m) => INSIGHT_METRICS.has(m.id)), manualSteps: [...raised.values()], records: records.filter((r) => issues.has(r.findingId)), ...forReview, rulesRun, named: namedValues, notFigures };
 }
+
+/**
+ * A finding's or metric's named values and not-figures, with the Tooling read's
+ * "too many" counts taken from its texts (DECISIONS.md 909): the sentence is
+ * made outside any rule, maybe in an earlier process, so its counts come from
+ * the sentence as stored, never from what this process happened to make.
+ */
+function withToolingCounts(
+  texts: ReadonlyArray<string | null | undefined>,
+  values: Record<string, number> | null,
+  words: ReturnType<typeof notFiguresIn>,
+): [Record<string, number> | null, ReturnType<typeof notFiguresIn>] {
+  const tooling = toolingCountsIn(texts, MAX_ITEM_READS);
+  if (!tooling) return [values, words];
+  const merged: Record<string, number> = { ...(values ?? {}) };
+  for (const [name, value] of Object.entries(tooling.values)) {
+    let key = name;
+    for (let i = 2; Object.hasOwn(merged, key) && merged[key] !== value; i++) key = `${name}#${i}`;
+    merged[key] = value;
+  }
+  const held = new Set((words ?? []).map((w) => w.sentence));
+  return [merged, [...(words ?? []), ...tooling.notFigures.filter((w) => !held.has(w.sentence))]];
+}
+

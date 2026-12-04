@@ -12,7 +12,6 @@ import { executiveHtml } from "../../render/executive.ts";
 import { fullReportHtml } from "../../render/full-report.ts";
 import { onePagerHtml } from "../../render/one-pager.ts";
 import { Pseudonymiser } from "../../privacy/pseudonymiser.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { MASK } from "../../render/repair.ts";
 import { DIGEST_KEYS, NAMED_PEOPLE_SENTENCE, type RunDigest } from "../../schemas/digest.ts";
 import type { Finding, Metric } from "../../schemas/index.ts";
@@ -24,6 +23,7 @@ import { loadAnswers, loadCalibration, syntheticProvider } from "../../testing/r
 import { Simulator, type SimulatorOptions } from "../../testing/simulator.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 import { calibration as automaticCalibration, deals, open, orgWith, REWORK, SKIPS, USUAL, type Org, type Spec } from "./paths-orgs.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // The digest's paths block (DECISIONS.md 758): the path insights the engine
 // raised, served for the first time, or why it says none; never the table of
@@ -34,12 +34,12 @@ import { calibration as automaticCalibration, deals, open, orgWith, REWORK, SKIP
 // built through the real analysis (paths-orgs.ts); none is injected.
 
 const MADE_AT = "2026-11-25T09:00:00.000Z";
-type Loaded = { input: ReportInput; pseudonyms: Pseudonymiser };
+type Loaded = { input: ReportInput; pseudonyms: Pseudonymiser; strict?: ReturnType<typeof loadWithStrict>["strict"] };
 
 /** The report as if the run had made no path analysis: what every count, and the digest apart from `paths`, must equal. */
 const noPaths = (i: ReportInput): BuiltReport => ({ ...buildReport(i), pathInsights: undefined });
 const check = (l: Loaded, input = l.input, pseudonyms = l.pseudonyms, build?: (i: ReportInput) => BuiltReport): CheckedDigest =>
-  checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT, ...(build ? { build } : {}) });
+  checkedDigest({ input, pseudonyms, inventory: null, madeAt: MADE_AT, ...(build ? { build } : {}), ...l.strict });
 
 /** The counts a hold is decided on, the hold, and the digest apart from `paths`: the same with the block as without it. */
 function assertSameAsWithout(c: CheckedDigest, w: CheckedDigest, what: string): void {
@@ -108,7 +108,7 @@ describe("what each product's digest carries (DECISIONS.md 758)", async () => {
   for (const [name, options, has] of products) {
     test(`${name}: ${has ? "a paths block" : "none"}, and everything else as without the insights`, async () => {
       const made = await runOn(new Simulator(), options);
-      const l = loadRun(made.dir);
+      const l = loadWithStrict(made.dir);
       const report = buildReport(l.input);
       const d = buildDigest({ report, pseudonyms: l.pseudonyms, inventory: null, madeAt: MADE_AT });
       const without = buildDigest({ report: noPaths(l.input), pseudonyms: l.pseudonyms, inventory: null, madeAt: MADE_AT });
@@ -143,7 +143,7 @@ describe("what each product's digest carries (DECISIONS.md 758)", async () => {
   for (const [name, sim, options] of connections) {
     test(`an automatic run on the simulator, ${name}: released with nothing unmarked or untraced, as without the block`, async () => {
       const made = await runOn(new Simulator(sim), { calibration: automaticCalibration, answers: [], reviewMode: "automatic", ...options });
-      const l = loadRun(made.dir);
+      const l = loadWithStrict(made.dir);
       const c = check(l);
       assertSameAsWithout(c, check(l, l.input, l.pseudonyms, noPaths), name);
       assert.deepEqual({ unmatched: c.unmatched, unmarked: c.unmarked, held: c.held }, { unmatched: 0, unmarked: 0, held: null }, name);
@@ -157,7 +157,7 @@ describe("what each product's digest carries (DECISIONS.md 758)", async () => {
 
 describe("the documents, raw notes and pulse results never read the block", () => {
   test("the three PDFs' HTML are the same with the insights in the run as without them", async () => {
-    const l = loadRun((await orgWith([...deals(60, USUAL, 30, 60), ...deals(30, SKIPS, 25, 60)])).dir);
+    const l = loadWithStrict((await orgWith([...deals(60, USUAL, 30, 60), ...deals(30, SKIPS, 25, 60)])).dir);
     const withThem = buildReport(l.input);
     assert.ok((withThem.pathInsights ?? []).some((f) => f.status === "issue"), "an insight is raised");
     const without = buildReport({ ...l.input, findings: l.input.findings.filter((f) => f.ruleId !== PATH_INSIGHTS_RULE), metrics: l.input.metrics.filter((m) => !INSIGHT_METRICS.has(m.id)) });
@@ -253,7 +253,7 @@ const CASES: Case[] = [
 
 const built = new Map<string, Loaded>();
 const orgOf = async (c: Case): Promise<Loaded> => {
-  if (!built.has(c.name)) built.set(c.name, loadRun((await orgWith(c.specs, c.org)).dir));
+  if (!built.has(c.name)) built.set(c.name, loadWithStrict((await orgWith(c.specs, c.org)).dir));
   return built.get(c.name)!;
 };
 
@@ -406,7 +406,7 @@ describe("the block never changes a hold or a count (DECISIONS.md 758, as 742)",
   for (const name of STAGE_NAMES) {
     for (const [shape, specs] of structures) {
       test(`stage "${name}", ${shape}: every perturbation held or released exactly as without the block`, async () => {
-        const l = loadRun((await orgWith(specs, { stages: { Discovery: name } })).dir);
+        const l = loadWithStrict((await orgWith(specs, { stages: { Discovery: name } })).dir);
         for (const [what, perturb] of PERTURB) {
           const input = perturb(l.input);
           const c = check(l, input);
@@ -433,11 +433,11 @@ describe("the block never changes a hold or a count (DECISIONS.md 758, as 742)",
   });
 
   test("a stage named as a person is the named-people sentence, marked ours, and moves no count", async () => {
-    const people = loadRun((await orgWith(deals(1, USUAL, 1, 60))).dir).pseudonyms;
+    const people = loadWithStrict((await orgWith(deals(1, USUAL, 1, 60))).dir).pseudonyms;
     const person = people.entries().find((e) => e.token.startsWith("[[user:") && / /.test(e.name))!;
     assert.ok(person, "the synthetic org has a user with a full name");
     for (const [shape, specs] of [["skip", [...through(), ...deals(30, SKIPS, 25, 60)]], ["send-back", [...through(45), ...deals(30, REWORK, 12, 60)]]] as const) {
-      const l = loadRun((await orgWith([...specs], { stages: { Discovery: person.name } })).dir);
+      const l = loadWithStrict((await orgWith([...specs], { stages: { Discovery: person.name } })).dir);
       const c = check(l);
       assertSameAsWithout(c, check(l, l.input, l.pseudonyms, noPaths), shape);
       const p = c.digest!.paths!;
@@ -457,7 +457,7 @@ describe("the block never changes a hold or a count (DECISIONS.md 758, as 742)",
   test("a stage named like the summary's own ending: the ending found by structure, the figures named, nothing withheld", async () => {
     const name = "not that one is the reason for the other.";
     for (const specs of [[...through(), ...deals(30, SKIPS, 25, 60)], [...through(45), ...deals(30, REWORK, 12, 60)]]) {
-      const l = loadRun((await orgWith(specs, { stages: { Discovery: name } })).dir);
+      const l = loadWithStrict((await orgWith(specs, { stages: { Discovery: name } })).dir);
       const c = check(l);
       assertSameAsWithout(c, check(l, l.input, l.pseudonyms, noPaths), name);
       const i = c.digest!.paths!.insights[0]!;

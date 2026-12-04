@@ -16,7 +16,6 @@ import { executiveHtml } from "../../render/executive.ts";
 import { escapeXml } from "../../render/format.ts";
 import { fullReportHtml } from "../../render/full-report.ts";
 import { onePagerHtml } from "../../render/one-pager.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { ApiBudget, BudgetStopError } from "../../salesforce/budget.ts";
 import { NotInOrgError, readGate, type GatedRead } from "../../salesforce/client.ts";
 import { APEX_POINTER, EDITION_NOTE, editionIsWhy, METADATA_POINTER, NO_APEX_IN_EDITION, refusalSpans, TOOLING_AFTER_EDITION } from "../../salesforce/refusal-words.ts";
@@ -29,6 +28,7 @@ import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 import { checkSections, decideRelease, unmeasuredRules } from "../../worker/release.ts";
 import { TOOLING_SOURCE } from "../automation.ts";
 import { EDITION_FACTS, GATED, gateFor, profileFromOrg, READ_NEEDS } from "../org-profile.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // Know the org before reading it (DECISIONS.md 710): the profile from the
 // Organization row, the one table of reads it rules out (the Metadata API's
@@ -155,7 +155,7 @@ async function runAs(organizationType: string | null, options: SimulatorOptions 
   const sim = new Simulator({ organizationType, ...simOptions });
   const result = await runHealthCheck({ provider: syntheticProvider, connectedUser: CONNECTED_USER, calibration, modules: ALL_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: sim, reviewMode: consultant ? "consultant" : "automatic", log: () => {} });
   const sent = sim.requests.map((r) => `${r.headers.SOAPAction ?? ""} ${decodeURIComponent(r.url)}`);
-  return { ...result, sent, loaded: result.run.status === "stopped_budget" ? null! : loadRun(result.dir) };
+  return { ...result, sent, loaded: result.run.status === "stopped_budget" ? null! : loadWithStrict(result.dir) };
 }
 const invalidType = (match: RegExp) => (soql: string) => (match.test(soql) ? { errorCode: "INVALID_TYPE", message: `sObject type '${/FROM (\w+)/.exec(soql)![1]}' is not supported.` } : null);
 const professional = await runAs("Professional Edition");
@@ -244,13 +244,13 @@ describe("a Professional Edition org, run end to end", () => {
     const report = buildReport(professional.loaded.input);
     checkSections(report, professional.loaded.pseudonyms);
     const sections = Object.values(report.outputs).flatMap((o) => o.sections);
-    const checked = checkedDigest({ input: professional.loaded.input, pseudonyms: professional.loaded.pseudonyms, inventory: null, madeAt: NOW });
+    const checked = checkedDigest({ input: professional.loaded.input, pseudonyms: professional.loaded.pseudonyms, inventory: null, madeAt: NOW, ...professional.loaded.strict });
     // The live simulator's Enterprise run masks the same three details (a service metric's assumptions it dates differently
     // from the recording, where the digest traces 0/0/0): the edition adds none.
-    const plain = checkedDigest({ input: enterprise.loaded.input, pseudonyms: enterprise.loaded.pseudonyms, inventory: null, madeAt: NOW });
+    const plain = checkedDigest({ input: enterprise.loaded.input, pseudonyms: enterprise.loaded.pseudonyms, inventory: null, madeAt: NOW, ...enterprise.loaded.strict });
     assert.deepEqual({ masks: checked.masks, unmatched: checked.unmatched, unmarked: checked.unmarked, held: checked.held }, { masks: plain.masks, unmatched: 0, unmarked: 0, held: null });
     for (const run of [noApex, noTooling]) {
-      const c = checkedDigest({ input: run.loaded.input, pseudonyms: run.loaded.pseudonyms, inventory: null, madeAt: NOW });
+      const c = checkedDigest({ input: run.loaded.input, pseudonyms: run.loaded.pseudonyms, inventory: null, madeAt: NOW, ...run.loaded.strict });
       assert.deepEqual({ masks: c.masks, unmatched: c.unmatched, unmarked: c.unmarked, held: c.held }, { masks: plain.masks, unmatched: 0, unmarked: 0, held: null });
     }
     const findings = professional.loaded.input.findings;
@@ -272,7 +272,7 @@ describe("a Professional Edition org, run end to end", () => {
   test("a score from fewer areas says which it leaves out, on any edition; the edition's note says only the edition", () => {
     for (const run of [noTooling, enterprise, professional]) {
       const report = buildReport(run.loaded.input);
-      const digest = checkedDigest({ input: run.loaded.input, pseudonyms: run.loaded.pseudonyms, inventory: null, madeAt: NOW }).digest!;
+      const digest = checkedDigest({ input: run.loaded.input, pseudonyms: run.loaded.pseudonyms, inventory: null, madeAt: NOW, ...run.loaded.strict }).digest!;
       assert.ok(report.overall.status === "measured" && digest.overall.status === "measured");
       const left = (run.loaded.input.scores ?? []).filter((s) => !report.overall.status || !(report.overall as { areas: Array<{ domain: string }> }).areas.some((a) => a.domain === s.domain));
       assert.ok(left.length > 0);
@@ -282,7 +282,7 @@ describe("a Professional Edition org, run end to end", () => {
       // One line under the score in each document.
       for (const html of [fullReportHtml(report, run.loaded.pseudonyms), executiveHtml(report, run.loaded.pseudonyms), onePagerHtml(report, run.loaded.pseudonyms)]) assert.equal(html.split(escapeXml(digest.overall.caveat!)).length - 1, 1);
     }
-    const notool = checkedDigest({ input: noTooling.loaded.input, pseudonyms: noTooling.loaded.pseudonyms, inventory: null, madeAt: NOW }).digest!;
+    const notool = checkedDigest({ input: noTooling.loaded.input, pseudonyms: noTooling.loaded.pseudonyms, inventory: null, madeAt: NOW, ...noTooling.loaded.strict }).digest!;
     assert.ok(notool.overall.status === "measured" && notool.overall.caveat!.includes("Automation"));
     assert.equal(notool.editionNote, EDITION_NOTE);
   });
@@ -295,18 +295,18 @@ describe("a Professional Edition org, run end to end", () => {
     input.scores = (input.scores ?? []).filter((s) => scored.has(s.domain));
     const full = buildReport(input);
     assert.equal(scoreCaveatFor(full), null);
-    const digest = checkedDigest({ input, pseudonyms: enterprise.loaded.pseudonyms, inventory: null, madeAt: NOW }).digest!;
+    const digest = checkedDigest({ input, pseudonyms: enterprise.loaded.pseudonyms, inventory: null, madeAt: NOW, ...enterprise.loaded.strict }).digest!;
     assert.ok(digest.overall.status === "measured" && digest.overall.caveat === undefined && digest.overall.orgWords === undefined);
     for (const html of [fullReportHtml(full, enterprise.loaded.pseudonyms), executiveHtml(full, enterprise.loaded.pseudonyms), onePagerHtml(full, enterprise.loaded.pseudonyms)]) assert.ok(!html.includes("score-caveat") && !html.includes("leaves out the areas"));
   });
 
   test("the digest says the edition once, marked ours; each check only points at it; an org with everything has none", () => {
-    const digest = checkedDigest({ input: professional.loaded.input, pseudonyms: professional.loaded.pseudonyms, inventory: null, madeAt: NOW }).digest!;
+    const digest = checkedDigest({ input: professional.loaded.input, pseudonyms: professional.loaded.pseudonyms, inventory: null, madeAt: NOW, ...professional.loaded.strict }).digest!;
     assert.ok(digest.editionNote!.startsWith(EDITION_NOTE));
     const text = JSON.stringify(digest);
     assert.equal(text.split(EDITION_NOTE).length - 1, 1, "the note is said once");
     for (const f of digest.findings.filter((f) => f.notMeasurableReason?.includes(METADATA_POINTER))) assert.ok(f.notMeasurableReason!.length <= 160, f.notMeasurableReason!);
-    const plain = checkedDigest({ input: enterprise.loaded.input, pseudonyms: enterprise.loaded.pseudonyms, inventory: null, madeAt: NOW }).digest!;
+    const plain = checkedDigest({ input: enterprise.loaded.input, pseudonyms: enterprise.loaded.pseudonyms, inventory: null, madeAt: NOW, ...enterprise.loaded.strict }).digest!;
     assert.equal(plain.editionNote, undefined);
     assert.equal(plain.orgWords, undefined);
   });
@@ -315,7 +315,7 @@ describe("a Professional Edition org, run end to end", () => {
     let pages = 0;
     for (const run of [professional, noTooling]) {
       const report = buildReport(run.loaded.input);
-      const note = escapeXml(checkedDigest({ input: run.loaded.input, pseudonyms: run.loaded.pseudonyms, inventory: null, madeAt: NOW }).digest!.editionNote!);
+      const note = escapeXml(checkedDigest({ input: run.loaded.input, pseudonyms: run.loaded.pseudonyms, inventory: null, madeAt: NOW, ...run.loaded.strict }).digest!.editionNote!);
       for (const html of [fullReportHtml(report, run.loaded.pseudonyms), executiveHtml(report, run.loaded.pseudonyms), onePagerHtml(report, run.loaded.pseudonyms)]) {
         assert.ok(!html.includes("Not counted: Apex triggers, which couldn&#39;t be read: Needs"));
         for (const page of html.split(/(?=<section class="page)/).slice(1)) {

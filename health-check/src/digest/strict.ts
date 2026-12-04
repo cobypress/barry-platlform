@@ -4,16 +4,15 @@ import { orgFree } from "../numbercheck/dataset.ts";
 import { countOf } from "../fix/hours.ts";
 import { fixRuleOf } from "../fix/table.ts";
 import { assembleMarked } from "../fix/prompt.ts";
-import { PROSE_SOURCES, type BuiltReport } from "../narrative/sections.ts";
+import { OVERALL, PLAN, PROSE_SOURCES, VALUE_TOTAL, valueSource, type BuiltReport } from "../narrative/sections.ts";
 import { ONE_PERSON, peopleRewritten } from "../narrative/select.ts";
 import { MONEY_FACTS } from "../value/model.ts";
 import type { Finding, Metric } from "../schemas/index.ts";
 import type { RunDigest } from "../schemas/digest.ts";
 import type { OrgSpan } from "../engine/org-words.ts";
 import { digestTextsAt, marksOf, type DigestText } from "./checked.ts";
-import { HELD_FOR_US_MASKS } from "../render/render-released.ts";
 
-// The strict check, in shadow (DECISIONS.md 768, KAN-102). The digest's check
+// The strict trace (DECISIONS.md 768, 909; KAN-102). The digest's loose check
 // reads a finding's sentences against a set that holds those same sentences, so
 // it can't show a number is the one its rule computed (764). Here each finding's
 // and each metric's texts are checked against that finding's or metric's own
@@ -21,13 +20,14 @@ import { HELD_FOR_US_MASKS } from "../render/render-released.ts";
 // (scopeDataset): its facts, evidence counts and dates, value, segments, the
 // values its rule names (`named`, kept in the run folder only), the constants
 // its fix table declares, and the run's own dates. Never any prose, never
-// another finding's figures, never the org's words (orgFree). It changes
-// nothing: it only counts what it would have masked.
+// another finding's figures, never the org's words (orgFree). It masks nothing:
+// on an automatic run or a gated monthly scan, one figure it can't trace, in any
+// kind but readiness and paths, holds the check for us (909; checked.ts).
 
 import type { NamedUnit, NamedValues, NotFigures } from "../engine/named.ts";
 import { extractFigures } from "../numbercheck/extract.ts";
 export { NAMED_VALUES_FILE, type NamedValues } from "../engine/named.ts";
-/** The strict check's shadow counts, written by the worker. Run folder only: never in the digest, never stored, never shown. */
+/** The strict trace's figures, written by the worker. Run folder only: never in the digest, never stored, never shown. */
 export const STRICT_SHADOW_FILE = "strict-shadow.json";
 
 // The kinds and the owner's shape live apart, with no imports, so the run row's schema can read them (DECISIONS.md 812).
@@ -245,16 +245,37 @@ export function strictDataset(report: BuiltReport, set: FigureSet, named: NamedV
   const ours = orgFree(computed);
   // The run's dates again, under a source of their own: all a finding's or metric's texts may take from the run.
   const runDates = free.dates.filter((d) => d.source === SOURCE.run).map((d) => ({ ...d, source: RUN_DATES }));
+  const figures = [...runWide(free.figures), ...mine(ours.figures), ...extra, ...promptRows.figures.filter(isPrompt)];
   return {
-    figures: [...runWide(free.figures), ...mine(ours.figures), ...extra, ...promptRows.figures.filter(isPrompt)],
-    dates: [...runWide(free.dates), ...mine(ours.dates), ...promptRows.dates.filter(isPrompt), ...runDates, ...namedDates],
+    figures,
+    dates: [...runWide(free.dates), ...mine(ours.dates), ...promptRows.dates.filter(isPrompt), ...runDates, ...namedDates, ...yearsOf(figures)],
     identifiers: [...runWide(free.identifiers), ...mine(ours.identifiers), ...promptRows.identifiers.filter(isPrompt)],
     tokens: [...runWide(free.tokens), ...mine(ours.tokens), ...promptRows.tokens.filter(isPrompt)],
     labels: [],
   };
 }
 
-/** The sources a digest text's figures may trace to under the strict check, or null for the whole computed set (a run-wide line). */
+/**
+ * A count from 1900 to 2099 written bare after "of", "and", "in" and the like is
+ * read as a year ("793 of 1961"), the reader's choice, not ours. So a whole number
+ * in that range that a source holds is held by that source as a year too, as the
+ * loose set holds a text's own dates: a year traces only where the same source
+ * holds that very number, never more widely (DECISIONS.md 909).
+ */
+function yearsOf(figures: readonly DatasetFigure[]): FigureSet["dates"] {
+  const seen = new Set<string>();
+  const out: FigureSet["dates"] = [];
+  for (const f of figures) {
+    if (f.kind !== "number" || !Number.isInteger(f.value) || f.value < 1900 || f.value > 2099) continue;
+    const key = `${f.source}|${f.value}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ source: f.source, y: f.value });
+  }
+  return out;
+}
+
+/** The sources a digest text's figures may trace to under the strict check, or null for the whole computed set (readiness's and the paths' run-wide lines, never held). */
 export function strictScope(digest: RunDigest, report: BuiltReport, t: DigestText): string[] | null {
   const at = t.at[0]!;
   if (t.path.startsWith("findings[].")) {
@@ -277,9 +298,35 @@ export function strictScope(digest: RunDigest, report: BuiltReport, t: DigestTex
   if (t.path === "paths.headline.text") return digest.paths?.headline ? [digest.paths.headline.insightId, RUN_DATES] : null;
   // The stage probability block speaks only of its own finding (845).
   if (t.path.startsWith("probability.")) return [digest.probability!.findingId, RUN_DATES];
+  // The run-wide blocks (909 review): each to the run's own sources and what the
+  // block itself is made from, never to every finding's figures.
+  if (t.path.startsWith("plan.phases[].")) {
+    const ids = digest.plan.phases[at]!.findingIds;
+    return [...RUN_WIDE, PLAN, ...ids, ...ids.flatMap((id) => digest.plan.alsoFor[id] ?? [])];
+  }
+  if (t.path.startsWith("plan.hoursTotal.")) {
+    const h = digest.plan.hoursTotal!;
+    return [...RUN_WIDE, PLAN, ...h.findingIds, ...h.partialFindingIds, ...h.withoutHoursFindingIds, ...(h.notTotalledFindingIds ?? [])];
+  }
+  if (t.path.startsWith("value.groups[].")) {
+    const g = digest.value.groups[at]!;
+    return [...RUN_WIDE, VALUE_TOTAL, valueSource(g.id), g.counted, ...g.lineIds];
+  }
+  if (t.path.startsWith("value.")) return [...RUN_WIDE, VALUE_TOTAL];
+  if (t.path.startsWith("overall.") || t.path === "editionNote") return [...RUN_WIDE, OVERALL, ...digest.areas.map((a) => `score:${a.domain}`)];
+  // Readiness and the paths' run-wide lines are shown in the shadow, never held (909); any other text the run's own sources alone.
+  if (t.path.startsWith("readiness.") || t.path.startsWith("paths.")) return null;
   void report;
-  return null;
+  return [...RUN_WIDE];
 }
+
+/**
+ * The run's own sources for a run-wide text: its dates (RUN_DATES), the summary's
+ * counts and the report's shape. Not the run's other figures (its API calls, the
+ * budget's share, the API version): no plan, value, score or edition sentence
+ * writes them, so a figure there equal to one of them never traces by chance.
+ */
+const RUN_WIDE: readonly string[] = [SOURCE.summary, SOURCE.structure, RUN_DATES];
 
 /** Whose a text is, for the shadow's references: its finding's rule, its metric, or the block. */
 export function ownerOf(digest: RunDigest, report: BuiltReport, t: DigestText): string {
@@ -310,10 +357,10 @@ export function strictUntraced(text: string, orgWords: readonly OrgSpan[], set: 
   return { checked: out.checked, unmatched: out.unmatched.map((u) => (WRITTEN_KINDS.has(kinds.get(u.raw) ?? "") ? u.raw : kinds.get(u.raw) === "token" ? "(token)" : "(identifier)")) };
 }
 
-/** How long the shadow may take before it gives up, so it can never hold a release up (DECISIONS.md 768). */
+/** How long the strict trace may take before it gives up (DECISIONS.md 768); one that gives up holds the check (909). */
 export const SHADOW_BUDGET_MS = 10_000;
 
-/** The shadow gave up: too long. Its name is what the worker logs. */
+/** The strict trace gave up: too long. Its name is what the worker logs. */
 export class ShadowTimeout extends Error {
   constructor() {
     // One word, so it's no sentence the engine-texts scan would list as ours.
@@ -323,12 +370,12 @@ export class ShadowTimeout extends Error {
 }
 
 /**
- * What the strict check would mask on a digest, counted and never applied
- * (DECISIONS.md 768). Only marked texts are read: one with no marks is never
+ * What the strict trace can't trace on a digest, counted and never masked
+ * (DECISIONS.md 768, 909). Only marked texts are read: one with no marks is never
  * served as traced (withheld whole, or the run held) whatever it holds.
  */
 /** The id whose word() marks a text may use: its finding's, metric's or insight's. */
-function wordsOwner(digest: RunDigest, t: DigestText): string | null {
+export function wordsOwner(digest: RunDigest, t: DigestText): string | null {
   const at = t.at[0]!;
   if (t.path.startsWith("findings[].")) return digest.findings[at]!.id;
   if (t.path.startsWith("metrics[].")) return digest.metrics[at]!.id;
@@ -360,7 +407,7 @@ export function strictShadow(digest: RunDigest, report: BuiltReport, set: Figure
   };
   const shadow: StrictShadow = { version: 1, checked: 0, untraced: 0, byKind: {}, figures: [] };
   for (const t of digestTextsAt(digest)) {
-    // Checked in the loop and nowhere else: nothing of the shadow outlives its call, so nothing can fire after a release.
+    // Checked in the loop and nowhere else: nothing of the trace outlives its call, so nothing can fire after the check is decided.
     if (now() > until) throw new ShadowTimeout();
     const marks = marksOf(digest, t);
     if (!marks || t.text === "") continue;
@@ -380,18 +427,22 @@ export function strictShadow(digest: RunDigest, report: BuiltReport, set: Figure
   return shadow;
 }
 
-/** The kinds of text that count toward a hold: readiness and the path insights settle apart (742, 758). */
+/** The kinds of text that never count toward a hold: readiness and the path insights settle apart, withheld whole per text (742, 758, 909). */
 const SETTLED_APART: ReadonlySet<StrictKind> = new Set(["readiness", "paths"]);
 
+/** The figures the strict trace couldn't trace in the kinds that hold a check: every kind but readiness and paths (DECISIONS.md 909). */
+export function strictCounted(s: Pick<StrictShadow, "byKind">): number {
+  return STRICT_KINDS.filter((k) => !SETTLED_APART.has(k)).reduce((n, k) => n + (s.byKind[k]?.untraced ?? 0), 0);
+}
 
 /**
- * What the shadow says, once (DECISIONS.md 775, 812): the counts, by kind; the
- * untraced count by owner, each one of our ids or "other" (shadowOwner), most
- * first then by id, at most MAX_SHADOW_OWNERS with the rest added into "other";
- * what the current check masks; and whether the run would be held were strict
- * enforced (its masks, readiness and path insights apart, added to the current
- * check's, against the same ceiling). The log lines and the run's row are both
- * made from this and nothing else, so they can't differ. Ids and counts only.
+ * What the strict trace says, once (DECISIONS.md 775, 812, 909): the counts, by
+ * kind; the untraced count by owner, each one of our ids or "other"
+ * (shadowOwner), most first then by id, at most MAX_SHADOW_OWNERS with the rest
+ * added into "other"; what the loose check masks; and whether the strict trace
+ * held the check (`wouldHold`, its name kept so old rows still read: any figure
+ * untraced in a kind but readiness and paths). The log lines and the run's row
+ * are both made from this and nothing else, so they can't differ. Ids and counts only.
  */
 export type ShadowSummary = {
   checked: number;
@@ -405,7 +456,6 @@ export type ShadowSummary = {
 export function shadowSummary(s: StrictShadow, current?: { masks: number; held: string | null }): ShadowSummary {
   const byKind: ShadowSummary["byKind"] = {};
   for (const k of STRICT_KINDS) if (s.byKind[k]) byKind[k] = { checked: s.byKind[k]!.checked, untraced: s.byKind[k]!.untraced };
-  const counted = STRICT_KINDS.filter((k) => !SETTLED_APART.has(k)).reduce((n, k) => n + (s.byKind[k]?.untraced ?? 0), 0);
   const tally = new Map<string, number>();
   // An owner that doesn't look like one of our ids is counted, never named.
   for (const f of s.figures) tally.set(shadowOwner(f.ruleId), (tally.get(shadowOwner(f.ruleId)) ?? 0) + 1);
@@ -423,26 +473,29 @@ export function shadowSummary(s: StrictShadow, current?: { masks: number; held: 
     byKind,
     byOwner,
     currentMasks: current ? current.masks : null,
-    wouldHold: current ? current.held !== null || current.masks + counted > HELD_FOR_US_MASKS : null,
+    wouldHold: strictCounted(s) > 0,
   };
 }
 
 /**
- * The shadow as the worker logs it (DECISIONS.md 775), for reading production
- * runs: what the strict check would mask, by kind; what the current check
- * masks; whether the run would be held were strict enforced; and a second line
- * of counts by rule id. Ids and counts only: never a figure, a word of the
- * org's or a name. Said from shadowSummary, as the run's row is (812).
+ * The strict trace as the worker logs it (DECISIONS.md 775, 909): what it
+ * couldn't trace, by kind, and whether it held the check; and a second line of
+ * counts by rule id. Ids and counts only: never a figure, a word of the org's or
+ * a name. Said from shadowSummary, as the run's row is (812).
  */
 export function shadowLines(runId: string, s: StrictShadow, current?: { masks: number; held: string | null }): string[] {
   return linesOf(runId, shadowSummary(s, current));
 }
 
+/** The strict trace's line as decision 909 words it, the run's id before it: "Strict trace: N of M figures untraced (<kinds>); held: yes|no." */
+export function strictTraceLine(m: Pick<ShadowSummary, "checked" | "untraced" | "wouldHold">, kinds: string[]): string {
+  return `Strict trace: ${m.untraced} of ${m.checked} figures untraced${kinds.length ? ` (${kinds.join(", ")})` : ""}; held: ${m.wouldHold ? "yes" : "no"}.`;
+}
+
 /** The two lines, from the summary alone. */
 export function linesOf(runId: string, m: ShadowSummary): string[] {
   const kinds = STRICT_KINDS.filter((k) => m.byKind[k]?.untraced).map((k) => `${k} ${m.byKind[k]!.untraced}`);
-  const tail = m.currentMasks !== null ? `; current check masks ${m.currentMasks}; would hold: ${m.wouldHold ? "yes" : "no"}` : "";
-  const lines = [`Run ${runId}: strict trace would mask ${m.untraced} of ${m.checked} figures${kinds.length ? ` (${kinds.join(", ")})` : ""}${tail}.`];
+  const lines = [`Run ${runId}: ${strictTraceLine(m, kinds)}`];
   if (m.byOwner.length > 0) lines.push(`Run ${runId}: strict trace untraced by rule: ${m.byOwner.map(({ id, untraced }) => `${id} ${untraced}`).join(", ")}.`);
   return lines;
 }

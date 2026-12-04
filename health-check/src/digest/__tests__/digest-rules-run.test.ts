@@ -9,7 +9,6 @@ import type { DomainModule } from "../../domains/types.ts";
 import { runHealthCheck, type RunOptions } from "../../engine/run.ts";
 import { RULES_FILE, RulesRun } from "../../engine/rules-run.ts";
 import { buildReport } from "../../narrative/sections.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { RunDigest } from "../../schemas/digest.ts";
 import type { Finding } from "../../schemas/index.ts";
 import { automaticSyntheticCalibration } from "../../testing/automatic.ts";
@@ -19,6 +18,7 @@ import { Simulator, type SimulatorOptions } from "../../testing/simulator.ts";
 import type { Transport, TransportResponse } from "../../salesforce/transport.ts";
 import { AS_OF, CONNECTED_USER } from "../../testing/synthetic-org.ts";
 import { INSIGHT_RULES } from "../../domains/scoring.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // Which rules a run checked, and which the engine knew (DECISIONS.md 718): the
 // run folder's rules.json and the digest's rulesRun and rulesKnown, true on
@@ -62,7 +62,7 @@ const run = (sim: Simulator, overrides: Partial<RunOptions> = {}) =>
   runHealthCheck({ provider: syntheticProvider, calibration: loadCalibration(), answers: loadAnswers(), modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(AS_OF), transport: sim, connectedUser: CONNECTED_USER, log: () => {}, ...overrides });
 
 function digestOf(dir: string): RunDigest {
-  const loaded = loadRun(dir);
+  const loaded = loadWithStrict(dir);
   return buildDigest({ report: buildReport(loaded.input), pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT });
 }
 const fileOf = (dir: string): RulesRun => RulesRun.parse(JSON.parse(readFileSync(join(dir, RULES_FILE), "utf8")));
@@ -135,8 +135,8 @@ describe("the rules a run checked (DECISIONS.md 718)", () => {
     assert.ok(!fileOf(auto.dir).rulesRun.includes(NOT_ON_AUTOMATIC) && fileOf(auto.dir).rulesKnown.includes(NOT_ON_AUTOMATIC));
     assert.ok(fileOf(consultant.dir).rulesRun.includes(NOT_ON_AUTOMATIC));
     assert.ok(!findingsOf(auto.dir).some((f) => f.ruleId === NOT_ON_AUTOMATIC));
-    const loaded = loadRun(auto.dir);
-    const checked = checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT });
+    const loaded = loadWithStrict(auto.dir);
+    const checked = checkedDigest({ input: loaded.input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: MADE_AT, ...loaded.strict });
     assert.equal(checked.held, null);
     assert.equal(checked.unmatched, 0);
     assert.equal(checked.unmarked, 0);

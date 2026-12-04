@@ -11,20 +11,20 @@ import { stagesOf } from "../../testing/automatic.ts";
 import { loadRecording, ReplayTransport } from "../../testing/replay.ts";
 import { ENGINE_TEXTS_FILE, engineTextsSource, scanEngineTexts } from "../engine-texts-scan.ts";
 import { buildReport, type ReportInput } from "../../narrative/sections.ts";
-import { loadRun } from "../../render/render-run.ts";
 import { MASK } from "../../render/repair.ts";
 import { RunDigest } from "../../schemas/digest.ts";
 import type { Finding, Metric } from "../../schemas/index.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
 import { runFromRecording } from "../../testing/harness.ts";
+import { loadWithStrict } from "../../testing/strict-folder.ts";
 
 // Rule 10's "words from the customer's org are marked apart from ours", held
 // over every text an automatic run's digest serves (DECISIONS.md 693).
 
 const made = await runFromRecording({ calibration: await automaticSyntheticCalibration(), reviewMode: "automatic", transport: new AutomaticReplay() });
-const loaded = loadRun(made.dir);
+const loaded = loadWithStrict(made.dir);
 const NOW = "2026-11-24T09:00:00.000Z";
-const check = (input: ReportInput, build?: (i: ReportInput) => ReturnType<typeof buildReport>): CheckedDigest => checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: NOW, ...(build ? { build } : {}) });
+const check = (input: ReportInput, build?: (i: ReportInput) => ReturnType<typeof buildReport>): CheckedDigest => checkedDigest({ input, pseudonyms: loaded.pseudonyms, inventory: null, madeAt: NOW, ...(build ? { build } : {}), ...loaded.strict });
 
 /** Every string field of a schema, by path with [] for each array, as digestTextsAt names them. Fixed words (enums, literals) aren't text. */
 function stringPaths(schema: z.ZodType, path = "", key = ""): string[] {
@@ -197,7 +197,7 @@ describe("adversarial stage names, end to end (the reviewer's probe E)", async (
   const built = automaticCalibration(stagesOf(first.dir), { orgId: first.run.orgId, at: "2026-10-31T09:00:00.000Z", currency: "GBP" });
   assert.ok(built.ok);
   const run = await runFromRecording({ calibration: built.calibration, reviewMode: "automatic", transport: new AutomaticReplay(keyed) });
-  const adv = loadRun(run.dir);
+  const adv = loadWithStrict(run.dir);
   const c = check(adv.input);
   const plain = check(loaded.input);
   /** Each text by where it is, owned by its finding's or metric's id, so a metric left out doesn't move the rest. */

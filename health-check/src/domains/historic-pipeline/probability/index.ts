@@ -454,7 +454,8 @@ function waysSaid(s: StageFigures): Said {
 
 const sentenceOf = (s: StageFigures): Said => {
   // Deals made before the stage history starts are left out; when any reached it in the period, the count says whose it is (712).
-  const period = s.leftOut ? said`made since your stage history starts that reached it between ${daySaid(s.from!)} and ${daySaid(s.to!)}` : said`that reached it between ${daySaid(s.from!)} and ${daySaid(s.to!)}`;
+  // The period's two days named, so the strict trace reads them as this stage's own (DECISIONS.md 848, 909). The words don't change.
+  const period = valued(s.leftOut ? said`made since your stage history starts that reached it between ${daySaid(s.from!)} and ${daySaid(s.to!)}` : said`that reached it between ${daySaid(s.from!)} and ${daySaid(s.to!)}`, { periodFrom: [s.from!, "date"], periodTo: [s.to!, "date"] });
   const outcome =
     s.open === 0 ? valued(said`Of the ${s.reached} deals ${period}, ${s.share}% were won`, { reached: s.reached, share: [s.share, "percent"] })
     : s.open === 1 ? valued(said`Of the ${s.cohort} deals ${period}, ${s.open} is still open and ${s.share}% of the other ${s.reached} were won`, { cohort: s.cohort, open: s.open, share: [s.share, "percent"], reached: s.reached })

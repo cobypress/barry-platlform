@@ -225,3 +225,45 @@ export function refusalSpans(text: string): Array<{ start: number; end: number }
   }
   return null;
 }
+
+const TOO_MANY_RULES_IN = /There are (\d+) Workflow Rules and (\d+) flows, more than the (\d+) we read one at a time\./g;
+const TOO_MANY_FLOWS_IN = /(?<!Workflow Rules and )There are (\d+) flows, more than the (\d+) we read one at a time\./g;
+
+/**
+ * The counts the Tooling read's "too many" sentences write, worked out again from
+ * the sentences as a finding's or metric's texts hold them (DECISIONS.md 909).
+ * Each sentence is made when the step reads, outside any rule, and may be read
+ * back from the step's checkpoint in another process, so its counts are never
+ * named where it is made: they are taken from the stored sentence when the
+ * analysis names each finding's values. Only our exact shape with our own limit
+ * (`max`), so a sentence of any other shape or limit names nothing and stays
+ * held; and "one" in "one at a time" is set aside as no figure. Null when no
+ * text holds one.
+ */
+export function toolingCountsIn(texts: ReadonlyArray<string | null | undefined>, max: number): { values: Record<string, number>; notFigures: Array<{ sentence: string; spans: Array<{ start: number; end: number }> }> } | null {
+  const values: Record<string, number> = {};
+  const notFigures = new Map<string, Array<{ start: number; end: number }>>();
+  const add = (name: string, value: number): void => {
+    let key = name;
+    for (let i = 2; Object.hasOwn(values, key) && values[key] !== value; i++) key = `${name}#${i}`;
+    values[key] = value;
+  };
+  for (const text of texts) {
+    if (typeof text !== "string") continue;
+    for (const m of text.matchAll(TOO_MANY_RULES_IN)) {
+      if (Number(m[3]) !== max) continue;
+      add("workflowRules", Number(m[1]));
+      add("flows", Number(m[2]));
+      add("maxItemReads", max);
+      notFigures.set(m[0], [{ start: m[0].indexOf("one at a time"), end: m[0].indexOf("one at a time") + "one".length }]);
+    }
+    for (const m of text.matchAll(TOO_MANY_FLOWS_IN)) {
+      if (Number(m[2]) !== max) continue;
+      add("flows", Number(m[1]));
+      add("maxItemReads", max);
+      notFigures.set(m[0], [{ start: m[0].indexOf("one at a time"), end: m[0].indexOf("one at a time") + "one".length }]);
+    }
+  }
+  return notFigures.size > 0 ? { values, notFigures: [...notFigures].map(([sentence, spans]) => ({ sentence, spans })) } : null;
+}
+

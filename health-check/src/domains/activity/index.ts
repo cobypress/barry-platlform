@@ -130,7 +130,7 @@ const eventLinkCollapse: Rule = {
       // The dimension is one of our own two names; the team's role name or the rep's token is the org's.
       summary: overall.collapsed
         ? named(said`Events linked to a record fell from ${overall.prior.share}% to ${overall.recent.share}% in the last ${RECENT_MONTHS} whole months. ${volume}`, { share: [overall.prior.share, "percent"], share2: [overall.recent.share, "percent"], recentMonths: RECENT_MONTHS })
-        : named(said`The overall linked share looks fine at ${overall.recent.share}%, but it has fallen by at least half for ${dimensionWords(hotspots[0]!.dimension)} ${org(hotspots[0]!.key)}, from ${hotspots[0]!.comparison.prior.share}% to ${hotspots[0]!.comparison.recent.share}%.`, { share: [overall.recent.share, "percent"], collapseFallPct: COLLAPSE_FALL_PCT }),
+        : named(said`The overall linked share looks fine at ${overall.recent.share}%, but it has fallen by at least half for ${dimensionWords(hotspots[0]!.dimension)} ${org(hotspots[0]!.key)}, from ${hotspots[0]!.comparison.prior.share}% to ${hotspots[0]!.comparison.recent.share}%.`, { share: [overall.recent.share, "percent"], collapseFallPct: COLLAPSE_FALL_PCT, fallerPriorShare: [hotspots[0]!.comparison.prior.share, "percent"], fallerRecentShare: [hotspots[0]!.comparison.recent.share, "percent"] }),
       recommendation: said`Find what changed when the drop began. Check Einstein Activity Capture's Relate Synced Events setting, and any change to how calendars sync.`,
       recommendationType: "investigate",
       severity: "high",
