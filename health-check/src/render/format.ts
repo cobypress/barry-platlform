@@ -29,12 +29,27 @@ export const moneySymbol = (currency: string): string => (currency === NO_CURREN
 /** The whole units `money` prints: the precision at which a re-check says the money moved (DECISIONS.md 791). */
 export const moneyUnits = (amount: number): number => Math.round(amount);
 
+/**
+ * The largest amount printed as a figure (DECISIONS.md 916): far past any real org's, and below 2^53, so
+ * every whole unit up to it is held exactly. An amount past it, or one that isn't a number at all, came
+ * from a value no one meant, and a figure such as "£7450000000000002e+293m" would only mislead.
+ */
+export const MONEY_LIMIT = 1e15;
+
+/** What prints in place of an amount past MONEY_LIMIT: the words a chart or table already prints for a figure with no value. */
+export const MONEY_NOT_MEASURED = "not measured";
+
+/** Whether an amount is printed as a figure. */
+export const printableMoney = (amount: number): boolean => Number.isFinite(amount) && Math.abs(amount) <= MONEY_LIMIT;
+
 export function money(amount: number, currency: string): string {
+  if (!printableMoney(amount)) return MONEY_NOT_MEASURED;
   return `${moneySymbol(currency)}${moneyUnits(amount).toLocaleString("en-GB")}`;
 }
 
 /** Keeps three significant figures, so the rounding stays within what the number check allows. */
 export function compactMoney(amount: number, currency: string): string {
+  if (!printableMoney(amount)) return MONEY_NOT_MEASURED;
   const symbol = moneySymbol(currency);
   if (amount >= 1e6) return `${symbol}${threeFigures(amount / 1e6)}m`;
   if (amount >= 1e3) return `${symbol}${threeFigures(amount / 1e3)}k`;

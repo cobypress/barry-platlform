@@ -1,4 +1,5 @@
 import { eng, joinSaid, org, said, type Said } from "./org-words.ts";
+import { printableMoney } from "../render/format.ts";
 
 // The forms rules put figures and lists in, written for `said` (DECISIONS.md
 // 657), so a sentence that uses one is still marked. Each prints exactly what
@@ -19,6 +20,8 @@ export const andList = (parts: readonly Said[]): Said => (parts.length <= 1 ? (p
  * calibration's, so one without a symbol of ours is printed as the org's words.
  */
 export function moneySaid(amount: number, currency: string): Said {
+  // As `money`: an amount past what any org holds is no figure (DECISIONS.md 916).
+  if (!printableMoney(amount)) return said`not measured`;
   const whole = grouped(Math.round(amount));
   // ISO 4217's "no currency": an amount in a currency not known by name is a plain number (DECISIONS.md 700).
   if (currency === "XXX") return whole;

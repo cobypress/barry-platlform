@@ -5,7 +5,8 @@ import { XMLValidator } from "fast-xml-parser";
 import { buildReport } from "../../narrative/sections.ts";
 import { runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers } from "../../testing/replay.ts";
-import { plainWords } from "../format.ts";
+import { moneySaid } from "../../engine/said-forms.ts";
+import { compactMoney, money, plainWords } from "../format.ts";
 import { renderRawNotesDocx } from "../raw-notes-docx.ts";
 import { renderReadoutKitDocx } from "../readout-kit.ts";
 import { loadRun } from "../render-run.ts";
@@ -53,4 +54,19 @@ test("the raw notes and the readout kit open, whatever characters a label holds"
     }
     assert.ok(seen, `${name}: each bad character shows as a replacement, none dropped`);
   }
+});
+
+test("an amount past 1e15, or no number at all, is never printed as a figure", () => {
+  for (const amount of [1e300, -1e300, 1.000001e15, -2e15, Infinity, Number.NaN]) {
+    for (const c of ["GBP", "USD", "AUD", "XXX"]) {
+      assert.equal(money(amount, c), "not measured");
+      assert.equal(compactMoney(amount, c), "not measured");
+      assert.equal(String(moneySaid(amount, c)), "not measured");
+    }
+  }
+  // Up to the limit, every whole unit is a figure as before.
+  assert.equal(money(1e15, "GBP"), "£1,000,000,000,000,000");
+  assert.equal(compactMoney(-1e15, "GBP"), "£-1000000000000000");
+  assert.equal(compactMoney(1e15, "GBP"), "£1000000000m");
+  assert.equal(String(moneySaid(999_999_999_999_999, "GBP")), "£999,999,999,999,999");
 });
