@@ -264,6 +264,8 @@ export const CLIENT_METHODS = [
   "query",
   "queryAll",
   "queryBatch",
+  // Salesforce's Composite call for REST queries and describes only, charged as one call (DECISIONS.md 908).
+  "compositeRead",
   "describe",
   "describeGlobal",
   "recordCounts",
@@ -283,6 +285,11 @@ export type ClientOptions = {
 };
 
 export type OrgLimit = { Max: number; Remaining: number };
+
+/** One read inside a Composite call: a REST query or an sObject describe, nothing else (DECISIONS.md 908). */
+export type CompositeRead = { referenceId: string } & ({ query: string; describe?: never } | { describe: string; query?: never });
+/** One subrequest's answer: Salesforce's body, or its error. */
+export type CompositeAnswer = { ok: true; body: unknown } | { ok: false; error: SalesforceError };
 /** The /limits entries kept for the integrations area and storage (roadmap 3.2). */
 export const REPORTED_LIMITS = ["DailyApiRequests", "DailyAsyncApexExecutions", "DataStorageMB", "FileStorageMB"] as const;
 const isLimit = (value: unknown): value is OrgLimit => typeof (value as OrgLimit)?.Max === "number" && typeof (value as OrgLimit)?.Remaining === "number";
@@ -553,6 +560,57 @@ export class SalesforceClient {
           out.push({ ok: false, error });
         }
       }
+    }
+    return out;
+  }
+
+  /**
+   * Up to 25 reads in one Composite call, at most 5 of them queries, each a REST
+   * query or a describe (DECISIONS.md 908). Salesforce charges the call once.
+   * One answer per read, by its referenceId. A subrequest's failure is that
+   * read's alone, as in queryBatch, except a lost session or the daily limit,
+   * which are the run's. An answer that doesn't give back exactly the reads sent
+   * is an error for the whole call, never a gap.
+   */
+  async compositeRead(reads: CompositeRead[]): Promise<Map<string, CompositeAnswer>> {
+    const res = await this.#send({
+      method: "POST",
+      path: this.#data("/composite"),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        allOrNone: false,
+        compositeRequest: reads.map((read) => ({
+          method: "GET",
+          url: read.query !== undefined ? this.#queryPath(read.query, "rest") : this.#data(`/sobjects/${read.describe}/describe`),
+          referenceId: read.referenceId,
+        })),
+      }),
+    });
+    const malformed = (why: string): SalesforceError => new SalesforceError(res.status, "BAD_COMPOSITE_RESPONSE", why);
+    let items: unknown;
+    try {
+      items = (JSON.parse(res.text) as { compositeResponse?: unknown } | null)?.compositeResponse;
+    } catch {
+      throw malformed("The composite response isn't JSON");
+    }
+    if (!Array.isArray(items) || items.length !== reads.length) throw malformed("The composite response doesn't hold one answer for each read");
+    const sent = new Set(reads.map((r) => r.referenceId));
+    const out = new Map<string, CompositeAnswer>();
+    for (const item of items as Array<{ referenceId?: unknown; httpStatusCode?: unknown; body?: unknown } | null>) {
+      const id = item?.referenceId;
+      if (typeof id !== "string" || !sent.has(id) || out.has(id)) throw malformed("The composite response names a read that wasn't sent, or one twice");
+      if (item!.httpStatusCode === 200) {
+        out.set(id, { ok: true, body: item!.body });
+        continue;
+      }
+      const status = typeof item!.httpStatusCode === "number" ? item!.httpStatusCode : 0;
+      const first = (Array.isArray(item!.body) ? item!.body[0] : item!.body) as { errorCode?: string; message?: string } | null | undefined;
+      const error = new SalesforceError(status, first?.errorCode ?? "UNKNOWN", first?.message ?? "Subrequest failed");
+      // A lost session or the daily limit inside one answer is the run's, not one read's (DECISIONS.md 702).
+      const kind = classifyError(error);
+      if (kind === "api_limit") throw new BudgetStopError(DAILY_LIMIT_EXHAUSTED);
+      if (kind === "auth_lost") throw error;
+      out.set(id, { ok: false, error });
     }
     return out;
   }

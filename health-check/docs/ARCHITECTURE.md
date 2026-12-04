@@ -92,8 +92,9 @@ AI readiness (`src/narrative/readiness.ts`, DECISIONS.md 236 to 245) is built wi
 Filtering by HTTP method wouldn't work in Salesforce. `GET tooling/executeAnonymous` runs Apex, a GET on an Apex REST class can do anything, and `POST ?_HttpMethod=PATCH` is an update. So `allowlist.ts` lists exact routes.
 
 - GET is allowed for: versions, limits, record counts, query and query paging (REST and Tooling), describe, and a report's describe in the Analytics API (`analytics/reports/<00O id>/describe`, nothing else under `analytics`: a GET on the report runs it), and the org's settings in the Connect REST API (`connect/organization` exactly, nothing else under `connect`; decision 740).
-- POST is allowed for two endpoints, each with its body inspected:
+- POST is allowed for three endpoints, each with its body inspected:
   - Composite batch: every subrequest must be a GET to the REST query route with safe SOQL.
+  - Composite (`composite` exactly, nothing under it; decision 908, for the fill-rate step): JSON with only `compositeRequest` and `allOrNone` (absent or false); 1 to 25 subrequests, at most 5 of them queries; each subrequest exactly `method`, `url` and a unique `referenceId` of letters, digits and underscores, no body or headers; `method` GET; no `@{` reference; each url rebuilt as a GET and passed through the allowlist itself, then only the REST query route or the sObject describe route, on the call's own API version. So it reads only what direct GETs may, and less.
   - Metadata SOAP: exactly one operation, either `retrieve` or `checkRetrieveStatus`, matching the `SOAPAction`.
 - SOQL must be a single SELECT. `FOR VIEW`, `FOR REFERENCE`, `FOR UPDATE`, `UPDATE TRACKING` and `UPDATE VIEWSTAT` are refused because they change data.
 

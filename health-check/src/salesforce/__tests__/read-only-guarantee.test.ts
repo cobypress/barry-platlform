@@ -29,15 +29,35 @@ describe("the client", () => {
   });
 });
 
+/** A Composite call that only reads: every subrequest a GET (DECISIONS.md 908). One with any other subrequest is a write. */
+const compositeReadsOnly = (request: TransportRequest): boolean => {
+  if (!/\/composite$/.test(new URL(request.url).pathname)) return false;
+  try {
+    const { compositeRequest } = JSON.parse(request.body ?? "") as { compositeRequest?: Array<{ method?: unknown }> };
+    return Array.isArray(compositeRequest) && compositeRequest.length > 0 && compositeRequest.every((sub) => sub?.method === "GET");
+  } catch {
+    return false;
+  }
+};
+
 /** An org that would let its user change anything: it answers like the synthetic org, and records anything that isn't a read. */
 class AdminOrg extends Simulator {
   readonly writes: TransportRequest[] = [];
   override async send(request: TransportRequest): Promise<TransportResponse> {
-    const read = request.method === "GET" || (request.method === "POST" && (/\/composite\/batch$/.test(new URL(request.url).pathname) || /\/services\/Soap\/m\//.test(request.url)));
+    const read = request.method === "GET" || (request.method === "POST" && (/\/composite\/batch$/.test(new URL(request.url).pathname) || compositeReadsOnly(request) || /\/services\/Soap\/m\//.test(request.url)));
     if (!read) this.writes.push(request);
     return super.send(request);
   }
 }
+
+describe("how the admin org tells a read from a write", () => {
+  const call = (methods: string[]): TransportRequest => ({ method: "POST", url: "https://synthetic.example.com/services/data/v66.0/composite", headers: {}, body: JSON.stringify({ allOrNone: false, compositeRequest: methods.map((method, i) => ({ method, url: "/services/data/v66.0/sobjects/Account/describe", referenceId: `r${i}` })) }) });
+  test("a Composite call is a read only when every subrequest is a GET", () => {
+    assert.equal(compositeReadsOnly(call(["GET", "GET"])), true);
+    for (const methods of [["GET", "POST"], ["PATCH"], ["DELETE", "GET"], ["get"], []]) assert.equal(compositeReadsOnly(call(methods)), false, methods.join(","));
+    assert.equal(compositeReadsOnly({ ...call(["GET"]), body: "not json" }), false);
+  });
+});
 
 describe("a health check as a full admin", () => {
   const org = new AdminOrg({ readOnly: false });

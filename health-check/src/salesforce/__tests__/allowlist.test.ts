@@ -22,6 +22,13 @@ const composite = (requests: unknown[], extra: Record<string, unknown> = {}): Sf
   body: JSON.stringify({ haltOnError: false, batchRequests: requests, ...extra }),
 });
 
+/** A Composite call (DECISIONS.md 908): reads only, each subrequest a bare GET. */
+const compositeCall = (requests: unknown[], extra: Record<string, unknown> = {}): SfRequest => ({
+  method: "POST",
+  path: `${V}/composite`,
+  body: JSON.stringify({ allOrNone: false, compositeRequest: requests, ...extra }),
+});
+
 const blocked = (request: SfRequest): void => assert.throws(() => authorise(request), ForbiddenOperationError, `${request.method} ${request.path}`);
 
 const ALLOWED: Array<[string, SfRequest]> = [
@@ -37,6 +44,7 @@ const ALLOWED: Array<[string, SfRequest]> = [
   ["analytics.reportDescribe", { method: "GET", path: `${V}/analytics/reports/00O000000000001AAA/describe` }],
   ["connect.organization", { method: "GET", path: `${V}/connect/organization` }],
   ["rest.compositeBatch", composite([{ method: "GET", url: `v66.0/query${q("SELECT Id FROM Account")}` }])],
+  ["rest.composite", compositeCall([{ method: "GET", url: `${V}/query${q("SELECT COUNT(Id) n FROM Account")}`, referenceId: "count0" }, { method: "GET", url: `${V}/sobjects/Account/describe`, referenceId: "describe0" }])],
   ["metadata.retrieve", soap("retrieve")],
   ["metadata.checkRetrieveStatus", soap("checkRetrieveStatus")],
 ];
@@ -70,7 +78,8 @@ describe("writes are refused", () => {
     ["delete a record", { method: "DELETE", path: `${V}/sobjects/Account/001000000000001AAA` }],
     ["upsert by external id", { method: "PATCH", path: `${V}/sobjects/Account/Ext__c/1`, body: "{}" }],
     ["sObject collections", { method: "POST", path: `${V}/composite/sobjects`, body: "{}" }],
-    ["composite graph", { method: "POST", path: `${V}/composite`, body: "{}" }],
+    ["a composite call with no subrequests", { method: "POST", path: `${V}/composite`, body: "{}" }],
+    ["composite graph", { method: "POST", path: `${V}/composite/graph`, body: "{}" }],
     ["composite tree", { method: "POST", path: `${V}/composite/tree/Account`, body: "{}" }],
     ["Tooling create", { method: "POST", path: `${V}/tooling/sobjects/ApexClass`, body: "{}" }],
     ["Tooling composite", { method: "POST", path: `${V}/tooling/composite/batch`, body: "{}" }],
@@ -215,6 +224,153 @@ describe("composite batch", () => {
   test("an empty batch", () => blocked(composite([])));
   test("an unexpected top-level key", () => blocked(composite([sub(select)], { allOrNone: true })));
   test("a body that isn't JSON", () => blocked({ method: "POST", path: `${V}/composite/batch`, body: "not json" }));
+  // A key given twice is read as its last copy here; Salesforce's parser may take another. Only the plain
+  // form JSON.stringify writes is let through (DECISIONS.md 908), and this route's rule changed with it.
+  describe("a body only in its plain form", () => {
+    const raw = (body: string): SfRequest => ({ method: "POST", path: `${V}/composite/batch`, body });
+    const url = JSON.stringify(select);
+    test("the plain form passes", () => assert.equal(authorise(raw(`{"haltOnError":false,"batchRequests":[{"method":"GET","url":${url}}]}`)), "rest.compositeBatch"));
+    test("a duplicate method", () => blocked(raw(`{"haltOnError":false,"batchRequests":[{"method":"POST","method":"GET","url":${url}}]}`)));
+    test("a duplicate url", () => blocked(raw(`{"haltOnError":false,"batchRequests":[{"method":"GET","url":"v66.0/sobjects/Account","url":${url}}]}`)));
+    test("a duplicate batchRequests", () => blocked(raw(`{"haltOnError":false,"batchRequests":[{"method":"POST","url":"v66.0/sobjects/Account"}],"batchRequests":[{"method":"GET","url":${url}}]}`)));
+    test("insignificant whitespace", () => {
+      blocked(raw(`{"haltOnError": false,"batchRequests":[{"method":"GET","url":${url}}]}`));
+      blocked(raw(`${JSON.stringify({ haltOnError: false, batchRequests: [sub(select)] })}\n`));
+      blocked(raw(JSON.stringify({ haltOnError: false, batchRequests: [sub(select)] }, null, 2)));
+    });
+  });
+});
+
+// DECISIONS.md 908: Salesforce's Composite call, for the fill-rate step's counts and describes. Each
+// subrequest is rebuilt as a GET and passed through authorise itself, then must be a REST query or a
+// describe: a strict subset of what a direct GET may read.
+describe("composite", () => {
+  const sub = (url: string, referenceId = "r0", method = "GET") => ({ method, url, referenceId });
+  const select = `${V}/query${q("SELECT COUNT(Id) n FROM Account")}`;
+  const describeAccount = `${V}/sobjects/Account/describe`;
+  const subs = (n: number, url = describeAccount) => Array.from({ length: n }, (_, i) => sub(url, `r${i}`));
+
+  test("allOrNone may be left out, or false", () => {
+    assert.equal(authorise({ method: "POST", path: `${V}/composite`, body: JSON.stringify({ compositeRequest: [sub(select)] }) }), "rest.composite");
+    assert.equal(authorise(compositeCall([sub(select)])), "rest.composite");
+  });
+  test("25 subrequests, 5 of them queries", () => assert.equal(authorise(compositeCall([...subs(5, select), ...subs(20).map((s, i) => ({ ...s, referenceId: `d${i}` }))])), "rest.composite"));
+
+  // The composite batch cases, each in this route's shape.
+  test("a write subrequest", () => blocked(compositeCall([sub(`${V}/sobjects/Account`, "r0", "POST")])));
+  test("a PATCH subrequest", () => blocked(compositeCall([sub(`${V}/sobjects/Account/001000000000001AAA`, "r0", "PATCH")])));
+  test("a DELETE subrequest", () => blocked(compositeCall([sub(`${V}/sobjects/Account/001000000000001AAA`, "r0", "DELETE")])));
+  test("a POST to the query route", () => blocked(compositeCall([sub(select, "r0", "POST")])));
+  test("a lower-case get", () => blocked(compositeCall([sub(select, "r0", "get")])));
+  test("a GET to a path that isn't a query or a describe", () => blocked(compositeCall([sub(`${V}/sobjects/Account/001000000000001AAA`)])));
+  test("Tooling", () => {
+    blocked(compositeCall([sub(`${V}/tooling/query${q("SELECT Id FROM ApexClass")}`)]));
+    blocked(compositeCall([sub(`${V}/tooling/sobjects/ApexClass/describe`)]));
+  });
+  test("routes a direct GET may take, but not inside composite", () => {
+    for (const url of [`${V}/limits`, `${V}/limits/recordCount`, "/services/data/", `${V}/sobjects`, `${V}/query/01g000000000001AAA-2000`, `${V}/analytics/reports/00O000000000001AAA/describe`, `${V}/connect/organization`]) blocked(compositeCall([sub(url)]));
+  });
+  test("composite inside composite", () => {
+    blocked(compositeCall([sub(`${V}/composite`)]));
+    blocked(compositeCall([sub(`${V}/composite/batch`)]));
+  });
+  test("one bad subrequest among good ones", () => blocked(compositeCall([sub(select, "r0"), sub(`${V}/sobjects/Account`, "r1", "POST")])));
+  test("unsafe SOQL inside a subrequest", () => {
+    for (const soql of ["SELECT Id FROM Account FOR VIEW", "SELECT Id FROM Account FOR REFERENCE", "SELECT Id FROM Account FOR UPDATE", "DELETE FROM Account"]) blocked(compositeCall([sub(`${V}/query${q(soql)}`)]));
+  });
+  test("an unfilterable field is stopped as a direct GET's is", () => {
+    assert.throws(() => authorise(compositeCall([sub(`${V}/query${q("SELECT Id FROM LoginHistory WHERE Status = 'Success'")}`)])), UnfilterableFieldError);
+  });
+  test("a subrequest that smuggles a body", () => {
+    blocked(compositeCall([{ ...sub(select), body: { Name: "x" } }]));
+    blocked(compositeCall([{ ...sub(select), richInput: { Name: "x" } }]));
+  });
+  test("a subrequest with headers", () => blocked(compositeCall([{ ...sub(select), httpHeaders: { "X-HTTP-Method-Override": "PATCH" } }])));
+  test("a subrequest with any other key, or without one of its three", () => {
+    blocked(compositeCall([{ ...sub(select), x: 1 }]));
+    blocked(compositeCall([{ method: "GET", url: select }]));
+    blocked(compositeCall([{ url: select, referenceId: "r0" }]));
+    blocked(compositeCall([{ method: "GET", referenceId: "r0" }]));
+  });
+  test("a subrequest that isn't an object", () => {
+    blocked(compositeCall([select]));
+    blocked(compositeCall([null]));
+    blocked(compositeCall([[sub(select)]]));
+  });
+  test("an override inside a subrequest", () => blocked(compositeCall([sub(`${select}&_HttpMethod=DELETE`)])));
+  test("an override in another case", () => blocked(compositeCall([sub(`${select}&_HTTPMETHOD=DELETE`)])));
+  test("an override on a describe", () => blocked(compositeCall([sub(`${describeAccount}?_HttpMethod=DELETE`)])));
+  test("a parameter on a describe", () => blocked(compositeCall([sub(`${describeAccount}?x=1`)])));
+  test("a second q inside a subrequest", () => blocked(compositeCall([sub(`${select}&q=${encodeURIComponent("SELECT Id FROM Account FOR VIEW")}`)])));
+  test("a query with no q", () => blocked(compositeCall([sub(`${V}/query`)])));
+  test("a raw tab or newline inside a subrequest", () => {
+    blocked(compositeCall([sub(`${V}/query?q=SELECT%20Id%20FROM%20Account%20FO\tR%20VIEW`)]));
+    blocked(compositeCall([sub(`${V}/query?q=SELECT\nId%20FROM%20Account`)]));
+    blocked(compositeCall([sub(`${V}/sobjects/Account/describe\u0000`)]));
+  });
+  test("a reference to another subrequest's answer", () => {
+    blocked(compositeCall([sub(`${V}/sobjects/@{r0.name}/describe`, "r1")]));
+    blocked(compositeCall([sub(`${V}/query?q=SELECT%20Id%20FROM%20@{r0.name}`, "r1")]));
+    blocked(compositeCall([sub(`${V}/query?q=SELECT%20Id%20FROM%20%40%7Br0.name%7D`, "r1")]));
+  });
+  test("a repeated or bad referenceId", () => {
+    blocked(compositeCall([sub(select, "r0"), sub(describeAccount, "r0")]));
+    for (const id of ["", "a b", "a-b", "a.b", "@{x}", "x".repeat(41), "é"]) blocked(compositeCall([sub(select, id)]));
+    blocked(compositeCall([{ method: "GET", url: select, referenceId: 1 }]));
+  });
+  // As on composite batch: only the plain form JSON.stringify writes, so no key is read one way here and another by Salesforce.
+  describe("a body only in its plain form", () => {
+    const raw = (body: string): SfRequest => ({ method: "POST", path: `${V}/composite`, body });
+    const url = JSON.stringify(select);
+    test("the plain form passes", () => assert.equal(authorise(raw(`{"allOrNone":false,"compositeRequest":[{"method":"GET","url":${url},"referenceId":"r0"}]}`)), "rest.composite"));
+    test("a duplicate method", () => blocked(raw(`{"allOrNone":false,"compositeRequest":[{"method":"PATCH","method":"GET","url":${url},"referenceId":"r0"}]}`)));
+    test("a duplicate url", () => blocked(raw(`{"allOrNone":false,"compositeRequest":[{"method":"GET","url":"${V}/sobjects/Account/001000000000001AAA","url":${url},"referenceId":"r0"}]}`)));
+    test("a duplicate compositeRequest", () => blocked(raw(`{"allOrNone":false,"compositeRequest":[{"method":"POST","url":"${V}/sobjects/Account","referenceId":"r0"}],"compositeRequest":[{"method":"GET","url":${url},"referenceId":"r0"}]}`)));
+    test("insignificant whitespace", () => {
+      blocked(raw(`{"allOrNone":false, "compositeRequest":[{"method":"GET","url":${url},"referenceId":"r0"}]}`));
+      blocked(raw(`${JSON.stringify({ allOrNone: false, compositeRequest: [sub(select)] })}\n`));
+      blocked(raw(JSON.stringify({ allOrNone: false, compositeRequest: [sub(select)] }, null, 2)));
+    });
+  });
+  test("6 queries", () => blocked(compositeCall(subs(6, select))));
+  test("26 subrequests", () => blocked(compositeCall(subs(26))));
+  test("an empty call", () => blocked(compositeCall([])));
+  test("allOrNone true, or anything but false", () => {
+    for (const value of [true, "false", 0, null]) blocked(compositeCall([sub(select)], { allOrNone: value }));
+  });
+  test("an unexpected top-level key", () => {
+    blocked(compositeCall([sub(select)], { collateSubrequests: true }));
+    blocked(compositeCall([sub(select)], { batchRequests: [] }));
+    blocked({ method: "POST", path: `${V}/composite`, body: JSON.stringify({ batchRequests: [{ method: "GET", url: `v66.0/query${q("SELECT Id FROM Account")}` }] }) });
+  });
+  test("a body that isn't JSON, or isn't an object", () => {
+    blocked({ method: "POST", path: `${V}/composite`, body: "not json" });
+    blocked({ method: "POST", path: `${V}/composite` });
+    for (const body of ["null", "[]", "1", JSON.stringify([{ compositeRequest: [sub(select)] }]), JSON.stringify({ compositeRequest: {} })]) blocked({ method: "POST", path: `${V}/composite`, body });
+  });
+  test("a query string on the POST itself", () => {
+    blocked({ ...compositeCall([sub(select)]), path: `${V}/composite?x=1` });
+    blocked({ ...compositeCall([sub(select)]), path: `${V}/composite?_HttpMethod=PATCH` });
+  });
+  test("a describe of a path with .., %2f, // or a backslash", () => {
+    for (const url of [`${V}/sobjects/../sobjects/Account/describe`, `${V}/sobjects/Account/../describe`, `${V}/sobjects/Account%2fdescribe`, `${V}/sobjects/Account%2Fx/describe`, `${V}/sobjects/%2e%2e/describe`, `//evil.example.com${V}/sobjects/Account/describe`, `${V}//sobjects/Account/describe`, `${V}/sobjects/Account\\describe`, `${V}/sobjects/Acc\\ount/describe`]) {
+      blocked(compositeCall([sub(url)]));
+    }
+  });
+  test("a url that isn't a path on the instance", () => {
+    for (const url of [`https://evil.example.com${V}/sobjects/Account/describe`, `v66.0/query${q("SELECT Id FROM Account")}`, `services/data/v66.0/sobjects/Account/describe`]) blocked(compositeCall([sub(url)]));
+  });
+  test("a url on a version form the allowlist doesn't accept, or another version than the call's", () => {
+    for (const url of ["/services/data/66.0/sobjects/Account/describe", "/services/data/v66/sobjects/Account/describe", "/services/data/vXX.X/sobjects/Account/describe", "/services/data/v66.0.1/sobjects/Account/describe", "/services/data/v65.0/sobjects/Account/describe"]) {
+      blocked(compositeCall([sub(url)]));
+    }
+  });
+  test("only the exact path: a trailing slash or anything under composite is not this route", () => {
+    blocked({ ...compositeCall([sub(select)]), path: `${V}/composite/` });
+    blocked({ ...compositeCall([sub(select)]), path: `${V}/composite/x` });
+    blocked({ ...compositeCall([sub(select)]), path: `${V}/tooling/composite` });
+    blocked({ ...compositeCall([sub(select)]), path: "/services/data/66.0/composite" });
+  });
 });
 
 describe("Metadata API", () => {

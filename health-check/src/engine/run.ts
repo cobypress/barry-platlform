@@ -25,7 +25,7 @@ import { completeProfile, gateFor, orgProfileExtractor } from "../extract/org-pr
 import { buildInventory, errorClass, INVENTORY_FILE, inventoryExtractorsFor } from "../extract/inventory.ts";
 import { buildComplexity, COMPLEXITY_FILE } from "../complexity/read.ts";
 import { summariseFacts } from "../facts/summary.ts";
-import { LIMITS_AT_START_FILE, monthsBefore, noteRefusals, parseLimitsReading, type ConnectedUser, type LimitsReading, type ExtractContext, type Extractor, type PartialStore, type Sourced } from "../extract/types.ts";
+import { LIMITS_AT_START_FILE, monthsBefore, noteRefusals, parseLimitsReading, withStepLog, type ConnectedUser, type LimitsReading, type ExtractContext, type Extractor, type PartialStore, type Sourced } from "../extract/types.ts";
 import { buildHandbook, HANDBOOK_FILE, labelApexModifiers, labelComponentModifiers, recentChanges } from "../handbook/build.ts";
 import type { UserRow } from "../extract/users.ts";
 import { usersExtractor } from "../extract/users.ts";
@@ -392,7 +392,8 @@ async function runHealthCheckWithin(options: RunOptions): Promise<RunResult> {
       // On the worker's last delivery, a transient fault of one read costs that read (DECISIONS.md 702).
       const delivered = (): Promise<unknown> => (options.lastDelivery === true ? lastDelivery.run(true, () => extractor.run(ctx)) : extractor.run(ctx));
       const read = (): Promise<unknown> => (gate ? readGate.run(gate, delivered) : delivered());
-      const output = shareRepeatedValues(await noteRefusals((r) => refused.push({ step: extractor.id, ...r }), read));
+      // A step's line about how it read, for our log only (DECISIONS.md 908).
+      const output = shareRepeatedValues(await noteRefusals((r) => refused.push({ step: extractor.id, ...r }), () => withStepLog((line) => log(`  ${extractor.id}: ${line}`), read)));
       keepRefused(run, refused, log);
       if (extractor.id === orgProfileExtractor.id) keepProfile(output as OrgProfile);
       keepSkipped(run, skipped, log);

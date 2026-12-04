@@ -119,6 +119,21 @@ export function unavailable<T>(source: SourceInfo, err: unknown): Sourced<T> {
 // its log. Nothing a customer reads holds a code.
 const refusals = new AsyncLocalStorage<(read: Omit<RefusedRead, "step">) => void>();
 
+// Where a step's line for our log goes while it runs, for what is no refused read (DECISIONS.md 908): how it
+// read, never what it couldn't. The run sets it around each step and writes the line, after the step's id, to
+// its log alone: never run.json's readsRefused, never anything a customer reads.
+const stepLog = new AsyncLocalStorage<(line: string) => void>();
+
+/** A line for our log about how the step read. Our words only: never an org's or a person's name. */
+export function logForUs(line: string): void {
+  stepLog.getStore()?.(line);
+}
+
+/** Runs a step, passing each line it writes for our log to `log`. */
+export function withStepLog<T>(log: (line: string) => void, run: () => Promise<T>): Promise<T> {
+  return stepLog.run(log, run);
+}
+
 /** Runs a step, passing each read Salesforce refused with a code we didn't take before 702 to `note`. */
 export function noteRefusals<T>(note: (read: Omit<RefusedRead, "step">) => void, run: () => Promise<T>): Promise<T> {
   return refusals.run(note, run);

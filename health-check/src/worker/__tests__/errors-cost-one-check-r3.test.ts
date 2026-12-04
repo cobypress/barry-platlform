@@ -69,7 +69,7 @@ class Unrecoverable extends Error {
 const bull: BullModule = { Worker: FakeWorker as unknown as BullModule["Worker"], Queue: FakeQueue as unknown as BullModule["Queue"], UnrecoverableError: Unrecoverable };
 
 type Mode = "automatic" | "consultant";
-type Hook = (r: TransportRequest) => TransportResponse | null;
+type Hook = (r: TransportRequest) => TransportResponse | Promise<TransportResponse> | null;
 
 /**
  * A run on the heavy queue, delivered as BullMQ 5 delivers it (three tries):
@@ -381,10 +381,21 @@ describe("one read that fails every time is the org's, not an outage (round 3, t
   });
 });
 
-const isComposite = (r: TransportRequest): boolean => r.url.includes("/composite/batch");
+/** A composite batch, or the fill rates' Composite call (DECISIONS.md 908). */
+const isComposite = (r: TransportRequest): boolean => /\/composite(\/batch)?$/.test(new URL(r.url).pathname);
+/** Answers a Composite call's describes as the recording has them, so only its counts are changed. */
+const asRecorded = new AutomaticReplay();
 /** Every count in a composite call answered 503: Salesforce down for those counts. */
-const composite503 = (r: TransportRequest): TransportResponse | null => {
+const composite503 = (r: TransportRequest): TransportResponse | Promise<TransportResponse> | null => {
   if (!isComposite(r)) return null;
+  if (new URL(r.url).pathname.endsWith("/composite")) {
+    const sent = (JSON.parse(String(r.body)) as { compositeRequest: Array<{ url: string }> }).compositeRequest;
+    return asRecorded.send(r).then((res) => {
+      const body = JSON.parse(res.text) as { compositeResponse: Array<Record<string, unknown>> };
+      body.compositeResponse = body.compositeResponse.map((item, i) => (sent[i]!.url.includes("/query?") ? { ...item, httpStatusCode: 503, body: [{ errorCode: "SERVER_UNAVAILABLE", message: "SF WORDING" }] } : item));
+      return { ...res, text: JSON.stringify(body) };
+    });
+  }
   const reqs = (JSON.parse(String(r.body)) as { batchRequests: Array<{ url: string }> }).batchRequests;
   return { status: 200, header: () => null, text: JSON.stringify({ hasErrors: true, results: reqs.map(() => ({ statusCode: 503, result: [{ errorCode: "SERVER_UNAVAILABLE", message: "SF WORDING" }] })) }) };
 };
@@ -524,8 +535,11 @@ describe("706's stage read with 702's retry (merge check)", () => {
     await w.deliver(2);
     assert.equal(w.stored().run.status, "released");
     assert.ok(!(runJson(w.deps.runsDir).readsRefused ?? []).some((r) => r.step === "opportunity-stages"));
-    const stages = JSON.parse(readFileSync(join(w.deps.runsDir, RUN_ID, "checkpoints", "opportunity-stages.json"), "utf8")) as { output?: { probabilityRefused?: unknown; missingFields?: unknown } };
-    assert.equal(stages.output?.probabilityRefused, undefined);
-    assert.equal(stages.output?.missingFields, undefined);
+    // The checkpoint is the read itself: its keys at the top, the stages under data.
+    const stages = JSON.parse(readFileSync(join(w.deps.runsDir, RUN_ID, "checkpoints", "opportunity-stages.json"), "utf8")) as { status: string; data?: unknown[]; probabilityRefused?: unknown; missingFields?: unknown };
+    assert.equal(stages.status, "ok");
+    assert.ok(Array.isArray(stages.data) && stages.data.length > 0);
+    assert.equal(stages.probabilityRefused, undefined);
+    assert.equal(stages.missingFields, undefined);
   });
 });

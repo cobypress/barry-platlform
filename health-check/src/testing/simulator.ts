@@ -442,10 +442,16 @@ export class Simulator implements Transport {
     if (path.endsWith("/limits")) return jsonResponse(200, { DailyApiRequests: { Max: this.#limit, Remaining: this.#limit - this.#used }, ...(this.#asyncApex ? { DailyAsyncApexExecutions: this.#asyncApex } : {}), ...this.#storage, ...this.#extraLimits }, this.#limitInfo);
 
     this.#used++;
-    if (path.endsWith("/limits/recordCount")) return jsonResponse(200, { sObjects: this.#d.recordCounts }, this.#limitInfo);
     if (path.endsWith("/composite/batch")) return this.#composite(request);
+    if (path.endsWith("/composite")) return this.#compositeCall(request, url.origin);
     if (path.includes("/Soap/m/")) return this.#soap(request);
+    return this.#read(url);
+  }
 
+  /** A GET, answered from the org: sent alone, or as one of a Composite call's subrequests. */
+  async #read(url: URL): Promise<TransportResponse> {
+    const path = url.pathname;
+    if (path.endsWith("/limits/recordCount")) return jsonResponse(200, { sObjects: this.#d.recordCounts }, this.#limitInfo);
     if (/\/connect\/organization\/?$/.test(path)) return this.#orgSettingsAnswer();
     const report = path.match(/\/analytics\/reports\/([A-Za-z0-9]+)\/describe$/);
     if (report) {
@@ -477,6 +483,23 @@ export class Simulator implements Transport {
       return jsonResponse(200, this.#paged(result, 0), this.#limitInfo);
     }
     return jsonResponse(404, [{ errorCode: "NOT_FOUND", message: `No route for ${path}` }], this.#limitInfo);
+  }
+
+  /**
+   * Salesforce's Composite call (DECISIONS.md 908): each subrequest answered by
+   * the GET handlers above, so every fixture serves it unchanged, and 200 for
+   * the call with each subrequest's own status. One call on the usage header,
+   * whatever it holds. A subrequest that isn't a GET is refused, the call with it.
+   */
+  async #compositeCall(request: TransportRequest, origin: string): Promise<TransportResponse> {
+    const { compositeRequest } = JSON.parse(request.body!) as { compositeRequest: Array<{ method: string; url: string; referenceId: string }> };
+    if (compositeRequest.some((sub) => sub.method !== "GET")) return jsonResponse(400, [{ errorCode: "INVALID_OPERATION", message: "The simulator answers only GET subrequests." }], this.#limitInfo);
+    const compositeResponse = [];
+    for (const sub of compositeRequest) {
+      const res = await this.#read(new URL(`${origin}${sub.url}`));
+      compositeResponse.push({ body: JSON.parse(res.text) as unknown, httpHeaders: {}, httpStatusCode: res.status, referenceId: sub.referenceId });
+    }
+    return jsonResponse(200, { compositeResponse }, this.#limitInfo);
   }
 
   /**
