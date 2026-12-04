@@ -16,7 +16,6 @@ import { andList, moneySaid } from "../../engine/said-forms.ts";
 import { sayable } from "../sayable.ts";
 import { dimensionWords } from "./process.ts";
 import { pathMetrics } from "./paths/variants.ts";
-import { cutAtWord } from "../../narrative/prompt.ts";
 import { pathInsights } from "./paths/insights.ts";
 import { probabilityMetrics, probabilityVsReality } from "./probability/index.ts";
 
@@ -169,19 +168,18 @@ function divergenceValue(ctx: RuleContext, metric: Extract<Metric, { status: "me
 
 /** The most stages a list names. Past it, the first ones and how many more (DECISIONS.md 918). */
 const STAGES_LISTED = 20;
-/** A name in a list cut short ends at a word's end within this many characters, then "…", as a prompt cuts a name (cutAtWord). */
-const STAGE_NAME_CHARS = 80;
 
 /**
  * The stages, joined by `join`: all of them while there are no more than
- * STAGES_LISTED, as ever; past it the first STAGES_LISTED, each name cut short,
- * then how many more. An org with 1,000 stage names of 255 characters made one
- * sentence 257,000 characters long (DECISIONS.md 918).
+ * STAGES_LISTED, as ever; past it the first STAGES_LISTED, each whole, then how
+ * many more. An org with 1,000 stage names of 255 characters made one sentence
+ * 257,000 characters long (DECISIONS.md 918). A name is never cut: the name
+ * guard reads it whole, and a cut one could leave part of a person's name.
  */
 function stagesSaid(stages: string[], join: (parts: Said[]) => Said): Said {
   if (stages.length <= STAGES_LISTED) return join(stages.map((s) => said`${org(s)}`));
   const more = stages.length - STAGES_LISTED;
-  const shown = stages.slice(0, STAGES_LISTED).map((s) => said`${org(cutAtWord(s, STAGE_NAME_CHARS))}`);
+  const shown = stages.slice(0, STAGES_LISTED).map((s) => said`${org(s)}`);
   return named(said`${joinSaid(shown, ", ")} and ${more} more`, { moreStages: more });
 }
 

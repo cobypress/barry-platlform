@@ -12,8 +12,8 @@ import { buildDataset, checkNumbers } from "../../numbercheck/index.ts";
 import { scoreDomains } from "../scoring.ts";
 import type { Calibration, Finding } from "../../schemas/index.ts";
 
-// A long list of stages the calibration doesn't cover names the first 20 and
-// how many more, each name cut short (DECISIONS.md 918). An org with 1,000
+// A long list of stages the calibration doesn't cover names the first 20,
+// whole, and how many more (DECISIONS.md 918). An org with 1,000
 // stage names of 255 characters made a 257,000-character sentence. With 20 or
 // fewer, every sentence is as it was.
 
@@ -94,20 +94,23 @@ describe("the stages the calibration doesn't cover: at most 20 named (DECISIONS.
     assert.ok(text(automaticRun(21, "settings")).includes(`${short(19)} and 1 more.`));
   });
 
-  test("each name in a cut list is cut at a word's end within 80 characters, and ends in an ellipsis", () => {
-    for (const a of [consultantRun(1000, "deals", long), automaticRun(1000, "settings", long), automaticRun(1000, "deals", long)]) {
-      const said = text(a);
-      assert.ok(said.length < 6000, `${said.length} characters`);
-      assert.ok(said.includes(" and 980 more"));
-      // The names sort as text: "0 0 0 …", "1 0 0 …", "10 0 0 …".
-      const first = [...Array.from({ length: 1000 }, (_, i) => long(i))].sort().slice(0, 20);
-      // A word running past the 80th character is left out whole.
-      const cut = (s: string): string => `${(/\S/.test(s[80]!) ? s.slice(0, 80).replace(/\S+$/u, "") : s.slice(0, 80)).trimEnd()}…`;
-      assert.ok(said.includes(first.map(cut).join(", ")));
-      for (const s of first) assert.ok(cut(s).length <= 81);
-    }
-    // 20 long names: as today, whole.
-    assert.equal(text(automaticRun(20, "settings", long)), FROM_SETTINGS(Array.from({ length: 20 }, (_, i) => long(i)).sort().join(", ")));
+  test("each name is printed whole, as a list of 20 or fewer prints it", () => {
+    const said = text(automaticRun(1000, "settings", long));
+    assert.ok(said.includes(" and 980 more"));
+    // The names sort as text: "0 0 0 …", "1 0 0 …", "10 0 0 …".
+    const first = Array.from({ length: 1000 }, (_, i) => long(i)).sort().slice(0, 20);
+    assert.equal(said, FROM_SETTINGS(`${first.join(", ")} and 980 more`));
+    assert.ok(said.length < 6000, `${said.length} characters`);
+  });
+
+  test("a person's name in a stage's name is a token, as it is in a list of 20", () => {
+    const person = (automatic.get("users").data as Array<{ Name: string }>).map((u) => u.Name).find(Boolean)!;
+    const named = (i: number): string => (i === 0 ? `Awaiting sign off from ${"very ".repeat(10)} ${person} and team` : short(i));
+    const [few, many] = [text(automaticRun(20, "settings", named)), text(automaticRun(25, "settings", named))];
+    const shown = (t: string): string => t.slice(t.indexOf("Awaiting"), t.indexOf(", Stage 0001"));
+    assert.equal(shown(many), shown(few));
+    assert.equal(shown(many), `Awaiting sign off from ${"very ".repeat(10)} [[user:U0001]] and team`);
+    assert.ok(!many.includes(person.split(" ")[0]!), "no part of the person's name");
   });
 
   test("the count left traces: the number check passes the summary, and the strict trace finds nothing more untraced", () => {
