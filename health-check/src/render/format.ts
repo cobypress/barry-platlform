@@ -76,8 +76,11 @@ export function escapeXml(text: string): string {
 // "the calibrated minimum", "the connected user", "rules", an object's API
 // name. A customer reads a consultant's report, so what's printed says the same
 // things the way we'd say them to the customer. The figures are untouched.
+const NONE_YET = /\b0 ([^.]{1,200}?) is below the calibrated minimum of (\d+)/g;
 const PLAIN: Array<[RegExp, string | ((...groups: string[]) => string)]> = [
-  [/\b0 ([^.]+?) is below the calibrated minimum of (\d+)/g, "There are no $1 yet, and we need at least $2 for a reliable figure"],
+  // Sentence by sentence, as no match holds a full stop, and bounded: a long run of "0 0 0" in an org's words
+  // would otherwise cost the square of its length (DECISIONS.md 916).
+  [/[^.]+/g, (sentence: string) => (sentence.includes(" is below the calibrated minimum of ") ? sentence.replace(NONE_YET, "There are no $1 yet, and we need at least $2 for a reliable figure") : sentence)],
   [/ is below the calibrated minimum of (\d+)/g, " is fewer than the $1 we need for a reliable figure"],
   [/,? under the calibrated minimum of (\d+)/g, ", fewer than the $1 we need"],
   [/Sample below the calibrated minimum(?: \((\d+) of (\d+)\))?/g, "Too few to measure reliably"],
