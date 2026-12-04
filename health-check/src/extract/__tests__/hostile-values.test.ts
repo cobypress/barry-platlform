@@ -10,11 +10,11 @@ import { tempDir } from "../../testing/harness.ts";
 import { loadCalibration, syntheticProvider } from "../../testing/replay.ts";
 import { Simulator } from "../../testing/simulator.ts";
 import * as org from "../../testing/synthetic-org.ts";
-import { SalesforceClient } from "../../salesforce/client.ts";
+import { SalesforceClient, UnsentReadError } from "../../salesforce/client.ts";
 import { ApiBudget, BudgetStopError } from "../../salesforce/budget.ts";
 import { metadataExtractor } from "../automation.ts";
 import { AS_OF } from "../../testing/synthetic-org.ts";
-import { isWellFormed, readSoql, soqlString, type ExtractContext } from "../types.ts";
+import { batchRefused, isWellFormed, readSoql, soqlString, type ExtractContext } from "../types.ts";
 
 // DECISIONS.md 916: odd characters in what an org admin typed can't break a run.
 // A lone UTF-16 half (KAN-164's attacker put one in an account name and a stage
@@ -88,4 +88,12 @@ test("the attacker's account name and stage names: the run completes, and the li
   assert.equal(findings.find((f) => f.ruleId === "dq.duplicate-accounts")!.status, "issue");
   const lists = (JSON.parse(readFileSync(join(res.dir, "action-lists.json"), "utf8")) as { lists: Array<{ ruleId: string; part?: unknown }> }).lists;
   assert.ok(lists.find((l) => l.ruleId === "dq.duplicate-accounts")?.part, "the accounts listed are said to be a part");
+});
+
+test("a composite batch the client couldn't build gives every query the unsent sentence, and throws nothing", () => {
+  const soqls = ["SELECT Id FROM Account", "SELECT Id FROM Contact"];
+  assert.deepEqual(batchRefused(new UnsentReadError(new URIError("URI malformed")), soqls), [
+    "Account couldn't be read, because a value in the org couldn't be put into the request to Salesforce.",
+    "Contact couldn't be read, because a value in the org couldn't be put into the request to Salesforce.",
+  ]);
 });

@@ -12,7 +12,7 @@ import { loadRun } from "../../render/render-run.ts";
 import { pageText } from "../../worker/portal-documents.ts";
 import { loadExtracts, tempDir } from "../../testing/harness.ts";
 import { loadCalibration, syntheticProvider } from "../../testing/replay.ts";
-import { Simulator } from "../../testing/simulator.ts";
+import { Simulator, SYNTHETIC_RECORDS } from "../../testing/simulator.ts";
 import * as org from "../../testing/synthetic-org.ts";
 import type { OpportunityExtract } from "../opportunities.ts";
 
@@ -59,4 +59,23 @@ test("the missing-amount list says why, and the note's figure traces", () => {
   const shadow = checked.strictShadow;
   assert.ok(shadow?.ok);
   assert.deepEqual(shadow.shadow.figures.filter((f) => f.figure === "1"), []);
+});
+
+test("a deal wound back to a history entry whose Amount was too large has no amount, and is marked", async () => {
+  // A won deal changed since the run's date: its last entry by then held 3e15, so the wind-back takes that
+  // entry's Amount, read as none, and its marker; the deal's own Amount read now is a real one.
+  const pipeline = structuredClone(org.pipeline) as typeof org.pipeline;
+  const T = Date.parse(org.AS_OF);
+  const rowsOf = (id: string) => pipeline.history.filter((h) => h.OpportunityId === id && Date.parse(h.CreatedDate) <= T).sort((a, b) => a.CreatedDate.localeCompare(b.CreatedDate));
+  const deal = pipeline.opportunities.find((o) => o.IsWon && o.Id !== junk.Id && typeof o.Amount === "number" && rowsOf(o.Id).length > 0)!;
+  const last = rowsOf(deal.Id).at(-1)!;
+  last.Amount = 3e15;
+  pipeline.history.push({ ...last, Id: org.sfId("008", 950_001), Amount: deal.Amount, CreatedDate: new Date(T + 6 * 3_600_000).toISOString().replace("Z", "+0000") });
+  const wound = await runHealthCheck({ provider: syntheticProvider, calibration: loadCalibration(), modules: SALES_CLOUD_MODULES, outDir: tempDir(), now: new Date(org.AS_OF), transport: new Simulator({ records: { ...SYNTHETIC_RECORDS, pipeline } }), connectedUser: org.CONNECTED_USER, log: () => {} });
+  const extract = loadExtracts(wound.dir).get("opportunities") as OpportunityExtract;
+  assert.ok((extract.sinceTheRun?.woundBack ?? 0) > 0, "the deal was wound back");
+  const read = extract.opportunities.status === "ok" ? extract.opportunities.data.find((o) => o.Id === deal.Id) : undefined;
+  assert.equal(read?.Amount, null);
+  assert.equal(read?.AmountTooLarge, true);
+  assert.ok((extract.amountsTooLarge ?? 0) >= 1);
 });
