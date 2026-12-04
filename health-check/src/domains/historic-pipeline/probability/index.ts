@@ -8,6 +8,7 @@ import { loadPipeline, type PipelineData } from "../cohort.ts";
 import { base, closedInWindow, dimensions, groupBy, measured, notMeasurable, round1, SEGMENT_NOTE, unmappedReason } from "../metrics.ts";
 import { closedFromOpen } from "../outcomes.ts";
 import { MIN_EACH_OUTCOME, WHOLE_SHARE, WIN_GAP, Z_FLOOR, zBar } from "../paths/insights.ts";
+import { WITH_OPEN_STAGE } from "../paths/variants.ts";
 import { cohortDeals, dayPlus, daySaid, historyTooRecentSaid, LAG_QUANTILE, OPEN_SHARE, periodOf, reached, type CohortDeal } from "../reached.ts";
 import { outside, wilson, type Interval } from "./wilson.ts";
 
@@ -227,7 +228,8 @@ const built = new WeakMap<RuleContext["data"], { value: Loaded; file: () => void
  * the pipeline's own assumptions (inferred stages, blended record types).
  */
 export function loadProbabilities(ctx: Ctx): Loaded {
-  const data = loadPipeline(ctx);
+  // The deals counted are the paths' own: every deal with a recorded open stage (DECISIONS.md 910).
+  const data = loadPipeline(ctx, WITH_OPEN_STAGE);
   let cached = built.get(ctx.data);
   if (!cached) built.set(ctx.data, (cached = filedOnce(() => build(ctx, data))));
   else cached.file();
@@ -291,6 +293,7 @@ function build(ctx: Ctx, data: PipelineData): Loaded {
   if (data.status !== "ok") return nm(data.reason);
   if (read.status !== "ok") return nm(`Salesforce's stage settings couldn't be read, so the probability set on each stage isn't known: ${read.reason}`);
   if (read.missingFields?.includes(PROBABILITY_FIELD)) return nm(refusedReason(read));
+  if (data.goneReason) return nm(data.goneReason);
   // A stage with no meaning could be open or closed, so which stages a deal reached can't be read.
   const gaps = [...new Set([...data.unmapped.finalStages, ...data.unmapped.historyStages])].sort();
   if (gaps.length > 0) return nm(unmappedReason("stages", gaps));

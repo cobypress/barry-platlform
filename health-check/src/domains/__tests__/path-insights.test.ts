@@ -509,8 +509,9 @@ describe("not measurable, with the plain reason, sorted into its kind", () => {
     const won = stages.map((s) => ({ path: [s, "Negotiation"], outcome: "won" as const, days: 10 }));
     check(analysed([...won, ...deals(5, ["Prospecting"], 0, 5)]), /^Each of the 6 won deals took a different path through your stages, so there's no usual path to compare with\.$/, "too_little_data");
   });
-  test("a stage with no meaning in a path", () => {
-    check(analysed([...usual, ...deals(5, ["Prospecting", "Mystery"], 0, 5)]), /^The calibration doesn't say what these stages mean: Mystery\.$/, "needs_input");
+  // A stage only the history names, which the org's settings don't hold, is one the org no longer has (DECISIONS.md 910): 5 of 25 deals is too many to leave out.
+  test("a stage the org no longer has, on too many deals", () => {
+    check(analysed([...usual, ...deals(5, ["Prospecting", "Mystery"], 0, 5)]), /^5 of 25 deals passed through a stage your org no longer has \(Mystery\), too many to leave out\.$/, "unreadable");
   });
 });
 

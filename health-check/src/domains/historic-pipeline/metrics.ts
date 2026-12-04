@@ -196,6 +196,11 @@ function stageConversion(ctx: Ctx, data: Ready): Metric[] {
     definition: "Of closed deals that reached the first stage, the share won. Each step shows the share of deals reaching a stage that reached the next.",
     assumptions: ["A deal that skipped a stage counts as having passed through it, and skips are shown separately"],
   });
+  // The deals counted are those closed in the window, in a closed stage: one through a stage your org no longer has is left out of them, or none is measured (DECISIONS.md 910).
+  const own = loadPipeline(ctx, { population: (d) => d.deals.filter((x) => closedInWindow(x, ctx.window) && x.category !== "open" && x.category !== null), metrics: [definition.id] });
+  if (own.status !== "ok") return [notMeasurable(definition, own.reason)];
+  if (own.goneReason) return [notMeasurable(definition, own.goneReason)];
+  data = own;
   const gaps = [...data.unmapped.finalStages, ...data.unmapped.historyStages];
   if (gaps.length > 0) return [notMeasurable(definition, unmappedReason("stages", [...new Set(gaps)].sort()))];
   // Each step is a place in the sales order, which Salesforce's flags don't give (DECISIONS.md 598).
@@ -378,6 +383,11 @@ function pointInTime(ctx: Ctx, data: Ready): Metric[] {
     definition: "Total amount of deals whose stage at each month end was open, using the amount recorded then. The value is the latest month end.",
     assumptions: [named("A deal with no amount at the time counts as zero", { countedAs: NO_AMOUNT })],
   });
+  // Every deal is counted, as any could be open at a month end: one through a stage your org no longer has is left out, or none is measured (DECISIONS.md 910).
+  const own = loadPipeline(ctx, { population: (d) => d.deals, metrics: [countDefinition.id, valueDefinition.id] });
+  if (own.status !== "ok") return [notMeasurable(countDefinition, own.reason), notMeasurable(valueDefinition, own.reason)];
+  if (own.goneReason) return [notMeasurable(countDefinition, own.goneReason), notMeasurable(valueDefinition, own.goneReason)];
+  data = own;
   const gaps = [...data.unmapped.finalStages, ...data.unmapped.historyStages];
   if (gaps.length > 0) {
     const reason = unmappedReason("stages", [...new Set(gaps)].sort());

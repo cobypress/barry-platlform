@@ -3,7 +3,7 @@ import { aside, filedOnce, named } from "../../../engine/named.ts";
 import { org, said, type Said, word } from "../../../engine/org-words.ts";
 import type { Metric, MetricSegment } from "../../../schemas/index.ts";
 import { loadPipeline, type Deal, type PipelineData, type StageMap } from "../cohort.ts";
-import { base, closedInWindow, measured, median, notMeasurable, round1, unmappedReason } from "../metrics.ts";
+import { base, closedInWindow, hasOpenStage, measured, median, notMeasurable, round1, unmappedReason } from "../metrics.ts";
 import { closedFromOpen } from "../outcomes.ts";
 
 // Roadmap stage 2, item 1 (DECISIONS.md 703): the paths closed deals really
@@ -215,8 +215,15 @@ const built = new WeakMap<RuleContext["data"], { value: Loaded; file: () => void
  * pipeline is; loadPipeline is still called each time, so each metric and rule
  * that reads it carries the pipeline's own assumptions.
  */
+/**
+ * The deals the paths and their insights count: every deal with a recorded open
+ * stage, open or closed (DECISIONS.md 910). One that passed through a stage your
+ * org no longer has is left out of all of them, or nothing is measured.
+ */
+export const WITH_OPEN_STAGE = { population: (data: Ready): Deal[] => data.deals.filter((d) => hasOpenStage(d, data)) };
+
 export function loadPaths(ctx: Ctx): Loaded {
-  const data = loadPipeline(ctx);
+  const data = loadPipeline(ctx, WITH_OPEN_STAGE);
   let cached = built.get(ctx.data);
   if (!cached) built.set(ctx.data, (cached = filedOnce(() => buildPaths(ctx, data))));
   else cached.file();
@@ -226,6 +233,7 @@ export function loadPaths(ctx: Ctx): Loaded {
 
 function buildPaths(ctx: Ctx, data: PipelineData): Loaded {
   if (data.status !== "ok") return { status: "not_measurable", reason: data.reason, data };
+  if (data.goneReason) return { status: "not_measurable", reason: data.goneReason, data };
   // A stage with no meaning could be open or closed, so no path through it can be read.
   const gaps = [...new Set([...data.unmapped.finalStages, ...data.unmapped.historyStages])].sort();
   if (gaps.length > 0) return { status: "not_measurable", reason: unmappedReason("stages", gaps), data };

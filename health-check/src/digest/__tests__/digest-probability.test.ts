@@ -11,7 +11,7 @@ import { buildReport, type BuiltReport, type ReportInput } from "../../narrative
 import { loadRun } from "../../render/render-run.ts";
 import { MASK } from "../../render/repair.ts";
 import { DIGEST_KEYS, PROBABILITY_NOT_STATED, type RunDigest } from "../../schemas/digest.ts";
-import type { Finding } from "../../schemas/index.ts";
+import type { Calibration, Finding } from "../../schemas/index.ts";
 import { runFromRecording } from "../../testing/harness.ts";
 import { loadAnswers } from "../../testing/replay.ts";
 import { AutomaticReplay, automaticSyntheticCalibration } from "../../testing/automatic.ts";
@@ -196,14 +196,20 @@ const caseC = [...mk(20, 0, USUAL, AT29, [0, 3_600_000, 3_601_000, 3_602_000], 3
 const RECENT_REASON = "Stage history begins on 31 October 2026. That is not yet long enough to compare stages: we only count deals that have had time to close since they reached a stage, and how long that takes is not yet known. Later checks will measure deals from that day.";
 const RECENT_UNLOCK = "We need stage history that goes back further than the time deals take to close; it begins on 31 October 2026.";
 /** `unmarked`: the engine's reason quotes the read's own failure and carries no marks, so it is withheld (rule 10), as it is everywhere it has none. */
-type Reasoned = { kind: (typeof PROBABILITY_NOT_STATED)[number]; specs: Spec[]; options: Options; reason: RegExp; unlock?: string | RegExp; unmarked?: true };
+type Reasoned = { kind: (typeof PROBABILITY_NOT_STATED)[number]; specs: Spec[]; options: Options; reason: RegExp; unlock?: string | RegExp; unmarked?: true; automaticOnly?: true };
+/**
+ * A stage with no meaning that the org's settings were read and the calibration names: an automatic calibration's
+ * reading from its name, set aside because this run's settings don't hold it (cohort.ts stageMap). Only an automatic
+ * run's calibration is read that way, and a stage neither names is one the org no longer has (DECISIONS.md 910).
+ */
+const setAside: Calibration = { ...small, source: "org_settings", stages: [...small.stages, { name: "Mystery", category: "lost", from: "name" } as Calibration["stages"][number]] };
 const REASONS: Array<[string, Reasoned]> = [
   ["the pass", { kind: "none_out_of_line", specs: deals(100, USUAL, 50), options: { calibration: real, probabilities: { Prospecting: 50, Discovery: 50, Proposal: 50, Negotiation: 50 } }, reason: /^None of the 4 stages we could test had a probability in Salesforce 10 points or more from how often the deals that reached it were won, beyond what chance could make of them\.$/ }],
   ["the pass with the too-open tail", { kind: "none_out_of_line", specs: [...deals(100, USUAL, 66), ...openDeals(10, EARLY, [D])], options: { calibration: real, probabilities: SET }, reason: /^None of the 3 stages we could test had .* For Negotiation, too many of the deals that reached it in its period are still open to say how often they are won\.$/ }],
   ["deals not read", { kind: "deals_not_read", specs: usual, options: { history: "unavailable" }, reason: /^OpportunityHistory couldn't be read: /, unmarked: true }],
   ["stage settings not read", { kind: "settings_not_read", specs: usual, options: { stages: "unavailable" }, reason: /^Salesforce's stage settings couldn't be read, so the probability set on each stage isn't known: /, unmarked: true }],
   ["the probability refused", { kind: "probability_refused", specs: usual, options: { stages: "no probabilities" }, reason: /^Salesforce didn't give us the probability set on each stage: / }],
-  ["stages not mapped", { kind: "stages_not_mapped", specs: [...usual, ...deals(5, [A, "Mystery"], 0)], options: {}, reason: /what these stages mean: Mystery\.$/, unlock: UNLOCKS.stages_not_mapped }],
+  ["stages not mapped", { kind: "stages_not_mapped", specs: [...usual, ...deals(5, [A, "Mystery"], 0)], options: { calibration: setAside }, reason: /what these stages mean: Mystery\.$/, unlock: UNLOCKS.stages_not_mapped, automaticOnly: true }],
   ["history not tracked", { kind: "history_not_tracked", specs: usual, options: { history: "none" }, reason: /^Stage history isn't tracked for these deals: none of the 20 deals / }],
   ["too few closed", { kind: "too_few_closed", specs: usual.slice(0, 4), options: {}, reason: /^4 closed deals with stage history is below (?:the calibrated|our) minimum of 5\.$/, unlock: "We need at least 5 closed deals with stage history to compare each stage's probability with what happened, and found 4." }],
   ["too few closed, made since the history starts", { kind: "too_few_closed", specs: [...deals(10, USUAL, 5, { late: 30 }), ...deals(4, USUAL, 2)], options: {}, reason: /^4 closed deals created since your stage history starts is below (?:the calibrated|our) minimum of 5\.$/, unlock: "We need at least 5 closed deals with stage history to compare each stage's probability with what happened, and found 4." }],
@@ -231,7 +237,7 @@ const assertUnlockNumbers = (unlock: string, reason: string, what: string) => {
 
 describe("nothing out of line, or not measurable: the engine's reason, its kind, and only a true unlock (DECISIONS.md 845)", () => {
   for (const [name, r] of REASONS) {
-    for (const words of ["consultant", "automatic"] as const) {
+    for (const words of r.automaticOnly ? (["automatic"] as const) : (["consultant", "automatic"] as const)) {
       test(`${name}, in ${words} words`, () => {
         const made = probabilityFinding(r.specs, r.options);
         const f = words === "automatic" ? rewordFinding(made) : made;

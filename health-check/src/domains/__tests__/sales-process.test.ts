@@ -167,8 +167,11 @@ describe("the sales process is not measurable when the history can't support it"
     for (const id of PROCESS_METRIC_IDS) assert.equal(metric(metrics, id).status, "not_measurable", id);
   });
 
-  test("a stage in the history the calibration doesn't cover", () => {
-    const { findings, metrics } = analyseExtracts(changeHistory((rows) => rows.map((r, i) => (i === 0 ? { ...r, StageName: "Mystery" } : r))));
+  test("a stage in the history the calibration doesn't cover, with the stage settings unread", () => {
+    // Read, the settings would show the org no longer has it, and the one deal would be left out (DECISIONS.md 910).
+    const changed = changeHistory((rows) => rows.map((r, i) => (i === 0 ? { ...r, StageName: "Mystery" } : r)));
+    changed.set("opportunity-stages", { status: "unavailable", reason: "INVALID_TYPE: no", source: { kind: "soql", api: "rest", query: "x" } });
+    const { findings, metrics } = analyseExtracts(changed);
     for (const id of rules) assert.match(one(findings, id).summary, /doesn't say what these stages mean: Mystery/, id);
     assert.equal(metric(metrics, "historic.stage_transitions").status, "not_measurable");
   });
