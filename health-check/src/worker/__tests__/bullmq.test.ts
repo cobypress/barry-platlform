@@ -537,6 +537,18 @@ describe("a scan the worker queues itself", async () => {
     ]);
   });
 
+  test("a free scan's run goes on at the console's scan priority, 20, behind paid runs at 10, and nothing else differs (KAN-158)", async () => {
+    added.length = 0;
+    const queue = runQueuer(new FakeQueue("health-check-jobs"), () => 1_700_000_000_000);
+    await queue("hc-2026-11-06-00000001", { scan: true });
+    await queue("hc-2026-11-06-00000002");
+    assert.deepEqual(added.map((a) => (a.opts as { priority: number }).priority), [20, 10]);
+    const { priority: _scan, ...scanRest } = added[0]!.opts as Record<string, unknown>;
+    const { priority: _paid, ...paidRest } = added[1]!.opts as Record<string, unknown>;
+    assert.deepEqual({ ...scanRest, jobId: "x" }, { ...paidRest, jobId: "x" });
+    assert.equal(added[0]!.name, added[1]!.name);
+  });
+
   test("an automatic run goes on under one fixed id, so a second message adds no second job (DECISIONS.md 693)", async () => {
     added.length = 0;
     const queue = runQueuer(new FakeQueue("health-check-jobs"), () => 1_700_000_000_000);

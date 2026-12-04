@@ -395,6 +395,20 @@ export class RunClosedError extends Error {
   }
 }
 
+/** What a holder of an org's free-scan lock may write under it (KAN-158). */
+export type ScanLockScope = {
+  /** As WorkerStore.markLinkUsed, written under the lock and committed with it; throws if the lock was lost. */
+  markLinkUsed(linkId: string, connected: LinkConnected, instanceHost?: string | null): Promise<void>;
+};
+
+/** Raised by withScanLock when another connect of the org held its free-scan lock for longer than the store waits (KAN-158). */
+export class ScanLockBusy extends Error {
+  constructor() {
+    super("Another connect of this org held its free-scan lock for too long");
+    this.name = "ScanLockBusy";
+  }
+}
+
 /**
  * The worker's view of the console's database. Writes are whole: a store
  * replaces what a run or link held rather than adding to it, so a job that's
@@ -462,12 +476,30 @@ export interface WorkerStore {
   /** Moves a pending link to refused with a reason the console can show, and clears its sealed secrets. Never a token. */
   refuseLink(linkId: string, reason: string, at: string): Promise<void>;
   /**
-   * The latest moment, ISO UTC, after `since` that a free scan other than
-   * `exceptRunId` was made for or connected to the org whose id starts with
-   * `orgId15`, or null (DECISIONS.md 610). Made is the run's startedAt with its
-   * orgId matching; connected is a link's usedAt with its connectedOrgId matching.
+   * The latest moment, ISO UTC, after `since` that a free scan was made for or
+   * connected to the org whose id starts with `orgId15`, or null (DECISIONS.md
+   * 610). Made is the run's startedAt with its orgId matching; connected is a
+   * link's usedAt with its connectedOrgId matching. The scan asking is not left
+   * out (KAN-158): its run takes an org only when one of its links is marked
+   * used, so before that it matches nothing, and after it a second link of the
+   * same run is a second scan and is refused.
    */
-  lastScanOfOrg(orgId15: string, exceptRunId: string, since: string): Promise<string | null>;
+  lastScanOfOrg(orgId15: string, since: string): Promise<string | null>;
+  /**
+   * Runs `work` holding the free-scan lock of the org whose id starts with
+   * `orgId15` (KAN-158), so a scan's check of the cap and its mark are one step
+   * against every other connect of that org, in any worker process. `work`
+   * marks its link through the scope it is given, never the store's own
+   * markLinkUsed: the mark is written under the lock itself, so a lock lost
+   * while `work` ran (its connection gone) fails the mark rather than letting
+   * a second connect past the cap. Released when `work` ends, however it ends,
+   * and by the database if the process dies holding it. Throws ScanLockBusy,
+   * before `work` starts, when the lock couldn't be had in time.
+   *
+   * The guarantee holds once no worker on code before KAN-158 is running: an
+   * older worker takes no lock (docs/WORKER-HOSTING.md: one instance).
+   */
+  withScanLock<T>(orgId15: string, work: (scope: ScanLockScope) => Promise<T>): Promise<T>;
   /**
    * The org's opportunity stages for the run's calibration screen, replacing
    * any row the run had (DECISIONS.md 611). False when the console has no

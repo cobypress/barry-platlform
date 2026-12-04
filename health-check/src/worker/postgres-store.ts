@@ -44,6 +44,8 @@ import {
   type ReleasedRun,
   type AutomaticRunState,
   type WorkerStore,
+  ScanLockBusy,
+  type ScanLockScope,
   type CurrencyWas,
   type RunLineage,
   type PulseState,
@@ -68,7 +70,43 @@ export interface SqlClient {
   query(text: string, values?: unknown[]): Promise<SqlResult>;
 }
 export interface SqlPool extends SqlClient {
-  connect(): Promise<SqlClient & { release(): void }>;
+  /** `release(true)` closes the connection rather than pooling it, as pg's does. */
+  connect(): Promise<SqlClient & { release(destroy?: boolean): void }>;
+}
+
+/** The events of pg's Pool that `watchPoolErrors` listens to; a pool without `on` (a test's) is left alone. */
+export type ErrorEmitter = { on(event: "error", listener: (err: Error) => void): unknown };
+export type WatchedPool = { on?(event: "error", listener: (err: Error) => void): unknown; on?(event: "connect", listener: (client: ErrorEmitter) => void): unknown };
+
+/**
+ * A connection the database or a pooler ends must never stop the worker
+ * (KAN-158). pg's Pool raises "error" for an idle client, and pg's Client
+ * raises "error" itself while it is checked out with no query running, as a
+ * free scan's lock holds one through its Salesforce reads; with no listener,
+ * Node ends the process. Both are logged by their code alone, never the
+ * message, which can quote the connection's address. The pool drops an idle
+ * client that failed, and a checked-out one fails its next query, which its
+ * caller handles.
+ */
+export function watchPoolErrors(pool: WatchedPool, log: (line: string) => void): void {
+  if (typeof pool.on !== "function") return;
+  // An idle client's failure reaches its own listener and then the pool's, as the same error: said once.
+  const seen = new WeakSet<object>();
+  const said = (where: string) => (err: Error) => {
+    if (typeof err === "object" && err !== null) {
+      if (seen.has(err)) return;
+      seen.add(err);
+    }
+    log(`A database connection ${where} failed (${poolErrorCode(err)}), so it is dropped and the next query opens another.`);
+  };
+  pool.on("error", said("in the pool"));
+  pool.on("connect", (client) => void client.on("error", said("in use")));
+}
+
+/** A driver's or the network's error code, or a word saying there was none: never the message. */
+export function poolErrorCode(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[A-Z0-9_]{2,40}$/.test(code) ? code : "no code";
 }
 
 type Kind = "text" | "num" | "bool" | "json" | "ts" | "date" | "array";
@@ -714,11 +752,6 @@ const CLOSED = new Set(["in_review", "released"]);
 /** A delivery's claim on its run (DECISIONS.md 538), word for word as the console's side of it is written against. */
 const CLAIM_RUN_SQL = `UPDATE "HealthCheckRun" SET "status" = CASE WHEN "status" = 'awaiting_manual' THEN 'analysing' ELSE "status" END WHERE "id" = $1 AND "status" NOT IN ('in_review', 'released') RETURNING "status"`;
 /**
- * DECISIONS.md 610: the latest moment another free scan was made for the org
- * (its orgId, set at connect or by the console) or connected to it (a link's
- * connectedOrgId), after $3. Org ids compare on 15 characters, so either form matches.
- */
-/**
  * The currency an org's customer named in the portal (KAN-41): the newest
  * answer of the active customer whose org this is. The console keeps every
  * answer (who and when), so the newest is the one that stands.
@@ -758,11 +791,31 @@ const safeJson = (text: string): unknown => {
 };
 const SavedOrgStage = z.object({ apiName: z.string(), label: z.string(), isActive: z.boolean(), isClosed: z.boolean(), isWon: z.boolean(), sortOrder: z.number().nullable() });
 
+/**
+ * DECISIONS.md 610: the latest moment a free scan was made for the org (its
+ * orgId, set when a link of it is marked used) or connected to it (a link's
+ * connectedOrgId), after $2. Org ids compare on 15 characters, so either form
+ * matches. No run is left out (KAN-158): a scan's run has no org until one of
+ * its links is used, and a second link of a run already used is a second scan.
+ */
 export const LAST_SCAN_SQL = `SELECT to_char(MAX("at"), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "at" FROM (` +
-  `SELECT r."startedAt" AS "at" FROM "HealthCheckRun" r WHERE r."product" = 'scan' AND r."id" <> $2 AND LEFT(r."orgId", 15) = $1 AND r."startedAt" > $3::timestamp(3)` +
+  `SELECT r."startedAt" AS "at" FROM "HealthCheckRun" r WHERE r."product" = 'scan' AND LEFT(r."orgId", 15) = $1 AND r."startedAt" > $2::timestamp(3)` +
   ` UNION ALL ` +
-  `SELECT l."usedAt" AS "at" FROM "HealthCheckConnectLink" l JOIN "HealthCheckRun" r ON r."id" = l."runId" WHERE r."product" = 'scan' AND r."id" <> $2 AND LEFT(l."connectedOrgId", 15) = $1 AND l."usedAt" > $3::timestamp(3)` +
+  `SELECT l."usedAt" AS "at" FROM "HealthCheckConnectLink" l JOIN "HealthCheckRun" r ON r."id" = l."runId" WHERE r."product" = 'scan' AND LEFT(l."connectedOrgId", 15) = $1 AND l."usedAt" > $2::timestamp(3)` +
   `) AS "scans"`;
+/**
+ * One free-scan lock per org (KAN-158), keyed by the 15-character id under a
+ * key of its own, so it meets no other advisory lock. Two orgs whose ids hash
+ * alike only wait for each other.
+ */
+export const SCAN_LOCK_SQL = `SELECT pg_try_advisory_xact_lock(hashtext('hc-free-scan'), hashtext($1)) AS "got"`;
+/** How often a connect asks again for its org's lock while another connect of the org holds it. */
+export const SCAN_LOCK_POLL_MS = 250;
+/**
+ * How long a connect waits for it before it is refused as a cap it couldn't
+ * check. The holder's part is the read-only check and the mark: seconds.
+ */
+export const SCAN_LOCK_WAIT_MS = 120_000;
 const one = (r: SqlResult): Record<string, unknown> | undefined => r.rows[0];
 /** An error's SQLSTATE, and nothing else of it: five characters, or a word saying there was none. */
 const sqlState = (code: unknown): string => (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : "with no code");
@@ -777,9 +830,14 @@ export class PostgresWorkerStore implements WorkerStore {
   #saidUnknownAnswer = false;
   #saidNoStageAnswersTable = false;
 
-  constructor(pool: SqlPool, options: { log?: (line: string) => void } = {}) {
+  readonly #scanLockWaitMs: number;
+  readonly #sleep: (ms: number) => Promise<void>;
+
+  constructor(pool: SqlPool, options: { log?: (line: string) => void; scanLockWaitMs?: number; sleep?: (ms: number) => Promise<void> } = {}) {
     this.#pool = pool;
     this.#log = options.log ?? (() => {});
+    this.#scanLockWaitMs = options.scanLockWaitMs ?? SCAN_LOCK_WAIT_MS;
+    this.#sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
   #noSummariesTable(): void {
@@ -1611,9 +1669,62 @@ export class PostgresWorkerStore implements WorkerStore {
   }
 
   /** DECISIONS.md 610: the columns that exist, so no migration. Both halves leave out the scan asking. */
-  async lastScanOfOrg(orgId15: string, exceptRunId: string, since: string): Promise<string | null> {
-    const row = one(await this.#pool.query(LAST_SCAN_SQL, [orgId15, exceptRunId, since]));
+  async lastScanOfOrg(orgId15: string, since: string): Promise<string | null> {
+    const row = one(await this.#pool.query(LAST_SCAN_SQL, [orgId15, since]));
     return typeof row?.at === "string" ? row.at : null;
+  }
+
+  /**
+   * The org's free-scan lock (KAN-158): a transaction-scoped advisory lock, so
+   * it holds through a transaction-mode pooler as well as a direct connection,
+   * and Postgres lets it go when the transaction ends or the connection drops,
+   * so a worker that dies holding it holds nothing. Tried, not waited for: a
+   * waiter holds no connection, so connects of one org can't take every
+   * connection while the holder needs one more. The mark is written in the
+   * lock's own transaction and committed with it, so the next holder's check
+   * sees it, and a lock lost while the work ran (an idle transaction ended by
+   * the pooler or Postgres during the Salesforce reads) fails the mark.
+   *
+   * The one-scan guarantee starts once no worker on code before KAN-158 is
+   * running: an older worker takes no lock. The worker is one Render instance
+   * with a disk (docs/WORKER-HOSTING.md:19, :22), replaced on each deploy.
+   */
+  async withScanLock<T>(orgId15: string, work: (scope: ScanLockScope) => Promise<T>): Promise<T> {
+    const deadline = Date.now() + this.#scanLockWaitMs;
+    for (;;) {
+      const client = await this.#pool.connect();
+      let got = false;
+      try {
+        await client.query("BEGIN");
+        got = one(await client.query(SCAN_LOCK_SQL, [orgId15]))?.got === true;
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        client.release();
+        throw err;
+      }
+      if (got) {
+        let committed = false;
+        try {
+          return await work({
+            // The mark in the lock's own transaction, committed with it: a connection the pooler or Postgres
+            // ended while the work ran fails here, so the connect refuses rather than marking past a lost lock.
+            markLinkUsed: async (linkId, connected, instanceHost) => {
+              await this.#markLinkUsedOn(client, linkId, connected, instanceHost);
+              await client.query("COMMIT");
+              committed = true;
+            },
+          });
+        } finally {
+          // A ROLLBACK that fails leaves the lock with the connection, so the connection is closed, not pooled.
+          const ended = committed || (await client.query("ROLLBACK").then(() => true, () => false));
+          client.release(ended ? undefined : true);
+        }
+      }
+      const ended = await client.query("ROLLBACK").then(() => true, () => false);
+      client.release(ended ? undefined : true);
+      if (Date.now() >= deadline) throw new ScanLockBusy();
+      await this.#sleep(SCAN_LOCK_POLL_MS);
+    }
   }
 
   /**
@@ -1641,23 +1752,26 @@ export class PostgresWorkerStore implements WorkerStore {
   }
 
   markLinkUsed(linkId: string, c: LinkConnected, instanceHost?: string | null): Promise<void> {
-    return this.#transaction(async (client) => {
-      const result = await client.query(
-        `UPDATE "HealthCheckConnectLink" SET "state" = 'used', "usedAt" = $2::timestamp(3), "connectedOrgId" = $3, "connectedUserId" = $4, "checkNote" = $5, "sealedPending" = NULL, "sealedCode" = NULL WHERE "id" = $1 AND "state" = 'pending'`,
-        [linkId, c.at, c.orgId, c.userId, c.note],
-      );
-      if (result.rowCount !== 1) throw new Error(`Link ${linkId} wasn't pending, so it wasn't marked used`);
-      // A run that didn't know its org yet takes the one the customer connected.
-      await client.query(
-        `UPDATE "HealthCheckRun" SET "orgId" = $2 WHERE "id" = (SELECT "runId" FROM "HealthCheckConnectLink" WHERE "id" = $1) AND "orgId" = $3`,
-        [linkId, c.orgId, ORG_AWAITING_CONNECT],
-      );
-      // The org's My Domain, last and alone (DECISIONS.md 626): only one the console's check takes, and never logged.
-      if (isMyDomainHost(instanceHost)) {
-        const said = { subject: `Link ${linkId}`, table: "HealthCheckConnectLink", column: "instanceHost", lost: "the org's address", kept: "the link is marked used" };
-        await this.#newerColumn(client, "link_instance_host", said, `UPDATE "HealthCheckConnectLink" SET "instanceHost" = $2 WHERE "id" = $1`, [linkId, instanceHost]);
-      }
-    });
+    return this.#transaction((client) => this.#markLinkUsedOn(client, linkId, c, instanceHost));
+  }
+
+  /** markLinkUsed's statements on a connection already in a transaction: its own, or a free scan's lock's (KAN-158). */
+  async #markLinkUsedOn(client: SqlClient, linkId: string, c: LinkConnected, instanceHost?: string | null): Promise<void> {
+    const result = await client.query(
+      `UPDATE "HealthCheckConnectLink" SET "state" = 'used', "usedAt" = $2::timestamp(3), "connectedOrgId" = $3, "connectedUserId" = $4, "checkNote" = $5, "sealedPending" = NULL, "sealedCode" = NULL WHERE "id" = $1 AND "state" = 'pending'`,
+      [linkId, c.at, c.orgId, c.userId, c.note],
+    );
+    if (result.rowCount !== 1) throw new Error(`Link ${linkId} wasn't pending, so it wasn't marked used`);
+    // A run that didn't know its org yet takes the one the customer connected.
+    await client.query(
+      `UPDATE "HealthCheckRun" SET "orgId" = $2 WHERE "id" = (SELECT "runId" FROM "HealthCheckConnectLink" WHERE "id" = $1) AND "orgId" = $3`,
+      [linkId, c.orgId, ORG_AWAITING_CONNECT],
+    );
+    // The org's My Domain, last and alone (DECISIONS.md 626): only one the console's check takes, and never logged.
+    if (isMyDomainHost(instanceHost)) {
+      const said = { subject: `Link ${linkId}`, table: "HealthCheckConnectLink", column: "instanceHost", lost: "the org's address", kept: "the link is marked used" };
+      await this.#newerColumn(client, "link_instance_host", said, `UPDATE "HealthCheckConnectLink" SET "instanceHost" = $2 WHERE "id" = $1`, [linkId, instanceHost]);
+    }
   }
 
   async refuseLink(linkId: string, reason: string, at: string): Promise<void> {

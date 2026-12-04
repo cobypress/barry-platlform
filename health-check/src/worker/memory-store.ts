@@ -15,7 +15,7 @@ import { StrictShadowAtRun } from "./strict-at-run.ts";
 import { PULSE_HOLD_REASONS, readLosses, type RunLosses } from "./release.ts";
 import { CODE_CLEARED_BY, pulseShowAudit, pulseShowRefusal, strictCountsOf, type KeptPulse } from "./postgres-store.ts";
 import { storedFromRow, waitingRow, type ConsoleSummariesRow, type SummariesToSave } from "../handbook/summary-row.ts";
-import { DISCONNECT_STEP, ORG_AWAITING_CONNECT, RunClosedError, SCAN_REVOKE_NOT_CONFIRMED, type ConnectJobInput, type DocumentsJobInput, type DocumentsJobReads, type DriveShare, type ShareJobInput, type DocumentsMade, type LinkConnected, type LinkState, type PulseRun, type ReleasedRun, type RunJobInput, type RunOutputRecord, type RunProgress, type WorkerStore, type CurrencyWas, type RunLineage, type PulseState, type RunDelivery, type AutomaticOutcome, type AutomaticRunState, RUN_FAILED_FLAG, STOPPED_BUDGET_FLAG, DOCUMENTS_HELD_FLAG, type PortalDocumentRow } from "./types.ts";
+import { DISCONNECT_STEP, ORG_AWAITING_CONNECT, RunClosedError, SCAN_REVOKE_NOT_CONFIRMED, ScanLockBusy, type ScanLockScope, type ConnectJobInput, type DocumentsJobInput, type DocumentsJobReads, type DriveShare, type ShareJobInput, type DocumentsMade, type LinkConnected, type LinkState, type PulseRun, type ReleasedRun, type RunJobInput, type RunOutputRecord, type RunProgress, type WorkerStore, type CurrencyWas, type RunLineage, type PulseState, type RunDelivery, type AutomaticOutcome, type AutomaticRunState, RUN_FAILED_FLAG, STOPPED_BUDGET_FLAG, DOCUMENTS_HELD_FLAG, type PortalDocumentRow } from "./types.ts";
 
 // The WorkerStore for tests: the console's tables as plain maps, with the same
 // rules a database store must keep. Writes replace; a run in review or
@@ -519,12 +519,12 @@ export class MemoryWorkerStore implements WorkerStore {
     return true;
   }
 
-  /** As the Postgres store's one statement: another scan made for the org, or connected to it, after `since`. */
-  async lastScanOfOrg(orgId15: string, exceptRunId: string, since: string): Promise<string | null> {
+  /** As the Postgres store's one statement: a scan made for the org, or connected to it, after `since`. */
+  async lastScanOfOrg(orgId15: string, since: string): Promise<string | null> {
     const after = Date.parse(since);
     const scan = (runId: string | null | undefined) => {
       const run = runId ? this.runs.get(runId) : undefined;
-      return run?.run.product === "scan" && run.run.id !== exceptRunId ? run : undefined;
+      return run?.run.product === "scan" ? run : undefined;
     };
     const moments: number[] = [];
     for (const run of this.runs.values()) {
@@ -534,6 +534,56 @@ export class MemoryWorkerStore implements WorkerStore {
       if (scan(link.runId) && link.connected && link.connected.orgId.slice(0, 15) === orgId15 && Date.parse(link.connected.at) > after) moments.push(Date.parse(link.connected.at));
     }
     return moments.length ? new Date(Math.max(...moments)).toISOString() : null;
+  }
+
+  /** Each org's free-scan lock (KAN-158): the tail of the queue of connects waiting for it, by 15-character org id. */
+  readonly #scanLocks = new Map<string, Promise<void>>();
+  /** Each org's holder now, so a test can take its lock from it as a dropped connection would. */
+  readonly #scanHolders = new Map<string, { lost: boolean; release: () => void }>();
+  /** How long a connect waits for its org's lock before ScanLockBusy, as the Postgres store does. Unset: as long as it takes. */
+  scanLockWaitMs: number | undefined;
+
+  /**
+   * As the Postgres store's advisory lock: one holder per org at a time, in
+   * this process, released however `work` ends. The mark goes through the
+   * scope, and fails once the lock is lost, as a mark on a dead connection does.
+   */
+  async withScanLock<T>(orgId15: string, work: (scope: ScanLockScope) => Promise<T>): Promise<T> {
+    const before = this.#scanLocks.get(orgId15) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => (release = resolve));
+    // Whoever comes next waits for this holder and every one before it.
+    const tail = before.then(() => mine);
+    this.#scanLocks.set(orgId15, tail);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const holder = { lost: false, release };
+    try {
+      const waited = this.scanLockWaitMs === undefined ? before.then(() => true) : Promise.race([before.then(() => true), new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), this.scanLockWaitMs)))]);
+      if (!(await waited)) throw new ScanLockBusy();
+      this.#scanHolders.set(orgId15, holder);
+      this.writes.push({ method: "withScanLock", id: orgId15 });
+      return await work({
+        markLinkUsed: async (linkId, connected, instanceHost) => {
+          if (holder.lost) throw new Error("The free-scan lock's connection was lost, so the link wasn't marked used");
+          await this.markLinkUsed(linkId, connected, instanceHost);
+        },
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (this.#scanHolders.get(orgId15) === holder) this.#scanHolders.delete(orgId15);
+      release();
+      if (this.#scanLocks.get(orgId15) === tail) this.#scanLocks.delete(orgId15);
+    }
+  }
+
+  /** For tests: the org's holder loses its lock now, as when Postgres ends its idle transaction, and the next connect may take it. */
+  loseScanLock(orgId15: string): boolean {
+    const holder = this.#scanHolders.get(orgId15);
+    if (!holder) return false;
+    holder.lost = true;
+    this.#scanHolders.delete(orgId15);
+    holder.release();
+    return true;
   }
 
   /** The console's HealthCheckOrgStages, keyed by run id (DECISIONS.md 611). False as a console without the table. */
