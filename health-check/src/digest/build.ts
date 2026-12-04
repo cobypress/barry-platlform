@@ -17,6 +17,7 @@ import { FIX_PROMPT_MAX, type Finding, type Metric } from "../schemas/index.ts";
 import type { Inventory } from "../schemas/inventory.ts";
 import { GROUPS, HEADLINE_KINDS, type ValueKind } from "../value/model.ts";
 import { digestPaths, PATHS_CODE_PATHS, pathsWords } from "./paths.ts";
+import { isStepNote } from "./step-notes.ts";
 import { PROBABILITY_CODE_PATHS, PROBABILITY_STEPS, probabilityAfter, probabilityBefore, type ProbabilitySteps } from "./probability.ts";
 
 // The run digest (DECISIONS.md 632): made by code, with no Claude, from the
@@ -549,6 +550,9 @@ const ENGINE_WORDS: SentenceOrgWords = { orgWordsMarked: true, orgWords: [] };
 let orgValues: ReadonlySet<string> = new Set();
 const engineWords = (text: string): SentenceOrgWords | undefined => (engineOwn(text, orgValues) ? ENGINE_WORDS : undefined);
 
+/** A step's note on the deals read, with its count (DECISIONS.md 920): ours while it is one whole and no value the org chose; else unknown. */
+const stepNoteWords = (text: string): SentenceOrgWords | undefined => (isStepNote(text) && !orgValues.has(text) ? ENGINE_WORDS : undefined);
+
 /** A sized value's unit and period marked (DECISIONS.md 693): the unit a currency code the org set, whole, or ours; the period the engine's. */
 function withValueWords(f: DigestFinding): DigestFinding {
   const v = f.value;
@@ -574,7 +578,7 @@ function moreWords(d: Pick<RunDigest, "metrics" | "areas" | "overall" | "plan">,
     const mark = (text: string, kept: { spans: OrgSpan[]; textSha256: string } | null | undefined): SentenceOrgWords | undefined => {
       const spans = kept ? spansIfCurrent(text, kept) : null;
       if (spans) return { orgWordsMarked: true, orgWords: spans };
-      return held ? undefined : engineWords(text);
+      return held ? undefined : (engineWords(text) ?? stepNoteWords(text));
     };
     const label = mark(m.label, held?.label);
     const definition = mark(m.definition, held?.definition);
