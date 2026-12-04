@@ -27,8 +27,8 @@ export const quotaRead = (q: QuotaRow): QuotaRow => (tooLarge(q.QuotaAmount) ? {
 
 /** What a figure that read quotas says of those it counted as not set for being too large (DECISIONS.md 919). Null when none were. */
 export function quotasTooLargeNote(quotasTooLarge: number): Said | null {
-  if (quotasTooLarge === 1) return named(said`1 quota has an amount too large to be a real figure, so we count it as not set.`, { quotasTooLarge });
-  if (quotasTooLarge > 1) return named(said`${grouped(quotasTooLarge)} quotas have an amount too large to be a real figure, so we count them as not set.`, { quotasTooLarge });
+  if (quotasTooLarge === 1) return named(said`1 quota has an amount that can't be a real figure, so we count it as not set.`, { quotasTooLarge });
+  if (quotasTooLarge > 1) return named(said`${grouped(quotasTooLarge)} quotas have an amount that can't be a real figure, so we count them as not set.`, { quotasTooLarge });
   return null;
 }
 
@@ -73,16 +73,16 @@ export type ForecastItemRow = {
   AmountWithoutAdjustments?: number | null;
   HasAdjustment?: boolean;
   /**
-   * Its ForecastAmount or AmountWithoutAdjustments was not finite or past MONEY_LIMIT, so that one is
-   * read as none, as a blank one is (DECISIONS.md 919). Absent otherwise.
+   * Which of its amounts were not finite or past MONEY_LIMIT, each read as none, as a blank one is
+   * (DECISIONS.md 919). Absent otherwise.
    */
-  AmountTooLarge?: true;
+  AmountsTooLarge?: Array<"ForecastAmount" | "AmountWithoutAdjustments">;
 };
 
 /** What a figure that read forecast amounts says of the rows it counted as having none for being too large (DECISIONS.md 919). Null when none were. */
 export function forecastRowsTooLargeNote(rowsTooLarge: number): Said | null {
-  if (rowsTooLarge === 1) return named(said`1 forecast row has an amount too large to be a real figure, so we count it as having no amount.`, { rowsTooLarge });
-  if (rowsTooLarge > 1) return named(said`${grouped(rowsTooLarge)} forecast rows have an amount too large to be a real figure, so we count them as having no amount.`, { rowsTooLarge });
+  if (rowsTooLarge === 1) return named(said`1 forecast row has an amount that can't be a real figure, so we count it as having no amount.`, { rowsTooLarge });
+  if (rowsTooLarge > 1) return named(said`${grouped(rowsTooLarge)} forecast rows have an amount that can't be a real figure, so we count them as having no amount.`, { rowsTooLarge });
   return null;
 }
 
@@ -91,8 +91,16 @@ export function forecastItemRead(r: ForecastItemRow): ForecastItemRow {
   const forecast = tooLarge(r.ForecastAmount);
   const before = tooLarge(r.AmountWithoutAdjustments);
   if (!forecast && !before) return r;
-  return { ...r, ...(forecast ? { ForecastAmount: null } : {}), ...(before ? { AmountWithoutAdjustments: null } : {}), AmountTooLarge: true };
+  const dropped: NonNullable<ForecastItemRow["AmountsTooLarge"]> = [...(forecast ? ["ForecastAmount" as const] : []), ...(before ? ["AmountWithoutAdjustments" as const] : [])];
+  return { ...r, ...(forecast ? { ForecastAmount: null } : {}), ...(before ? { AmountWithoutAdjustments: null } : {}), AmountsTooLarge: dropped };
 }
+
+/**
+ * A row that would have had both amounts but for one read as none (DECISIONS.md 919): one a figure
+ * comparing the two would have used, so it says so. A row with another amount blank wouldn't have been used.
+ */
+export const forecastRowDropped = (r: ForecastItemRow): boolean =>
+  !!r.AmountsTooLarge?.length && (r.ForecastAmount !== null || r.AmountsTooLarge.includes("ForecastAmount")) && (r.AmountWithoutAdjustments != null || r.AmountsTooLarge.includes("AmountWithoutAdjustments"));
 export type ForecastFactRow = { OpportunityId: string; ForecastCategoryName: string | null; PeriodId: string };
 export type ForecastData = {
   periods: Sourced<PeriodRow[]>;

@@ -361,7 +361,7 @@ export function coverageOf(ctx: RuleContext | Omit<RuleContext, "metrics">, deal
   const everyone = data.status === "ok" ? data.deals : deals;
   const owners = new Set(everyone.filter((d) => d.category === "open" || d.category === "won").map((d) => d.OwnerId));
   const reps = new Map<string, number>();
-  // A quota whose amount was too large to be a real figure was read as none (DECISIONS.md 919), and is counted here to be said.
+  // A quota whose amount couldn't be a real figure was read as none (DECISIONS.md 919), and is counted here to be said.
   let tooLarge = 0;
   // Only people who own deals: a manager's quota is the sum of the team's, and
   // adding it in would double the target.
@@ -372,8 +372,11 @@ export function coverageOf(ctx: RuleContext | Omit<RuleContext, "metrics">, deal
     reps.set(quota.QuotaOwnerId, (reps.get(quota.QuotaOwnerId) ?? 0) + quota.QuotaAmount);
   }
   const tooLargeNote = quotasTooLargeNote(tooLarge);
-  // "Has no quota" would be untrue of an owner whose quota is there but too large, so that case has its own words.
+  // "Has no quota" would be untrue of an owner whose quota is there but can't be a real figure, so that case has its own words.
   if (reps.size === 0) return { reason: tooLargeNote ? said`No deal owner has a revenue quota we can use for the quarter starting ${eng(quarter.from)}. ${tooLargeNote}` : said`No deal owner has a revenue quota for the quarter starting ${eng(quarter.from)}.`, evidence: noTarget };
+  // With one left out, a total of zero isn't the org's quota: nothing is set against it, and no reader says "zero" or "covered".
+  if (tooLargeNote && [...reps.values()].reduce((sum, q) => sum + q, 0) <= 0) return { reason: said`The revenue quotas we can use for the quarter starting ${eng(quarter.from)} add up to zero. ${tooLargeNote}`, evidence: noTarget };
+  // Every quota in scope is summed, so each one left out changed the figure, even beside another of the same owner's.
   if (tooLargeNote) ctx.assume?.(tooLargeNote);
   const inQuarter = (day: string): boolean => day >= quarter.from && day <= quarter.to;
   const rows = [...reps].map(([owner, quota]) => ({

@@ -134,8 +134,8 @@ export type QuoteRow = {
   SBQQ__NetAmount__c: number | null;
   SBQQ__Ordered__c?: boolean | null;
   CreatedDate: string;
-  /** Its list or net amount was not finite or past MONEY_LIMIT, so that one is read as none, as a blank one is (DECISIONS.md 919). Absent otherwise. */
-  AmountTooLarge?: true;
+  /** Which of its list and net amounts were not finite or past MONEY_LIMIT, each read as none, as a blank one is (DECISIONS.md 919). Absent otherwise. */
+  AmountsTooLarge?: Array<"SBQQ__ListAmount__c" | "SBQQ__NetAmount__c">;
 };
 
 /** A quote with an amount that is no real figure: that amount read as none, and the quote marked (DECISIONS.md 919). Any other quote as it is. */
@@ -143,13 +143,21 @@ export function quoteRead(q: QuoteRow): QuoteRow {
   const list = tooLarge(q.SBQQ__ListAmount__c);
   const net = tooLarge(q.SBQQ__NetAmount__c);
   if (!list && !net) return q;
-  return { ...q, ...(list ? { SBQQ__ListAmount__c: null } : {}), ...(net ? { SBQQ__NetAmount__c: null } : {}), AmountTooLarge: true };
+  const dropped: NonNullable<QuoteRow["AmountsTooLarge"]> = [...(list ? ["SBQQ__ListAmount__c" as const] : []), ...(net ? ["SBQQ__NetAmount__c" as const] : [])];
+  return { ...q, ...(list ? { SBQQ__ListAmount__c: null } : {}), ...(net ? { SBQQ__NetAmount__c: null } : {}), AmountsTooLarge: dropped };
 }
+
+/**
+ * A quote that would have had both amounts but for one read as none (DECISIONS.md 919), so a discount
+ * would have been worked out from it. One with the other amount blank had none to lose.
+ */
+export const quoteDropped = (q: QuoteRow): boolean =>
+  !!q.AmountsTooLarge?.length && (q.SBQQ__ListAmount__c !== null || q.AmountsTooLarge.includes("SBQQ__ListAmount__c")) && (q.SBQQ__NetAmount__c !== null || q.AmountsTooLarge.includes("SBQQ__NetAmount__c"));
 
 /** What a figure that read quote amounts says of the quotes it counted as having none for being too large (DECISIONS.md 919). Null when none were. */
 export function quotesTooLargeNote(quotesTooLarge: number): Said | null {
-  if (quotesTooLarge === 1) return named(said`1 quote has an amount too large to be a real figure, so we count it as having no amount.`, { quotesTooLarge });
-  if (quotesTooLarge > 1) return named(said`${grouped(quotesTooLarge)} quotes have an amount too large to be a real figure, so we count them as having no amount.`, { quotesTooLarge });
+  if (quotesTooLarge === 1) return named(said`1 quote has an amount that can't be a real figure, so we count it as having no amount.`, { quotesTooLarge });
+  if (quotesTooLarge > 1) return named(said`${grouped(quotesTooLarge)} quotes have an amount that can't be a real figure, so we count them as having no amount.`, { quotesTooLarge });
   return null;
 }
 export type ApprovalRow = { Id: string; TargetObjectId: string; Status: string };

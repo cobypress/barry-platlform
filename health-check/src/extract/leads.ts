@@ -31,8 +31,8 @@ export const campaignRead = (c: CampaignRow): CampaignRow => (tooLarge(c.ActualC
 
 /** What a figure that read campaign costs says of those it counted as not recorded for being too large (DECISIONS.md 919). Null when none were. */
 export function campaignsTooLargeNote(campaignsTooLarge: number): Said | null {
-  if (campaignsTooLarge === 1) return named(said`1 campaign has an actual cost too large to be a real figure, so we count it as having no cost recorded.`, { campaignsTooLarge });
-  if (campaignsTooLarge > 1) return named(said`${grouped(campaignsTooLarge)} campaigns have an actual cost too large to be a real figure, so we count them as having no cost recorded.`, { campaignsTooLarge });
+  if (campaignsTooLarge === 1) return named(said`1 campaign has an actual cost that can't be a real figure, so we count it as having no cost recorded.`, { campaignsTooLarge });
+  if (campaignsTooLarge > 1) return named(said`${grouped(campaignsTooLarge)} campaigns have an actual cost that can't be a real figure, so we count them as having no cost recorded.`, { campaignsTooLarge });
   return null;
 }
 export type CampaignMemberRow = { Id: string; CampaignId: string; LeadId: string | null };
