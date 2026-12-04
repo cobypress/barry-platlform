@@ -522,15 +522,21 @@ const ALL_METRIC_LABELS: Array<Pick<Base, "id" | "label" | "definition" | "unit"
 ];
 
 export function pipelineMetrics(ctx: Ctx): Metric[] {
-  // The pipeline's notes go on each metric by name: stage conversion and the
-  // month-end series may count fewer deals (DECISIONS.md 910), and say only
-  // what those lean on, so the whole pipeline's go on the others alone.
-  const data = loadPipeline(ctx, { metrics: [] });
+  // Read once without filing a note, to see whether any stage is gone.
+  const peek = loadPipeline(ctx, { metrics: [] });
+  if (peek.status !== "ok") return ALL_METRIC_LABELS.map((m) => notMeasurable(base(ctx, peek, m), peek.reason));
+  // With none, the pipeline's notes go on every metric, first, as they always have. With one, stage
+  // conversion and the month-end series may count fewer deals (DECISIONS.md 910) and say only what
+  // those lean on, so the whole pipeline's go on the others by name: filed before the builders run,
+  // so they stay ahead of any note a builder adds on one metric, as they were.
+  const data = peek.gone.length === 0 ? loadPipeline(ctx) : loadPipeline(ctx, { metrics: WHOLE_ORG });
   if (data.status !== "ok") return ALL_METRIC_LABELS.map((m) => notMeasurable(base(ctx, data, m), data.reason));
-  const made = [...winRate(ctx, data), ...stageConversion(ctx, data), ...salesCycle(ctx, data), ...slippage(ctx, data), ...pointInTime(ctx, data)];
-  loadPipeline(ctx, { metrics: made.map((m) => m.id).filter((id) => !OWN_DEALS.has(id)) });
-  return made;
+  return [...winRate(ctx, data), ...stageConversion(ctx, data), ...salesCycle(ctx, data), ...slippage(ctx, data), ...pointInTime(ctx, data)];
 }
 
-/** The metrics loaded with their own deals (CONVERTED, OPEN_AT_MONTH_ENDS), which carry their own pipeline notes. */
-const OWN_DEALS = new Set(["historic.stage_conversion", "historic.pipeline_point_in_time_count", "historic.pipeline_point_in_time_value"]);
+/** The metrics built here on every deal the pipeline holds: all but stage conversion and the month-end series, which load their own (CONVERTED, OPEN_AT_MONTH_ENDS). */
+const WHOLE_ORG = [
+  "historic.win_rate", "historic.win_rate_by_value", "historic.win_rate_including_no_decision", "historic.no_decision_rate",
+  "historic.sales_cycle_won", "historic.sales_cycle_lost", "historic.slippage_rate", "historic.slippage_quarter_cross_rate", "historic.slippage_days",
+];
+
