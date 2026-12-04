@@ -245,13 +245,34 @@ export function strictDataset(report: BuiltReport, set: FigureSet, named: NamedV
   const ours = orgFree(computed);
   // The run's dates again, under a source of their own: all a finding's or metric's texts may take from the run.
   const runDates = free.dates.filter((d) => d.source === SOURCE.run).map((d) => ({ ...d, source: RUN_DATES }));
+  const figures = [...runWide(free.figures), ...mine(ours.figures), ...extra, ...promptRows.figures.filter(isPrompt)];
   return {
-    figures: [...runWide(free.figures), ...mine(ours.figures), ...extra, ...promptRows.figures.filter(isPrompt)],
-    dates: [...runWide(free.dates), ...mine(ours.dates), ...promptRows.dates.filter(isPrompt), ...runDates, ...namedDates],
+    figures,
+    dates: [...runWide(free.dates), ...mine(ours.dates), ...promptRows.dates.filter(isPrompt), ...runDates, ...namedDates, ...yearsOf(figures)],
     identifiers: [...runWide(free.identifiers), ...mine(ours.identifiers), ...promptRows.identifiers.filter(isPrompt)],
     tokens: [...runWide(free.tokens), ...mine(ours.tokens), ...promptRows.tokens.filter(isPrompt)],
     labels: [],
   };
+}
+
+/**
+ * A count from 1900 to 2099 written bare after "of", "and", "in" and the like is
+ * read as a year ("793 of 1961"), the reader's choice, not ours. So a whole number
+ * in that range that a source holds is held by that source as a year too, as the
+ * loose set holds a text's own dates: a year traces only where the same source
+ * holds that very number, never more widely (DECISIONS.md 909).
+ */
+function yearsOf(figures: readonly DatasetFigure[]): FigureSet["dates"] {
+  const seen = new Set<string>();
+  const out: FigureSet["dates"] = [];
+  for (const f of figures) {
+    if (f.kind !== "number" || !Number.isInteger(f.value) || f.value < 1900 || f.value > 2099) continue;
+    const key = `${f.source}|${f.value}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ source: f.source, y: f.value });
+  }
+  return out;
 }
 
 /** The sources a digest text's figures may trace to under the strict check, or null for the whole computed set (a run-wide line). */
