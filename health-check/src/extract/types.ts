@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Calibration, RefusedRead } from "../schemas/index.ts";
 import { refusalSentence, type RefusalKind } from "../salesforce/refusal-words.ts";
-import { classifyError, isUnavailable, lastDelivery, NotInOrgError, type OrgLimit, type QueryApi, type QueryOptions, type SalesforceClient, type SalesforceError } from "../salesforce/client.ts";
+import { classifyError, isUnavailable, lastDelivery, NotInOrgError, UnsentReadError, type OrgLimit, type QueryApi, type QueryOptions, type SalesforceClient, type SalesforceError } from "../salesforce/client.ts";
 import type { ApexSourceStore } from "./apex-source.ts";
 import type { CodeLintTools } from "./code-lint.ts";
 
@@ -111,22 +111,22 @@ export type Extractor<T = unknown> = {
 
 export function unavailable<T>(source: SourceInfo, err: unknown): Sourced<T> {
   if (isUnavailable(err)) return { status: "unavailable", reason: refusalReason(err, readName(source)), source };
-  if (isOurOwnRead(err)) return { status: "unavailable", reason: unsentReason(err, readName(source)), source };
+  if (isOurOwnRead(err)) return { status: "unavailable", reason: unsentReason(readName(source)), source };
   throw err;
 }
 
 /**
- * An error that is no answer of Salesforce's but our own failure to make the read from what the org holds
- * (DECISIONS.md 916): a value a URL can't carry, or one too large to put in a string. It costs that read alone,
- * as a refused read does, never the run. A lost network, a lost session and our own guards keep stopping it.
+ * A read the client couldn't build from what the org holds, so it was never sent (DECISIONS.md 916). It costs
+ * that read alone, as a refused read does. Only the client's own UnsentReadError: any other error of ours, a
+ * stack overflow in a parser among them, still stops the run, as it isn't true that a value couldn't be sent.
  */
-export function isOurOwnRead(err: unknown): err is URIError | RangeError {
-  return err instanceof URIError || err instanceof RangeError;
+export function isOurOwnRead(err: unknown): err is UnsentReadError {
+  return err instanceof UnsentReadError;
 }
 
-/** The reason a read we couldn't make takes: our sentence, the error's kind noted for our log and run.json. */
-function unsentReason(err: URIError | RangeError, what: string): string {
-  refusals.getStore()?.({ read: what, code: err instanceof URIError ? "LOCAL_URI_ERROR" : "LOCAL_RANGE_ERROR", status: 0 });
+/** The reason a read we couldn't send takes: our sentence, noted for our log and run.json. */
+function unsentReason(what: string): string {
+  refusals.getStore()?.({ read: what, code: "UNSENT_READ", status: 0 });
   return refusalSentence(what, "unsent");
 }
 
@@ -214,6 +214,7 @@ function refusalKind(err: SalesforceError, kind: ReturnType<typeof classifyError
  * the daily limit, an outage, our own fault).
  */
 export function batchRefused(err: unknown, soqls: string[]): string[] {
+  if (isOurOwnRead(err)) return soqls.map((query) => unsentReason(readName({ kind: "soql", api: "rest", query })));
   if (!isUnavailable(err)) throw err;
   return soqls.map((query) => refusalReason(err, readName({ kind: "soql", api: "rest", query })));
 }

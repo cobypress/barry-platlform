@@ -5,12 +5,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runHealthCheck } from "../../engine/run.ts";
 import { SALES_CLOUD_MODULES } from "../../domains/index.ts";
-import { BudgetStopError } from "../../salesforce/budget.ts";
 import { refusalSpans } from "../../salesforce/refusal-words.ts";
 import { tempDir } from "../../testing/harness.ts";
 import { loadCalibration, syntheticProvider } from "../../testing/replay.ts";
 import { Simulator } from "../../testing/simulator.ts";
 import * as org from "../../testing/synthetic-org.ts";
+import { SalesforceClient } from "../../salesforce/client.ts";
+import { ApiBudget, BudgetStopError } from "../../salesforce/budget.ts";
+import { metadataExtractor } from "../automation.ts";
+import { AS_OF } from "../../testing/synthetic-org.ts";
 import { isWellFormed, readSoql, soqlString, type ExtractContext } from "../types.ts";
 
 // DECISIONS.md 916: odd characters in what an org admin typed can't break a run.
@@ -39,19 +42,32 @@ test("every SOQL literal the extractors build goes through soqlString", () => {
 
 const ctxThrowing = (err: unknown): ExtractContext => ({ client: { query: async () => Promise.reject(err) } }) as unknown as ExtractContext;
 
-test("a read we couldn't make from the org's values costs that read, never the run", async () => {
-  for (const err of [new URIError("URI malformed"), new RangeError("Invalid string length")]) {
-    const read = await readSoql(ctxThrowing(err), "SELECT Id FROM Account WHERE Name IN ('x')");
-    assert.equal(read.status, "unavailable");
-    const reason = read.status === "unavailable" ? read.reason : "";
-    // "Couldn't be read", never "none found", and a sentence the engine knows again.
-    assert.equal(reason, "Account couldn't be read, because a value in the org couldn't be put into the request to Salesforce.");
-    assert.notEqual(refusalSpans(reason), null);
-  }
-  // A lost network, our own guards and the daily limit still stop the run.
-  for (const err of [new TypeError("fetch failed"), new Error("The connection has no refresh token"), new BudgetStopError("stop")]) {
+test("a read the client couldn't build costs that read, and says so; any other error of ours still stops the run", async () => {
+  // A lone half put straight into a query, past soqlString: the client can't put it in a URL, so it is never sent.
+  const client = await SalesforceClient.connect(syntheticProvider, { budget: new ApiBudget({ stopAtShare: 0.5 }), transport: new Simulator(), sleep: async () => {} });
+  const read = await readSoql({ client } as unknown as ExtractContext, `SELECT Id FROM Account WHERE Name = '${LONE}'`);
+  assert.equal(read.status, "unavailable");
+  const reason = read.status === "unavailable" ? read.reason : "";
+  // "Couldn't be read", never "none found", and a sentence the engine knows again.
+  assert.equal(reason, "Account couldn't be read, because a value in the org couldn't be put into the request to Salesforce.");
+  assert.notEqual(refusalSpans(reason), null);
+  // A URIError or a stack overflow from our own code, a lost network, our own guards and the daily limit stop the run.
+  for (const err of [new URIError("URI malformed"), new RangeError("Maximum call stack size exceeded"), new TypeError("fetch failed"), new Error("The connection has no refresh token"), new BudgetStopError("stop")]) {
     await assert.rejects(readSoql(ctxThrowing(err), "SELECT Id FROM Account"), (e) => e === err);
   }
+});
+
+test("a flow too deep for our own parser stops the run, as before: it isn't a value that couldn't be sent", async () => {
+  // The reviewer's case: a 10 MB flow element overflows the stack in our own code.
+  const flow = `<?xml version="1.0" encoding="UTF-8"?><Flow xmlns="http://soap.sforce.com/2006/04/metadata"><label>x</label><description>a@b${".c".repeat(5_000_000)}</description></Flow>`;
+  const ctx = {
+    client: { retrieveMetadata: async () => ({ "flows/Long.flow-meta.xml": flow }) },
+    get: () => ({ status: "ok", data: [], source: {}, truncated: false }),
+    partial: { read: () => [], append: () => {}, clear: () => {} },
+    now: new Date(AS_OF),
+    calibration: {},
+  } as unknown as ExtractContext;
+  await assert.rejects(metadataExtractor.run(ctx), RangeError);
 });
 
 test("the attacker's account name and stage names: the run completes, and the list says it's a part", async () => {

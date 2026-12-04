@@ -54,6 +54,28 @@ export class NoApiAccessError extends Error {
   }
 }
 
+/**
+ * A read we couldn't build from what the org holds, so it was never sent (DECISIONS.md 916): a value a URL
+ * can't carry, such as a lone UTF-16 half. Thrown only where a query is put into its URL, so it costs that
+ * read alone; any other error of ours still stops the run.
+ */
+export class UnsentReadError extends Error {
+  constructor(cause: unknown) {
+    super("A query couldn't be put into its URL", { cause });
+    this.name = "UnsentReadError";
+  }
+}
+
+/** A query as its URL carries it, or UnsentReadError when it holds what a URL can't. */
+function queryParam(soql: string): string {
+  try {
+    return encodeURIComponent(soql);
+  } catch (err) {
+    if (err instanceof URIError) throw new UnsentReadError(err);
+    throw err;
+  }
+}
+
 export { LIMITS_NO_PERMISSION, LIMITS_REFUSED, NO_API_FOR_ORG, NO_API_FOR_USER } from "./refusal-words.ts";
 
 /**
@@ -498,7 +520,7 @@ export class SalesforceClient {
   }
 
   #queryPath(soql: string, api: QueryApi): string {
-    return this.#data(`${api === "tooling" ? "/tooling" : ""}/query?q=${encodeURIComponent(soql)}`);
+    return this.#data(`${api === "tooling" ? "/tooling" : ""}/query?q=${queryParam(soql)}`);
   }
 
   /** One page at a time up to `maxRecords`. Aggregate queries return everything in one page. */
@@ -542,7 +564,7 @@ export class SalesforceClient {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           haltOnError: false,
-          batchRequests: chunk.map((soql) => ({ method: "GET", url: `v${this.apiVersion}/query?q=${encodeURIComponent(soql)}` })),
+          batchRequests: chunk.map((soql) => ({ method: "GET", url: `v${this.apiVersion}/query?q=${queryParam(soql)}` })),
         }),
       });
       const { results } = JSON.parse(res.text) as { results: Array<{ statusCode: number; result: unknown }> };
