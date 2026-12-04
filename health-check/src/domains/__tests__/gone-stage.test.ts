@@ -88,10 +88,12 @@ let consultant: Extracts;
 let automatic: Extracts;
 let automaticDir: string;
 let ordered: Calibration;
+let automaticCalibration: Calibration;
 
 before(async () => {
   consultant = loadExtracts((await runFromRecording({ log: () => {} })).dir);
   const calibration = await automaticSyntheticCalibration();
+  automaticCalibration = calibration;
   // The open stage the automatic calibration can't place put in order, as a customer would answer it, so the process checks run.
   ordered = { ...calibration, stages: [...calibration.stages.map((s) => (s.category === "open" && s.order !== undefined ? { ...s, order: s.order + (s.order >= 2 ? 1 : 0) } : s)), { name: "Qualified", category: "open", order: 2 }] };
   const made = await runFromRecording({ calibration, reviewMode: "automatic", transport: new AutomaticReplay(), log: () => {} });
@@ -126,7 +128,13 @@ for (const route of ["consultant-led", "automatic"] as const) {
         const [m, was] = [metric(gone, id), metric(without, id)];
         assert.equal(m.status, "measured", `${id}: ${m.status === "not_measurable" ? m.reason : ""}`);
         assert.deepEqual(figuresOf(m), figuresOf(was), id);
-        assert.deepEqual(m.status === "measured" && m.assumptions.filter((x) => x !== leftOut(2)), was.status === "measured" && was.assumptions, id);
+        // The same notes. Their order may differ on stage conversion and the month-end series: with a stage gone, the
+        // pipeline's notes go on each metric by name, after any said on the whole builder (metrics.ts pipelineMetrics).
+        const notes = (x: Metric): string[] => (x.status === "measured" ? x.assumptions.filter((n) => n !== leftOut(2)).sort() : []);
+        assert.deepEqual(notes(m), notes(was), id);
+        if (!["historic.stage_conversion", "historic.pipeline_point_in_time_count", "historic.pipeline_point_in_time_value"].includes(id)) {
+          assert.deepEqual(m.status === "measured" && m.assumptions.filter((x) => x !== leftOut(2)), was.status === "measured" && was.assumptions, id);
+        }
       }
     });
 
@@ -534,4 +542,20 @@ describe("the stages the calibration doesn't cover: one only in old deal history
     assert.equal(unmapped(analyseExtracts(two(consultant))), `2 stages in the org aren't in the calibration: ${GONE}, ${OTHER_GONE}. ${historyOnly(`${GONE}, ${OTHER_GONE}`, "them")}`);
     assert.equal(unmapped(analyseExtracts(one(consultant), { calibration: without(c, "Closed Lost") })), `2 stages in the org aren't in the calibration: Closed Lost, ${GONE}. ${historyOnly(GONE, "it")}`);
   });
+});
+
+describe("the pipeline's notes on win rate keep their order, with a gone stage or none (DECISIONS.md 910)", () => {
+  // The automatic synthetic org has all three: a stage read from the org's flags, two record types, stages read from their names.
+  const NOTES = ["You haven't told us yet what", "Your deals use 2 record types", "We've assumed what some stages mean from their names"];
+  const order = (a: AnalysisOutput): number[] => {
+    const m = metric(a, "historic.win_rate");
+    assert.equal(m.status, "measured");
+    return NOTES.map((n) => (m.status === "measured" ? m.assumptions.findIndex((x) => x.startsWith(n)) : -1));
+  };
+  for (const [name, ex] of [["no stage gone", () => automatic], ["two deals through a gone stage", () => touched(automatic, candidates(automatic).slice(0, 2))]] as const) {
+    test(`${name}: the stage read from the flags, then the record types, then the stages read from their names`, () => {
+      const [inferred, blended, byName] = order(analyseExtracts(ex(), { calibration: automaticCalibration, markPeriods: true }));
+      assert.ok(inferred >= 0 && inferred < blended && blended < byName, JSON.stringify([inferred, blended, byName]));
+    });
+  }
 });
