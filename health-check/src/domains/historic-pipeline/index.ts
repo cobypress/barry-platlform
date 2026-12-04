@@ -180,7 +180,9 @@ function stagesSaid(stages: string[], join: (parts: Said[]) => Said): Said {
   if (stages.length <= STAGES_LISTED) return join(stages.map((s) => said`${org(s)}`));
   const more = stages.length - STAGES_LISTED;
   const shown = stages.slice(0, STAGES_LISTED).map((s) => said`${org(s)}`);
-  return named(said`${joinSaid(shown, ", ")} and ${more} more`, { moreStages: more });
+  // The count is named on its own words, which hold no name of the org's: a name in the list can be put back as a
+  // token after, and a value named on the whole list would no longer be found in it (DECISIONS.md 918).
+  return joinSaid([joinSaid(shown, ", "), named(said` and ${more} more`, { moreStages: more })], "");
 }
 
 const stageList = (stages: string[]): Said => stagesSaid(stages, (parts) => joinSaid(parts, ", "));

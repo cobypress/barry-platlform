@@ -113,6 +113,47 @@ describe("the stages the calibration doesn't cover: at most 20 named (DECISIONS.
     assert.ok(!many.includes(person.split(" ")[0]!), "no part of the person's name");
   });
 
+  describe("a person's name in a stage's name: the count still traces once the name is a token (DECISIONS.md 918)", () => {
+    const person = (): string => (automatic.get("users").data as Array<{ Name: string }>).map((u) => u.Name).find(Boolean)!;
+    const holding = (i: number): string => (i === 0 ? `Awaiting sign off from ${person()} and team` : short(i));
+    // A consultant-led finding read into an automatic run's digest is held for its unmarked words whatever its stages
+    // are called; each route is held exactly as with plain names, and on an automatic run that is not at all.
+    const routes = [
+      { name: "consultant-led, in the settings", run: (name = holding) => consultantRun(25, "settings", name), calibration: () => loadCalibration(), sentence: "and 5 more" },
+      { name: "consultant-led, only in deals: both lists cut", run: (name = holding) => consultantRun(25, "deals", name), calibration: () => loadCalibration(), sentence: "and 5 more" },
+      { name: "automatic, in the settings", run: (name = holding) => automaticRun(25, "settings", name), calibration: () => ordered, sentence: "and 5 more" },
+      // A name we can't say is never listed here (cohort.ts goneGate): the stages are counted instead, as before.
+      { name: "automatic, only in deals", run: (name = holding) => automaticRun(25, "deals", name), calibration: () => ordered, sentence: "25 stages appear in your deals but not in your stage settings." },
+    ];
+    for (const route of routes) {
+      test(route.name, () => {
+        const a = route.run();
+        const said = text(a);
+        assert.ok(said.includes(route.sentence), said.slice(0, 200));
+        assert.ok(!said.includes(person().split(" ")[0]!), "no part of the person's name");
+        if (route.sentence.startsWith("and")) {
+          assert.ok(said.includes("Awaiting sign off from [[user:U0001]] and team"), said.slice(0, 200));
+          assert.deepEqual(a.named?.[rule(a).id], { moreStages: 5 });
+        }
+        const [checked, plain] = [digestOf(a, route.calibration()), digestOf(route.run(short), route.calibration())];
+        assert.equal(checked.strict, 0);
+        assert.deepEqual(checked.strictShadow?.ok && checked.strictShadow.shadow.figures, []);
+        assert.equal(checked.held, plain.held);
+        assert.equal(checked.unmarked, plain.unmarked);
+        if (route.calibration() === ordered) assert.equal(checked.held, null);
+      });
+    }
+
+    test("a count that isn't the one named is still untraced", () => {
+      const a = automaticRun(25, "settings", holding);
+      const id = rule(a).id;
+      const wrong = { ...a, named: { ...a.named, [id]: { moreStages: 6 } } };
+      const checked = digestOf(wrong, ordered);
+      assert.equal(checked.held, "digest_held");
+      assert.equal(checked.strict, 1);
+    });
+  });
+
   test("the count left traces: the number check passes the summary, and the strict trace finds nothing more untraced", () => {
     const f = rule(consultantRun(1000, "deals"));
     const outcome = checkNumbers(f.summary, buildDataset({ findings: [f], metrics: [] }), { orgWords: [] });
