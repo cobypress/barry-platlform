@@ -414,7 +414,13 @@ describe("not measurable, with the plain reason, sorted into its kind", () => {
   test("stage history isn't tracked", () => check(analysed(usual, { history: "none" }), /^Stage history isn't tracked for these deals: none of the 20 deals that closed in the window has a recorded open stage\.$/, "too_little_data"));
   test("too few closed deals", () => check(analysed(usual.slice(0, 4)), /^4 closed deals with stage history is below the calibrated minimum of 5\.$/, "too_little_data"));
   test("too few closed deals once those made before the history are left out", () => check(analysed([...deals(10, USUAL, 5, { late: 30 }), ...deals(4, USUAL, 2)]), /^4 closed deals created since your stage history starts is below the calibrated minimum of 5\.$/, "too_little_data"));
-  test("a stage with no meaning", () => check(analysed([...usual, ...deals(5, [A, "Mystery"], 0)]), /^The calibration doesn't say what these stages mean: Mystery\.$/, "needs_input"));
+  // A stage the calibration read from its name, set aside because this run's settings don't hold it: no meaning, and the customer's to give (DECISIONS.md 910).
+  test("a stage with no meaning", () => {
+    const setAside: Calibration = { ...calibration, source: "org_settings", stages: [...calibration.stages, { name: "Mystery", category: "lost", from: "name" } as Calibration["stages"][number]] };
+    check(analysed([...usual, ...deals(5, [A, "Mystery"], 0)], { calibration: setAside }), /^You haven't told us what these stages mean: Mystery\.$/, "needs_input");
+  });
+  // A stage only the history names, which the org's settings don't hold, is one the org no longer has (DECISIONS.md 910): 5 of 25 deals is too many to leave out.
+  test("a stage the org no longer has, on too many deals", () => check(analysed([...usual, ...deals(5, [A, "Mystery"], 0)]), /^5 of the 25 deals this counts passed through a stage your org no longer has \(Mystery\), too many to leave out\.$/, "unreadable"));
   test("no stage reached has a probability", () => {
     const none = { Prospecting: null, Discovery: null, Proposal: null, Negotiation: null };
     check(analysed(usual, { probabilities: none }), /^None of the open stages your closed deals reached has a probability set in Salesforce\.$/, "unreadable");

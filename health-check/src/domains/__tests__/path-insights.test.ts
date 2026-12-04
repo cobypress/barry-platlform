@@ -510,8 +510,14 @@ describe("not measurable, with the plain reason, sorted into its kind", () => {
     const won = stages.map((s) => ({ path: [s, "Negotiation"], outcome: "won" as const, days: 10 }));
     check(analysed([...won, ...deals(5, ["Prospecting"], 0, 5)]), /^Each of the 6 won deals took a different path through your stages, so there's no usual path to compare with\.$/, "too_little_data");
   });
-  test("a stage with no meaning in a path", () => {
-    check(analysed([...usual, ...deals(5, ["Prospecting", "Mystery"], 0, 5)]), /^The calibration doesn't say what these stages mean: Mystery\.$/, "needs_input");
+  // A stage the calibration read from its name, set aside because this run's settings don't hold it: no meaning, and the customer's to give (DECISIONS.md 910).
+  test("a stage with no meaning", () => {
+    const setAside: Calibration = { ...calibration, source: "org_settings", stages: [...calibration.stages, { name: "Mystery", category: "lost", from: "name" } as Calibration["stages"][number]] };
+    check(analysed([...usual, ...deals(5, ["Prospecting", "Mystery"], 0, 5)], { calibration: setAside }), /^You haven't told us what these stages mean: Mystery\.$/, "needs_input");
+  });
+  // A stage only the history names, which the org's settings don't hold, is one the org no longer has (DECISIONS.md 910): 5 of 25 deals is too many to leave out.
+  test("a stage the org no longer has, on too many deals", () => {
+    check(analysed([...usual, ...deals(5, ["Prospecting", "Mystery"], 0, 5)]), /^5 of the 25 deals this counts passed through a stage your org no longer has \(Mystery\), too many to leave out\.$/, "unreadable");
   });
 });
 

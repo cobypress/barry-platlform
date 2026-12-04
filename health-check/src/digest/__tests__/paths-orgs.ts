@@ -43,7 +43,12 @@ export const USUAL = ["Prospecting", "Discovery", "Proposal", "Negotiation"];
 export const SKIPS = ["Prospecting", "Proposal", "Negotiation"];
 export const REWORK = ["Prospecting", "Discovery", "Prospecting", "Discovery", "Proposal", "Negotiation"];
 
-export type Org = { stages?: Record<string, string>; history?: "ok" | "none" | "unavailable"; extraStages?: string[] };
+/**
+ * `setAside`: stages the calibration holds as read from their names, as lost, that the org's settings don't hold, so
+ * this run sets the reading aside and the stage has no meaning (cohort.ts stageMap). A stage neither names is one the
+ * org no longer has (DECISIONS.md 910).
+ */
+export type Org = { stages?: Record<string, string>; history?: "ok" | "none" | "unavailable"; extraStages?: string[]; setAside?: string[] };
 
 let n = 0;
 /** An automatic run of the synthetic org with these deals in place of its own, analysed through the real engine. `stages` renames a stage everywhere. */
@@ -57,6 +62,7 @@ export async function orgWith(specs: Spec[], org: Org = {}): Promise<ReturnType<
     stages: [
       ...calibration.stages.map((s) => ({ ...s, name: rename(s.name) })),
       ...(org.extraStages ?? []).map((name, i) => ({ name, category: "open" as const, order: 100 + i })),
+      ...(org.setAside ?? []).map((name) => ({ name, category: "lost" as const, from: "name" as const })),
     ],
   };
   cpSync((await baseFor(named)).dir, dir, { recursive: true });

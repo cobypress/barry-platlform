@@ -166,7 +166,7 @@ function toFinding(rule: Rule, result: RuleResult, pseudonyms: Pseudonymiser, as
   } else {
     draft = {
       ...shared,
-      title: rule.title,
+      title: result.outcome === "not_measurable" && result.title !== undefined ? result.title : rule.title,
       recommendation: "",
       recommendationType: "none",
       severity: "info",

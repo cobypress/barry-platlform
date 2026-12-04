@@ -5,7 +5,8 @@ import type { RuleContext } from "../../engine/rule.ts";
 import { localDay, zoneOf } from "../time-zone.ts";
 import type { Calibration, Evidence, StageCategory } from "../../schemas/index.ts";
 import { joinSaid, org, said, type Said } from "../../engine/org-words.ts";
-import { andList } from "../../engine/said-forms.ts";
+import { andList, grouped } from "../../engine/said-forms.ts";
+import { sayable } from "../sayable.ts";
 import { orderFromOrg } from "../../connect/auto-calibration.ts";
 import { fromModel, fromName, machineSet } from "../../connect/stage-outcomes.ts";
 
@@ -175,6 +176,19 @@ export type PipelineData =
        * place in the sales order, so checks that need one can't use them.
        */
       unmapped: { finalStages: string[]; historyStages: string[]; unordered: string[] };
+      /**
+       * Stages your org no longer has (DECISIONS.md 910): of the unmapped
+       * stages, those the calibration doesn't name and this run's read of the
+       * org's stage settings doesn't hold. Empty when the settings couldn't be
+       * read, since then nothing says the org no longer has a stage.
+       */
+      gone: string[];
+      /**
+       * Set only on the deals an analysis that leaves out deals through a gone
+       * stage reads (loadPipeline with its population) when it can't: why, in
+       * the place of the unmapped stages' reason.
+       */
+      goneReason?: Said;
       /** Stages those deals used whose category came from Salesforce's flags, with it. */
       inferred: Array<{ stage: string; category: StageCategory }>;
       /**
@@ -202,24 +216,93 @@ export type PipelineData =
 // Each with its sentences' named values (the exclusions), filed again under each later owner that loads it (DECISIONS.md 892).
 const built = new WeakMap<RuleContext["data"], { value: PipelineData; file: () => void }>();
 
-export function loadPipeline(ctx: Omit<RuleContext, "metrics">): PipelineData {
+/**
+ * An analysis that reads stage history: the deals its own figure counts, from
+ * the deals built for the run, so a deal that passed through a stage your org
+ * no longer has can be left out of it whole (DECISIONS.md 910). `metrics`
+ * names the metrics the pipeline's notes go on, for a builder that makes
+ * others; without a population, nothing is left out, and its notes go only on
+ * those metrics.
+ */
+export type HistoryAnalysis = { population?: (ctx: Omit<RuleContext, "metrics">, data: Extract<PipelineData, { status: "ok" }>) => Deal[]; metrics?: readonly string[] };
+
+/** The most deals that passed through a stage your org no longer has an analysis leaves out, as a share of the deals it counts (DECISIONS.md 910). */
+export const GONE_SHARE = 5;
+
+export function loadPipeline(ctx: Omit<RuleContext, "metrics">, analysis?: HistoryAnalysis): PipelineData {
   // Asked for on every call, cached or not: reading the step is what puts its
   // notes, such as deals left out, on whatever reads the deals (DECISIONS.md 702).
   ctx.data(opportunitiesExtractor);
   let cached = built.get(ctx.data);
   if (!cached) built.set(ctx.data, (cached = filedOnce(() => buildPipeline(ctx))));
   else cached.file();
-  const data = cached.value;
+  let data = cached.value;
+  let leftOut: Said | null = null;
+  if (analysis?.population && data.status === "ok" && data.gone.length > 0) {
+    const gate = goneGate(ctx, data, analysis.population(ctx, data));
+    if (gate.reason) return { ...data, goneReason: gate.reason };
+    // Every deal that passed through one, whether this analysis counts it or not, so no unmapped stage of theirs is left behind.
+    const { deals, gone } = data;
+    let trimmed = withoutGone.get(ctx.data);
+    if (!trimmed) withoutGone.set(ctx.data, (trimmed = filedOnce(() => buildPipeline(ctx, new Set(deals.filter((d) => touchesGone(d, gone)).map((d) => d.Id))))));
+    else trimmed.file();
+    data = trimmed.value;
+    leftOut = gate.note ?? null;
+  }
+  // A metric builder names the metrics its notes go on: those built from the deals left after any were left out say only what those deals lean on.
+  const lean = (note: Said): void => (analysis?.metrics ? ctx.assumeOn?.(analysis.metrics, note) : ctx.assume?.(note));
   // Whatever reads the deals leans on what their stages mean, so the engine
   // puts the note on its findings and metrics, and caps its confidence.
-  if (data.status === "ok" && data.inferred.length > 0) ctx.assume?.(inferredStagesNote(data.inferred, ctx.calibration.source === "org_settings"));
+  if (data.status === "ok" && data.inferred.length > 0) lean(inferredStagesNote(data.inferred, ctx.calibration.source === "org_settings"));
+  // Said where the analysis's other notes on deals left out go (DECISIONS.md 702, 910).
+  if (leftOut) lean(leftOut);
   // A calibration read from the org's settings (DECISIONS.md 692): nobody chose
   // the record types, so blended sales processes are said, and the open stages'
   // order is Salesforce's sort order, said by whatever reads it.
   if (data.status !== "ok" || ctx.calibration.source !== "org_settings") return data;
   const recordTypes = data.recordTypes ?? 0;
-  if (recordTypes > 1) ctx.assume?.(blendedProcessesNote(recordTypes));
+  if (recordTypes > 1) lean(blendedProcessesNote(recordTypes));
   return orderFromOrg(ctx.calibration) ? { ...data, stages: notingOrder(data.stages, () => ctx.assume?.(unconfirmedOrderNote())) } : data;
+}
+
+// The deals built again without every deal that passed through a gone stage: one set for the run, whichever analysis asks (DECISIONS.md 910).
+const withoutGone = new WeakMap<RuleContext["data"], { value: PipelineData; file: () => void }>();
+
+/** Whether a deal's final stage or stage history names one of these stages. */
+const touchesGone = (d: Deal, gone: readonly string[]): boolean => gone.includes(d.StageName) || d.history.some((h) => gone.includes(h.StageName));
+
+/**
+ * Whether an analysis can leave out the deals that passed through a stage your
+ * org no longer has, and what it then says (DECISIONS.md 910). Not when a deal
+ * is in such a stage now: the stage read is wrong or cut, which leaving deals
+ * out would hide. Nor when they are more than GONE_SHARE% of `counted`, the
+ * deals the analysis's own figure counts. Each said in the analysis that loads
+ * it, so its counts are that owner's named values. A stage the privacy pass or
+ * the name guard would take for a person or a secret (sayable) isn't named:
+ * its token would stand in the sentence, which then matches none filed, and
+ * every count in it would go untraced.
+ */
+function goneGate(ctx: Omit<RuleContext, "metrics">, data: Extract<PipelineData, { status: "ok" }>, counted: Deal[]): { reason: Said; note?: undefined } | { reason?: undefined; note: Said | null } {
+  const namesOf = (stages: string[]): Said | null => (stages.every((s) => sayable(ctx, s)) ? andList(stages.map((s) => said`${org(s)}`)) : null);
+  const now = data.deals.filter((d) => data.gone.includes(d.StageName));
+  if (now.length > 0) {
+    const stages = [...new Set(now.map((d) => d.StageName))].sort();
+    const names = namesOf(stages);
+    const listed = names ? said` (${names})` : said``;
+    const where = stages.length === 1 ? said`a stage your org's settings don't list${listed}, so we can't tell what it means` : said`stages your org's settings don't list${listed}, so we can't tell what they mean`;
+    return { reason: now.length === 1 ? named(said`${grouped(now.length)} deal is in ${where}.`, { inGoneStage: now.length }) : named(said`${grouped(now.length)} deals are in ${where}.`, { inGoneStage: now.length }) };
+  }
+  const left = counted.filter((d) => touchesGone(d, data.gone));
+  if (left.length === 0) return { note: null };
+  const stages = [...new Set(left.flatMap((d) => d.history.map((h) => h.StageName)).filter((s) => data.gone.includes(s)))].sort();
+  const names = namesOf(stages);
+  const stageWords = stages.length === 1 ? said`a stage your org no longer has` : said`stages your org no longer has`;
+  if (left.length * 100 > GONE_SHARE * counted.length) {
+    const through = names ? said`${stageWords} (${names})` : stageWords;
+    return { reason: named(said`${grouped(left.length)} of the ${grouped(counted.length)} deals this counts passed through ${through}, too many to leave out.`, { goneDeals: left.length, countedDeals: counted.length }) };
+  }
+  const through = names ? said`${stageWords}: ${names}` : stageWords;
+  return { note: left.length === 1 ? named(said`${grouped(left.length)} deal is left out because it passed through ${through}.`, { goneLeftOut: left.length }) : named(said`${grouped(left.length)} deals are left out because they passed through ${through}.`, { goneLeftOut: left.length }) };
 }
 
 /** Made in each analysis, as every said is. What every check that reads the sales order says when the order came from Salesforce's sort order, not a person (DECISIONS.md 692). */
@@ -247,7 +330,8 @@ function notingOrder(stages: StageMap, note: () => void): StageMap {
   };
 }
 
-function buildPipeline(ctx: Omit<RuleContext, "metrics">): PipelineData {
+/** `leaveOut`: deals built as if the org didn't hold them, with their stage history (DECISIONS.md 910). */
+function buildPipeline(ctx: Omit<RuleContext, "metrics">, leaveOut: ReadonlySet<string> = new Set()): PipelineData {
   const extract = ctx.data(opportunitiesExtractor);
   const { opportunities, history } = extract;
   const evidence = [
@@ -259,6 +343,8 @@ function buildPipeline(ctx: Omit<RuleContext, "metrics">): PipelineData {
 
   const stagesData = ctx.data(stagesExtractor);
   const stages = stageMap(ctx.calibration, stagesData.status === "ok" ? stagesData.data : null);
+  const flagged = new Set(stagesData.status === "ok" ? stagesData.data.map((f) => f.ApiName) : []);
+  const calibrated = new Set(ctx.calibration.stages.map((s) => s.name));
   const zone = zoneOf(ctx);
   const users = ctx.data(usersExtractor);
   const roles = new Map(users.status === "ok" ? users.data.map((u) => [u.Id, u.UserRole?.Name ?? "No role"]) : []);
@@ -266,6 +352,7 @@ function buildPipeline(ctx: Omit<RuleContext, "metrics">): PipelineData {
 
   const byOpportunity = new Map<string, HistoryRow[]>();
   for (const row of history.data) {
+    if (leaveOut.has(row.OpportunityId)) continue;
     const rows = byOpportunity.get(row.OpportunityId) ?? [];
     rows.push(row);
     byOpportunity.set(row.OpportunityId, rows);
@@ -278,6 +365,7 @@ function buildPipeline(ctx: Omit<RuleContext, "metrics">): PipelineData {
   let testOwner = 0;
   let excludedStage = 0;
   for (const opportunity of opportunities.data) {
+    if (leaveOut.has(opportunity.Id)) continue;
     if (!inScope(opportunity)) {
       outOfScope++;
       continue;
@@ -319,6 +407,7 @@ function buildPipeline(ctx: Omit<RuleContext, "metrics">): PipelineData {
   const finalUsed = new Set(deals.map((d) => d.StageName));
   const historyUsed = new Set(deals.flatMap((d) => d.history.map((h) => h.StageName)));
   const used = new Set([...finalUsed, ...historyUsed]);
+  // Where the org's stage history starts, from every row read, whichever deals are left out: a fact of the org.
   const historyStart = history.data.reduce<string | null>((min, h) => (min === null || h.CreatedDate < min ? h.CreatedDate : min), null);
   const inferred = [...used].filter((s) => stages.isInferred(s)).sort().map((stage) => ({ stage, category: stages.categoryOf(stage)! }));
   // Only on a calibration read from the org's settings, and only where the run's own flags left the reading standing (stageMap).
@@ -341,6 +430,7 @@ function buildPipeline(ctx: Omit<RuleContext, "metrics">): PipelineData {
       historyStages: [...historyUsed].filter((s) => stages.categoryOf(s) === null).sort(),
       unordered: inferred.filter((s) => s.category === "open").map((s) => s.stage),
     },
+    gone: stagesData.status === "ok" && !stagesData.truncated ? [...used].filter((s) => stages.categoryOf(s) === null && !flagged.has(s) && !calibrated.has(s)).sort() : [],
     inferred,
     recordTypes: new Set(deals.flatMap((d) => (d.RecordType === null ? [] : [d.RecordType]))).size,
     unsplitLost: [...new Set(deals.filter((d) => stages.isInferred(d.StageName) && d.category === "lost" && d.closedDay >= ctx.window.from && d.closedDay <= ctx.window.to).map((d) => d.StageName))].sort(),

@@ -4,7 +4,7 @@ import type { Calibration, Metric, MetricSegment } from "../../schemas/index.ts"
 import { loadPipeline, unorderedReason, unsplitLostReason, type Deal, type PipelineData } from "./cohort.ts";
 import { daysByStage, stageLeftFrom } from "./deep-dive.ts";
 import { base, dimensions, groupBy, measured, median, notMeasurable, quantile, round1, segment, unmappedReason, type Base } from "./metrics.ts";
-import { closedFromOpen } from "./outcomes.ts";
+import { CLOSED_FROM_OPEN, closedFromOpen } from "./outcomes.ts";
 import { joinSaid, org, said, type Said } from "../../engine/org-words.ts";
 
 // Roadmap 3.2: the sales process as deals really run it, read from stage
@@ -73,8 +73,10 @@ export type Process = { closed: Deal[]; won: Deal[]; lost: Deal[]; expected: str
 
 /** Null with the reason when the history can't support any of this. What separates wins from losses (drivers.ts) reads the same deals. */
 export function load(ctx: Ctx): { status: "ok"; data: Ready; process: Process } | { status: "not_measurable"; reason: string; data: PipelineData } {
-  const data = loadPipeline(ctx);
+  // The deals counted are those closed in the window that were open at some point (CLOSED_FROM_OPEN): a deal through a stage your org no longer has is left out of them, and of every figure here, or none is measured (DECISIONS.md 910).
+  const data = loadPipeline(ctx, CLOSED_FROM_OPEN);
   if (data.status !== "ok") return { status: "not_measurable", reason: data.reason, data };
+  if (data.goneReason) return { status: "not_measurable", reason: data.goneReason, data };
   const gaps = [...new Set([...data.unmapped.finalStages, ...data.unmapped.historyStages])].sort();
   if (gaps.length > 0) return { status: "not_measurable", reason: unmappedReason("stages", gaps), data };
   // Skips and backward moves need every open stage's place in the order, and Salesforce's flags don't give one (DECISIONS.md 598).

@@ -233,7 +233,9 @@ const CASES: Case[] = [
     notStated: "no_gap_found",
   },
   { name: "the stage history couldn't be read", specs: deals(40, USUAL, 20, 60), org: { history: "unavailable" }, notStated: "deals_not_read" },
-  { name: "a stage with no meaning", specs: [...deals(40, USUAL, 20, 60), ...deals(5, ["Prospecting", "Mystery"], 0, 5)], notStated: "stages_not_mapped", unlock: MAP_UNLOCK },
+  { name: "a stage with no meaning", specs: [...deals(40, USUAL, 20, 60), ...deals(5, ["Prospecting", "Mystery"], 0, 5)], org: { setAside: ["Mystery"] }, notStated: "stages_not_mapped" },
+  // Read, the settings don't hold it: a stage the org no longer has, on too many deals to leave out, and no question to point at (DECISIONS.md 910).
+  { name: "a stage the org no longer has", specs: [...deals(40, USUAL, 20, 60), ...deals(5, ["Prospecting", "Mystery"], 0, 5)], notStated: "other", reason: "5 of the 45 deals this counts passed through a stage your org no longer has (Mystery), too many to leave out." },
   { name: "stage history isn't tracked", specs: deals(40, USUAL, 20, 60), org: { history: "none" }, notStated: "history_not_tracked" },
   {
     name: "too few closed deals",
@@ -327,7 +329,8 @@ describe("constructed orgs, through the real analysis (DECISIONS.md 758)", () =>
     { kind: "too_many_open", reason: "We couldn't compare any skipped stage or move back. Of the deals made early enough to compare that reached Proposal, too many are still open. The others had too few won and lost deals on both sides.", unlock: CLOSE_UNLOCK },
     { kind: "deals_not_read", reason: "OpportunityHistory couldn't be read: the read was refused", unlock: undefined },
     { kind: "deals_not_read", reason: "Opportunities couldn't be read: the read was refused", unlock: undefined },
-    { kind: "stages_not_mapped", reason: "You haven't told us what these stages mean: Mystery.", unlock: MAP_UNLOCK },
+    // An automatic run's calibration is the org's settings, so the line is a consultant-led run's alone (DECISIONS.md 910).
+    { kind: "stages_not_mapped", reason: "You haven't told us what these stages mean: Mystery.", unlock: undefined },
     { kind: "stages_not_mapped", reason: "The calibration doesn't say what these stages mean: Mystery.", unlock: MAP_UNLOCK },
     { kind: "history_not_tracked", reason: "Stage history isn't tracked for these deals: none of the 40 deals that closed in the window has a recorded open stage.", unlock: undefined },
     { kind: "too_few_closed", reason: "9 closed deals with stage history is below our minimum of 20.", unlock: "We need at least 20 closed deals with stage history to compare the paths deals take, and found 9." },

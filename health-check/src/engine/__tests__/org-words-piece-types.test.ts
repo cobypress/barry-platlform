@@ -39,7 +39,6 @@ const LITERAL_PIECES: string[] = [
   // "that one" set aside as a word, or "those", chosen by a count (DECISIONS.md 892).
   // A sentence named where it is put in, or nothing; "that one" named as the count it is (DECISIONS.md 895).
   "src/domains/account-engagement/index.ts: worst ? named(said` Worst by lead source: ${org(worst.key)}, at ${worst.rate}% of ${worst.n}.`, { worstRate: [worst.rate, \"percent\"], worstN: worst.n }) : \"\" :: \"\" | Said",
-  "src/domains/historic-pipeline/index.ts: unflagged.length === 1 ? named(said`that one`, { unflagged: unflagged.length }) : \"those\" :: \"those\" | Said",
   // Fixed sentences and names of our own, declared as string literals (notes.ts, shared.ts, integrations' licence name).
   "src/domains/automation/index.ts: MIGRATE_TO_FLOW_NOTE :: \"Salesforce's Migrate to Flow tool handles the simple cases, but it isn't always a like-for-like move.\"",
   "src/domains/automation/index.ts: MIGRATE_TO_FLOW_NOTE :: \"Salesforce's Migrate to Flow tool handles the simple cases, but it isn't always a like-for-like move.\"",

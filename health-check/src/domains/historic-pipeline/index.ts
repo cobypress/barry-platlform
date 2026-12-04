@@ -13,6 +13,7 @@ import { driverMetrics } from "./drivers.ts";
 import { priorWinsExtractor } from "../../extract/prior-wins.ts";
 import { eng, joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
 import { andList, moneySaid } from "../../engine/said-forms.ts";
+import { sayable } from "../sayable.ts";
 import { dimensionWords } from "./process.ts";
 import { pathMetrics } from "./paths/variants.ts";
 import { pathInsights } from "./paths/insights.ts";
@@ -43,22 +44,41 @@ const unmappedStages: Rule = {
     ]);
     const missing = [...seen].filter((s) => !known.has(s)).sort();
     const evidence = [ctx.ev(stages.source, { count: stages.data.length })];
+    // Salesforce's flags stand in where a deal relies on one of them (DECISIONS.md 598). A stage they
+    // don't hold is only in old deals' stage history: those deals are left out of the checks that read
+    // it, or the checks aren't measured (DECISIONS.md 910), so it is said apart.
+    const flagged = new Set(stages.data.map((s) => s.ApiName));
+    const unflagged = missing.filter((s) => !flagged.has(s));
+    const read = missing.filter((s) => flagged.has(s));
     // An automatic run's calibration was read from these same settings, and no consultant will add to it (DECISIONS.md 693):
     // the gap is the customer's to close if they choose, so it is said as what we couldn't measure, never as work for a consultant.
     if (missing.length > 0 && ctx.calibration.source === "org_settings") {
+      // In the deals, now or in their history, and not in the settings: never "only in the history", which a deal in one
+      // now would make untrue. Named only when every one is sayable, as the gone-stage sentences are (cohort.ts goneGate).
+      const listed = unflagged.every((s) => sayable(ctx, s)) ? andList(unflagged.map((s) => said`${org(s)}`)) : null;
+      const historyOnly =
+        unflagged.length === 0
+          ? null
+          : listed
+            ? unflagged.length === 1
+              ? said`${listed} appears in your deals but not in your stage settings.`
+              : said`${listed} appear in your deals but not in your stage settings.`
+            : unflagged.length === 1
+              ? named(said`${unflagged.length} stage appears in your deals but not in your stage settings.`, { unflagged: unflagged.length })
+              : named(said`${unflagged.length} stages appear in your deals but not in your stage settings.`, { unflagged: unflagged.length });
+      const fromSettings = read.length === 0 ? null : said`You haven't told us what these stages mean, so we read them from your Salesforce stage settings: ${stageList(read)}. Where a deal is in ${word("one")}, we've used Salesforce's own setting for whether it's open, won or lost, and said so. If you tell us what each means, your next health check can use it.`;
       return {
         outcome: "not_measurable",
-        reason: said`You haven't told us what these stages mean, so we read them from your Salesforce stage settings: ${stageList(missing)}. Where a deal is in ${word("one")}, we've used Salesforce's own setting for whether it's open, won or lost, and said so. If you tell us what each means, your next health check can use it.`,
+        reason: fromSettings && historyOnly ? said`${fromSettings} ${historyOnly}` : (fromSettings ?? historyOnly)!,
+        // The rule's title, reworded for this run as "Stages you haven't told us about", is untrue of stages the settings don't hold.
+        ...(fromSettings ? {} : { title: said`Stages your settings don't hold` }),
         evidence,
       };
     }
     if (missing.length === 0) return { outcome: "pass", summary: named(said`The calibration covers all ${seen.size} stages seen in the org.`, { size: seen.size }), evidence, segmentsChecked: [{ dimension: "stage", segments: seen.size }] };
-    // Salesforce's flags stand in where a deal relies on one of them (DECISIONS.md 598), so the gap is still a gap to close.
-    const flagged = new Set(stages.data.map((s) => s.ApiName));
-    const unflagged = missing.filter((s) => !flagged.has(s));
     const consequence = unflagged.length === 0
       ? said`Where a deal in scope is in ${word("one")}, we've used Salesforce's own setting for whether it's open, won or lost, and said so; a check that needs its place in the sales order is reported as not measurable.`
-      : said`Where a deal in scope is in ${word("one")}, we've used Salesforce's own setting for whether it's open, won or lost, and said so, except for ${stageList(unflagged)}, which Salesforce's stage settings don't hold; checks that depend on ${unflagged.length === 1 ? named(said`that one`, { unflagged: unflagged.length }) : "those"}, or on a stage's place in the sales order, are reported as not measurable.`;
+      : said`Where a deal in scope is in ${word("one")}, we've used Salesforce's own setting for whether it's open, won or lost, and said so, except for ${stageList(unflagged)}, which Salesforce's stage settings don't hold: deals that passed through ${unflagged.length === 1 ? "it" : "them"} are left out of the checks that read stage history, or those checks aren't measured. A check that needs a stage's place in the sales order is reported as not measurable.`;
     return {
       outcome: "issue",
       title: said`The calibration is missing stages`,

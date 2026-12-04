@@ -5,7 +5,7 @@ import { andList } from "../../../engine/said-forms.ts";
 import type { SegmentCheck } from "../../../schemas/index.ts";
 import { dimensions, groupBy, median, round1 } from "../metrics.ts";
 import { DRIVER_GAP } from "../drivers.ts";
-import { beginsSaid, cohortDeals, comparable, daySaid, historyDayOf, historyTooRecentSaid, periodOf, type CohortDeal, type Period } from "../reached.ts";
+import { beginsSaid, cohortDeals, REACHED_COHORT, comparable, daySaid, historyDayOf, historyTooRecentSaid, periodOf, type CohortDeal, type Period } from "../reached.ts";
 import { closingOut, loadPaths, sendBacks, type PathDeal, type Paths } from "./variants.ts";
 
 // The insights read from the paths deals take (DECISIONS.md 703): each a
@@ -455,7 +455,7 @@ export const pathInsights: Rule = {
   domain: "historic_pipeline",
   title: "Deals that skip a stage or are sent back, against deals that reached the same point",
   evaluate(ctx): RuleResult | RuleResult[] {
-    const loaded = loadPaths(ctx);
+    const loaded = loadPaths(ctx, REACHED_COHORT);
     if (loaded.status !== "ok") return { outcome: "not_measurable", reason: loaded.reason, evidence: loaded.data.evidence };
     const { data, paths: p } = loaded;
     const { skips, backs, tried, bar } = comparisonsOf(ctx, data, p);

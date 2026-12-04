@@ -2,9 +2,9 @@ import { belowMinimum, pct, type RuleContext } from "../../../engine/rule.ts";
 import { aside, filedOnce, named } from "../../../engine/named.ts";
 import { org, said, type Said, word } from "../../../engine/org-words.ts";
 import type { Metric, MetricSegment } from "../../../schemas/index.ts";
-import { loadPipeline, type Deal, type PipelineData, type StageMap } from "../cohort.ts";
-import { base, closedInWindow, measured, median, notMeasurable, round1, unmappedReason } from "../metrics.ts";
-import { closedFromOpen } from "../outcomes.ts";
+import { loadPipeline, type Deal, type HistoryAnalysis, type PipelineData, type StageMap } from "../cohort.ts";
+import { base, closedInWindow, hasOpenStage, measured, median, notMeasurable, round1, unmappedReason } from "../metrics.ts";
+import { CLOSED_FROM_OPEN, closedFromOpen } from "../outcomes.ts";
 
 // Roadmap stage 2, item 1 (DECISIONS.md 703): the paths closed deals really
 // took through the open stages, grouped into variants, each against the usual
@@ -211,12 +211,19 @@ export type Loaded =
 const built = new WeakMap<RuleContext["data"], { value: Loaded; file: () => void }>();
 
 /**
- * The paths, or not measurable with the reason. Built once per analysis, as the
- * pipeline is; loadPipeline is still called each time, so each metric and rule
- * that reads it carries the pipeline's own assumptions.
+ * The paths, or not measurable with the reason, for one analysis's deals. Built
+ * once per analysis, as the pipeline is; loadPipeline is still called each
+ * time, so each metric and rule that reads it carries the pipeline's own
+ * assumptions. The paths table counts the deals closed from an open stage
+ * (CLOSED_FROM_OPEN), the insights the reached-stage cohort (REACHED_COHORT),
+ * and each leaves out
+ * the deals that passed through a stage your org no longer has, or measures
+ * nothing, on its own count (DECISIONS.md 910). Whichever is left out, every
+ * such deal goes, so the paths built are the same for both and built once.
  */
-export function loadPaths(ctx: Ctx): Loaded {
-  const data = loadPipeline(ctx);
+export function loadPaths(ctx: Ctx, analysis: HistoryAnalysis): Loaded {
+  const data = loadPipeline(ctx, analysis);
+  if (data.status === "ok" && data.goneReason) return { status: "not_measurable", reason: data.goneReason, data };
   let cached = built.get(ctx.data);
   if (!cached) built.set(ctx.data, (cached = filedOnce(() => buildPaths(ctx, data))));
   else cached.file();
@@ -271,7 +278,7 @@ const DEF = { id: DOMAIN_METRIC, label: "The paths your deals take", unit: "perc
  * by the row's place in the list (path1 is the most common).
  */
 export function pathMetrics(ctx: Ctx): Metric[] {
-  const loaded = loadPaths(ctx);
+  const loaded = loadPaths(ctx, CLOSED_FROM_OPEN);
   if (loaded.status !== "ok") return [notMeasurable(base(ctx, loaded.data, DEF), loaded.reason)];
   const { data, paths: p } = loaded;
   // A last move back made on closing is how the deal was closed out, not rework.

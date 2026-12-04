@@ -155,6 +155,8 @@ const UNLOCK_LINES: Partial<Record<NotStatedKind, string>> = {
   too_few_won_and_lost: "A stage needs enough deals that reached it and have since closed, some won and some lost. It can fill in as more of them close.",
 };
 export function unlockOf(kind: NotStatedKind, reason: string): string | undefined {
+  // Only a consultant-led run's calibration is ours to be told, so only its words have the line (DECISIONS.md 910).
+  if (kind === "stages_not_mapped" && !/^The calibration doesn't say /.test(reason)) return undefined;
   const line = UNLOCK_LINES[kind];
   if (line) return line;
   if (kind === "history_too_recent") return historyTooRecentUnlock(reason);

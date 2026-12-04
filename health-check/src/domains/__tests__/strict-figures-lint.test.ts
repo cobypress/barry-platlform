@@ -50,7 +50,6 @@ export const EXCEPTIONS: ReadonlyArray<{ file: string; figure: string; text: str
   { file: "forecast/index.ts", figure: "One", text: "One deal open at this run's date has closed since", value: "unread", why: "unread is 1 on this branch" },
   { file: "forecast/index.ts", figure: "One", text: "One deal open at this run's date and closed since is", value: "left", why: "left is 1 on this branch" },
   { file: "historic-pipeline/cohort.ts", figure: "one", text: "one stage mean", value: "stages", why: "one stage listed on this branch" },
-  { file: "historic-pipeline/index.ts", figure: "one", text: "that one", value: "unflagged", why: "one unflagged stage on this branch" },
   { file: "historic-pipeline/probability/index.ts", figure: "one", text: "the one way we could split", value: "ways", why: "one way on this branch" },
   { file: "lead-funnel/journey.ts", figure: "two", text: "With two sources", value: "pairSources", why: "the raised source and the one other, 2 on this branch" },
   { file: "cpq/quoting.ts", figure: "One", text: "discounts", value: "flagged", why: "one rep or team flagged on this branch" },

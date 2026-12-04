@@ -2,7 +2,7 @@ import { named } from "../../engine/named.ts";
 import { said, type Said } from "../../engine/org-words.ts";
 import type { RuleContext } from "../../engine/rule.ts";
 import { localDay, zoneOf } from "../time-zone.ts";
-import type { Deal, PipelineData } from "./cohort.ts";
+import type { Deal, HistoryAnalysis, PipelineData } from "./cohort.ts";
 import { hasOpenStage, quantile } from "./metrics.ts";
 import { daysToClose, openPathOf, type PathDeal, type Paths } from "./paths/variants.ts";
 
@@ -62,6 +62,14 @@ export function cohortDeals(ctx: Ctx, data: Ready): { deals: CohortDeal[]; befor
   const kept = new Set(deals);
   return { deals, beforeHistory: all.length - deals.length, before: all.filter((d) => !kept.has(d)) };
 }
+
+/**
+ * The deals the probability comparison and the path insights count: the
+ * reached-stage cohort, every deal with a recorded open stage, open or closed,
+ * made since the stage history starts (DECISIONS.md 910). Each stage or
+ * comparison takes its own from these by when they reached it.
+ */
+export const REACHED_COHORT: HistoryAnalysis = { population: (ctx, data) => cohortDeals(ctx, data).deals.map((d) => d.deal) };
 
 /** The calendar day `days` after `day`. */
 export const dayPlus = (day: string, days: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
