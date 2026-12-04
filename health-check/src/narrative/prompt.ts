@@ -247,9 +247,14 @@ export const PROMPT_MAX_CHARS = 600_000;
  * line is dropped whole (DECISIONS.md 915).
  */
 export function capped(text: string): string {
-  if (text.length <= PROMPT_TEXT_CHARS) return text;
-  let cut = text.slice(0, PROMPT_TEXT_CHARS);
-  if (/\S/u.test(text[PROMPT_TEXT_CHARS]!)) cut = cut.replace(/\S+$/u, "");
+  return cutAtWord(text, PROMPT_TEXT_CHARS);
+}
+
+/** Text cut to `max` characters as capped cuts it. A long list of stages cuts each name it prints so (DECISIONS.md 918). */
+export function cutAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let cut = text.slice(0, max);
+  if (/\S/u.test(text[max]!)) cut = cut.replace(/\S+$/u, "");
   const open = cut.lastIndexOf("[[");
   if (open > cut.lastIndexOf("]]")) cut = cut.slice(0, open);
   return `${cut.trimEnd()}…`;

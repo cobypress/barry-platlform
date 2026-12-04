@@ -16,6 +16,7 @@ import { andList, moneySaid } from "../../engine/said-forms.ts";
 import { sayable } from "../sayable.ts";
 import { dimensionWords } from "./process.ts";
 import { pathMetrics } from "./paths/variants.ts";
+import { cutAtWord } from "../../narrative/prompt.ts";
 import { pathInsights } from "./paths/insights.ts";
 import { probabilityMetrics, probabilityVsReality } from "./probability/index.ts";
 
@@ -55,7 +56,7 @@ const unmappedStages: Rule = {
     if (missing.length > 0 && ctx.calibration.source === "org_settings") {
       // In the deals, now or in their history, and not in the settings: never "only in the history", which a deal in one
       // now would make untrue. Named only when every one is sayable, as the gone-stage sentences are (cohort.ts goneGate).
-      const listed = unflagged.every((s) => sayable(ctx, s)) ? andList(unflagged.map((s) => said`${org(s)}`)) : null;
+      const listed = unflagged.every((s) => sayable(ctx, s)) ? stagesSaid(unflagged, andList) : null;
       const historyOnly =
         unflagged.length === 0
           ? null
@@ -166,7 +167,25 @@ function divergenceValue(ctx: RuleContext, metric: Extract<Metric, { status: "me
   };
 }
 
-const stageList = (stages: string[]): Said => joinSaid(stages.map((s) => said`${org(s)}`), ", ");
+/** The most stages a list names. Past it, the first ones and how many more (DECISIONS.md 918). */
+const STAGES_LISTED = 20;
+/** A name in a list cut short ends at a word's end within this many characters, then "…", as a prompt cuts a name (cutAtWord). */
+const STAGE_NAME_CHARS = 80;
+
+/**
+ * The stages, joined by `join`: all of them while there are no more than
+ * STAGES_LISTED, as ever; past it the first STAGES_LISTED, each name cut short,
+ * then how many more. An org with 1,000 stage names of 255 characters made one
+ * sentence 257,000 characters long (DECISIONS.md 918).
+ */
+function stagesSaid(stages: string[], join: (parts: Said[]) => Said): Said {
+  if (stages.length <= STAGES_LISTED) return join(stages.map((s) => said`${org(s)}`));
+  const more = stages.length - STAGES_LISTED;
+  const shown = stages.slice(0, STAGES_LISTED).map((s) => said`${org(cutAtWord(s, STAGE_NAME_CHARS))}`);
+  return named(said`${joinSaid(shown, ", ")} and ${more} more`, { moreStages: more });
+}
+
+const stageList = (stages: string[]): Said => stagesSaid(stages, (parts) => joinSaid(parts, ", "));
 
 /** A watched metric's label: our own words when it is one of the two we watch, as written in metrics.ts; anything else is treated as the org's. */
 const metricWords = (label: string) => (label === "Win rate" ? "Win rate" : label === "Slippage rate" ? "Slippage rate" : org(label));
