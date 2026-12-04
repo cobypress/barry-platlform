@@ -221,7 +221,7 @@ describe("what is left once one is dropped reads as zero or none", () => {
   test("it is not measurable, or a pass that names what it read, never 'zero' or 'covered'", () => {
     assert.equal(said(finding(input.findings, "fct.manager-adjustments")), "The Commit forecast rows we can compare are all zero before adjustment. 1 forecast row has an amount that can't be a real figure, so we count it as having no amount.");
     assert.equal(finding(input.findings, "cur.coverage").status, "not_measurable");
-    assert.equal(said(finding(input.findings, "cur.coverage")), `The revenue quotas we can use for the quarter starting 2026-10-01 add up to zero. ${QUOTA_NOTE}`);
+    assert.equal(said(finding(input.findings, "cur.coverage")), `The revenue quotas we can use for the quarter starting 2026-10-01 set no target to measure against. ${QUOTA_NOTE}`);
     const quota = metric(input.metrics, "forecast.commit_against_quota");
     assert.equal(quota.status === "not_measurable" ? quota.reason : "", said(finding(input.findings, "cur.coverage")));
     assert.equal(said(finding(input.findings, "cpq.quote-to-order")), "None of the 159 won deals with a primary quote was ordered in Salesforce, so orders don't look to be part of how you close, and we can't judge the handover. 1 quote has an amount that can't be a real figure, so we count it as having no amount.");
