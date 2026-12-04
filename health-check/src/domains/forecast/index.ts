@@ -12,7 +12,7 @@ import { fiscalStartOf, pushesOf } from "../historic-pipeline/metrics.ts";
 import { localDay, todayIn, zoneNote, zoneOf } from "../time-zone.ts";
 import type { Evidence, Metric } from "../../schemas/index.ts";
 import type { DomainModule } from "../types.ts";
-import { passedOn, said, type Said, word } from "../../engine/org-words.ts";
+import { joinSaid, passedOn, said, type Said, word } from "../../engine/org-words.ts";
 import { grouped } from "../../engine/said-forms.ts";
 
 // Every title, summary, recommendation and reason is written with `said`, so
@@ -114,12 +114,12 @@ const adjustmentsRule: Rule = {
     const evidence = [ctx.ev(items.source, { count: rows.length, exclusions: ["Forecast categories other than Commit", "Rows with no amount"] })];
     // A Commit row that would have been compared but for an amount that couldn't be a real figure, read as none (DECISIONS.md 919), is said.
     const tooLargeNote = forecastRowsTooLargeNote(state.items.filter((r) => r.ForecastCategoryName === COMMIT && forecastRowDropped(r)).length);
-    if (rows.length === 0) return { outcome: "not_measurable", reason: tooLargeNote ? said`There are no Commit forecast rows with amounts we can compare. ${tooLargeNote}` : said`There are no Commit forecast rows with amounts to compare.`, evidence };
+    if (rows.length === 0) return { outcome: "not_measurable", reason: tooLargeNote ? joinSaid([said`There are no Commit forecast rows with amounts we can compare.`, tooLargeNote], " ") : said`There are no Commit forecast rows with amounts to compare.`, evidence };
     if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const before = rows.reduce((sum, r) => sum + r.AmountWithoutAdjustments!, 0);
     const moved = rows.reduce((sum, r) => sum + Math.abs(r.ForecastAmount! - r.AmountWithoutAdjustments!), 0);
     // With a row left out, "all zero" would be untrue of the rows Salesforce holds, so that case says which rows.
-    if (before === 0) return { outcome: "not_measurable", reason: tooLargeNote ? named(said`The Commit forecast rows we can compare are all zero before adjustment. ${tooLargeNote}`, { before }) : named(said`Commit forecast rows are all zero before adjustment.`, { before }), evidence };
+    if (before === 0) return { outcome: "not_measurable", reason: tooLargeNote ? joinSaid([named(said`The Commit forecast rows we can compare are all zero before adjustment.`, { before }), tooLargeNote], " ") : named(said`Commit forecast rows are all zero before adjustment.`, { before }), evidence };
     const share = pct(moved, before);
     const adjusted = rows.filter((r) => r.HasAdjustment && r.ForecastAmount !== r.AmountWithoutAdjustments);
     const segments = [{ dimension: "forecast owner", segments: new Set(rows.map((r) => r.OwnerId)).size }];

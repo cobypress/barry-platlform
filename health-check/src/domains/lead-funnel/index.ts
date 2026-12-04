@@ -340,10 +340,11 @@ const campaignReturn: Rule = {
     // A cost that can't be a real figure was read as none (DECISIONS.md 919): left out as a blank one is, but not said to be unrecorded.
     const tooLarge = campaigns.data.filter((c) => c.ActualCostTooLarge).length;
     const unpriced = campaigns.data.length - costed.length - tooLarge;
-    const exclusions = [...(unpriced ? [`${plural(unpriced, "campaign")} with no actual cost recorded`] : []), ...(tooLarge ? [`${plural(tooLarge, "campaign")} with an actual cost that can't be a real figure`] : [])];
+    const exclusions = unpriced ? [`${plural(unpriced, "campaign")} with no actual cost recorded`] : [];
+    if (tooLarge) exclusions.push(said`${plural(tooLarge, "campaign")} with an actual cost that can't be a real figure`);
     const evidence = [ctx.ev(campaigns.source, { count: campaigns.data.length, exclusions }), ctx.ev(members.source, { count: members.data.length, note: "A deal is credited to every campaign its lead was in, so returns overlap" })];
     const tooLargeNote = campaignsTooLargeNote(tooLarge);
-    if (costed.length === 0) return { outcome: "not_measurable", reason: tooLargeNote ? said`No campaign has an actual cost we can use, so a return can't be worked out. ${tooLargeNote}` : said`No campaign has an actual cost recorded, so a return can't be worked out.`, evidence };
+    if (costed.length === 0) return { outcome: "not_measurable", reason: tooLargeNote ? joinSaid([said`No campaign has an actual cost we can use, so a return can't be worked out.`, tooLargeNote], " ") : said`No campaign has an actual cost recorded, so a return can't be worked out.`, evidence };
     if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const pipeline = loadPipeline(ctx);
     if (pipeline.status !== "ok") return { outcome: "not_measurable", reason: pipeline.reason, evidence };

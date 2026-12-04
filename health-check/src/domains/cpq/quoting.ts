@@ -10,7 +10,7 @@ import { loadPipeline, unsplitLostReason, type Deal } from "../historic-pipeline
 import { groupBy, median } from "../historic-pipeline/metrics.ts";
 import type { DomainModule } from "../types.ts";
 import { discountOf, presenceGap } from "./shared.ts";
-import { eng, org, said, type Said, word } from "../../engine/org-words.ts";
+import { eng, joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
 import { andList, grouped } from "../../engine/said-forms.ts";
 
 // How quotes are priced and handed on: discounts against list price and who
@@ -84,7 +84,7 @@ const discountLeakage: Rule = {
     if (won.length < sample) {
       const reason = valued(said`${onlyCount(won.length, "won deal")} in the window ${won.length === 1 ? "has" : "have"} a primary quote with a list price, and we need ${sample} to compare discounts fairly.`, { won: won.length, sample });
       // A not measurable result carries no note of its own, so the quotes counted as having no amount are said here.
-      return { outcome: "not_measurable", reason: tooLargeNote ? said`${reason} ${tooLargeNote}` : reason, evidence };
+      return { outcome: "not_measurable", reason: tooLargeNote ? joinSaid([reason, tooLargeNote], " ") : reason, evidence };
     }
     if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const norm = Math.round(median(won.map((r) => r.discount)) * 10) / 10;
@@ -218,7 +218,7 @@ const discountApprovals: Rule = {
     const share = pct(without.length, deep.length);
     const facts = { deep: deep.length, without: without.length, share, threshold: DEEP_DISCOUNT };
     // "No primary quote" would claim the one left out too, whose discount can't be read, so that case names the quotes it read.
-    if (deep.length === 0) return { outcome: "pass", summary: tooLargeNote ? valued(said`No primary quote on a won deal in the window with amounts we can use was discounted ${DEEP_DISCOUNT}% or more off list price.`, { deepDiscount: [DEEP_DISCOUNT, "percent"] }) : valued(said`No primary quote on a won deal in the window was discounted ${DEEP_DISCOUNT}% or more off list price.`, { deepDiscount: [DEEP_DISCOUNT, "percent"] }), evidence, segmentExemptReason: "There are no deep discounts to segment.", facts };
+    if (deep.length === 0) return { outcome: "pass", summary: valued(said`No primary quote on a won deal in the window${tooLargeNote ? " with amounts we can use" : ""} was discounted ${DEEP_DISCOUNT}% or more off list price.`, { deepDiscount: [DEEP_DISCOUNT, "percent"] }), evidence, segmentExemptReason: "There are no deep discounts to segment.", facts };
     const segments = [{ dimension: "approval", segments: 2 }];
     if (without.length === 0) return { outcome: "pass", summary: valued(said`All ${plural(deep.length, "primary quote")} on won deals discounted ${DEEP_DISCOUNT}% or more went through an approval process.`, { deep: deep.length, deepDiscount: [DEEP_DISCOUNT, "percent"] }), evidence, segmentsChecked: segments, facts };
     return {
@@ -263,12 +263,12 @@ const quoteToOrder: Rule = {
     // result carries no note, so there it is part of the reason.
     const tooLargeNote = quotesTooLargeNote(read.dropped.won);
     // "No deal with a primary quote was won" would be untrue of a won deal whose quote was left out.
-    if (won.length === 0 && tooLargeNote) return { outcome: "not_measurable", reason: said`No won deal in the window has a primary quote with amounts we can use. ${tooLargeNote}`, evidence: read.evidence };
+    if (won.length === 0 && tooLargeNote) return { outcome: "not_measurable", reason: joinSaid([said`No won deal in the window has a primary quote with amounts we can use.`, tooLargeNote], " "), evidence: read.evidence };
     if (won.length === 0) return { outcome: "pass", summary: said`No deal with a primary quote was won in the window.`, evidence: read.evidence, segmentExemptReason: "There are no won deals to segment.", facts };
     // An org that never orders closes some other way, and that's not ours to judge.
     if (ordered.length === 0) {
       const reason = valued(said`None of the ${plural(won.length, "won deal")} with a primary quote was ordered in Salesforce, so orders don't look to be part of how you close, and we can't judge the handover.`, { won: won.length });
-      return { outcome: "not_measurable", reason: tooLargeNote ? said`${reason} ${tooLargeNote}` : reason, evidence: read.evidence };
+      return { outcome: "not_measurable", reason: tooLargeNote ? joinSaid([reason, tooLargeNote], " ") : reason, evidence: read.evidence };
     }
     if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const segments = [{ dimension: "team", segments: new Set(won.map((r) => r.deal.team)).size }];
