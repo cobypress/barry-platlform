@@ -123,22 +123,113 @@ const NUMERIC_TAIL = /^\d[\d,.]*(?:-\d[\d,.]*)?(?:k|mn|m|bn|b|x|st|nd|rd|th|pc|p
 
 const YEAR_LEADS = /\b(?:in|during|since|from|to|until|till|by|of|before|after|through|throughout|year|and|or|for|early|mid|late|end|start|fy|calendar)\s*-?$/i;
 
+/**
+ * Where each run of spaces in a text starts, as claims turn more of it to
+ * spaces: lastSolid(i) is the last place at or before i that isn't a space, or
+ * -1. Claims only ever add spaces, so each place points left once it is one,
+ * and a lookup shortens the path it walked (DECISIONS.md 918).
+ */
+class Gaps {
+  // Place i is node i + 1; node 0 stands before the text.
+  readonly #left: Int32Array;
+
+  constructor(text: string) {
+    this.#left = new Int32Array(text.length + 1);
+    for (let i = 0; i < text.length; i++) this.#left[i + 1] = text.charCodeAt(i) === 0x20 ? i : i + 1;
+  }
+
+  space(i: number): void {
+    if (i >= 0 && i + 1 < this.#left.length) this.#left[i + 1] = i;
+  }
+
+  lastSolid(i: number): number {
+    let node = Math.min(Math.max(i + 1, 0), this.#left.length - 1);
+    let root = node;
+    while (this.#left[root] !== root) root = this.#left[root]!;
+    while (this.#left[node] !== root) {
+      const next = this.#left[node]!;
+      this.#left[node] = root;
+      node = next;
+    }
+    return root - 1;
+  }
+}
+
+/**
+ * The text before `at` that a pattern ending in "word, spaces, end" can read:
+ * from a little before the last thing that isn't a space (or, with `dash`, a
+ * dash and the spaces either side of it), so a long run of spaces or claimed
+ * figures is never read whole for each match. LEAD_REACH covers the longest
+ * word such a pattern names and the place before it its \b looks at.
+ */
+const LEAD_REACH = 16;
+function leadBefore(read: (start: number, end: number) => string, gaps: Gaps, at: number, dash = false): string {
+  // Each run of spaces after the word is read as one space: the patterns read any number of them alike.
+  const gap = (from: number, to: number): string => (to > from ? " " : "");
+  let last = gaps.lastSolid(at - 1);
+  let tail = gap(last + 1, at);
+  if (dash && last >= 0 && read(last, last + 1) === "-") {
+    const before = gaps.lastSolid(last - 1);
+    tail = `${gap(before + 1, last)}-${tail}`;
+    last = before;
+  }
+  return `${read(Math.max(0, last - LEAD_REACH), last + 1)}${tail}`;
+}
+
+/** How far after a figure a unit, a scale or an ordinal is read: past the longest ("-percentage points") and the place its \b looks at. */
+const TAIL_REACH = 64;
+
 class Scanner {
   readonly source: string;
+  // The working string, kept current outside a pass. Inside a pass a claim
+  // changes only `chars` and the string is built again once, when the pass
+  // ends: building it for every figure made a long text's check take time that
+  // grew with the square of its length (DECISIONS.md 918).
   #work: string;
+  readonly #chars: string[];
+  #passing = false;
+  #stale = false;
+  /** Whether a claim has been made since the pass's matches were read. */
+  #moved = false;
+  /** The working string as the pass's matches were read, and where the pass's claims end: past it, the two agree. */
+  #snapshot = "";
+  #reach = 0;
+  readonly gaps: Gaps;
+  readonly sourceGaps: Gaps;
   figures: Figure[] = [];
 
   constructor(source: string) {
     this.source = source;
     this.#work = source;
+    this.#chars = source.split("");
+    this.gaps = new Gaps(source);
+    this.sourceGaps = new Gaps(source);
   }
 
   get work(): string {
+    if (this.#stale) {
+      this.#work = this.#chars.join("");
+      this.#stale = false;
+    }
     return this.#work;
   }
 
+  /** The working string from start to end, as it is now. */
+  slice(start: number, end: number): string {
+    if (!this.#stale) return this.#work.slice(start, end);
+    if (start >= this.#reach) return this.#snapshot.slice(start, end);
+    return this.#chars.slice(start, end).join("");
+  }
+
   claim(start: number, end: number): void {
-    this.#work = `${this.#work.slice(0, start)}${" ".repeat(end - start)}${this.#work.slice(end)}`;
+    for (let i = start; i < end; i++) {
+      this.#chars[i] = " ";
+      this.gaps.space(i);
+    }
+    if (this.#passing) {
+      this.#stale = this.#moved = true;
+      this.#reach = Math.max(this.#reach, end);
+    } else this.#work = `${this.#work.slice(0, start)}${" ".repeat(end - start)}${this.#work.slice(end)}`;
   }
 
   add(start: number, end: number, figure: Omit<Figure, "raw" | "start" | "end">): void {
@@ -148,13 +239,31 @@ class Scanner {
 
   /** Runs a pattern over what's still unclaimed. The handler returns false to leave a match alone. */
   each(pattern: RegExp, handle: (m: RegExpExecArray, start: number, end: number) => boolean | void): void {
-    for (const m of [...this.#work.matchAll(pattern)] as RegExpExecArray[]) {
-      const start = m.index;
-      const end = start + m[0].length;
-      // An earlier match in this pass may have widened over this one.
-      if (this.#work.slice(start, end) !== m[0]) continue;
-      handle(m, start, end);
+    this.#snapshot = this.work;
+    const matches = [...this.#snapshot.matchAll(pattern)] as RegExpExecArray[];
+    this.#passing = true;
+    this.#moved = false;
+    this.#reach = 0;
+    try {
+      for (const m of matches) {
+        const start = m.index;
+        const end = start + m[0].length;
+        // An earlier match in this pass may have widened over this one.
+        if (!this.#holds(start, m[0])) continue;
+        handle(m, start, end);
+      }
+    } finally {
+      this.#passing = false;
+      // Built once, as the pass leaves it.
+      void this.work;
     }
+  }
+
+  /** Whether the working string still reads `text` at `start`. */
+  #holds(start: number, text: string): boolean {
+    if (!this.#moved) return true;
+    for (let k = 0; k < text.length; k++) if (this.#chars[start + k] !== text[k]) return false;
+    return true;
   }
 }
 
@@ -263,15 +372,15 @@ function scanMalformed(s: Scanner): void {
 function pushNumeric(s: Scanner, start: number, numberEnd: number, base: { value: number; step: number }, currency: string | undefined, kindHint?: FigureKind): void {
   let end = numberEnd;
   let { value, step } = base;
-  const scale = readScale(s.work.slice(end));
+  const scale = readScale(s.slice(end, end + TAIL_REACH));
   if (scale) {
     value *= scale.factor;
     step *= scale.factor;
     end += scale.length;
   }
-  const ordinal = /^(?:st|nd|rd|th)\b/.exec(s.work.slice(end));
+  const ordinal = /^(?:st|nd|rd|th)\b/.exec(s.slice(end, end + TAIL_REACH));
   if (ordinal) end += ordinal[0].length;
-  const unit = readUnit(s.work.slice(end));
+  const unit = readUnit(s.slice(end, end + TAIL_REACH));
   if (unit) end += unit.length;
   const kind: FigureKind = currency ? "currency" : (unit?.kind ?? kindHint ?? "number");
   s.add(start, end, { kind, value, step, ...(scale ? { scale: scale.factor } : {}), ...(currency || unit?.currency ? { currency: currency ?? unit?.currency } : {}), ...(unit?.unit && !currency ? { unit: unit.unit } : {}) });
@@ -305,8 +414,8 @@ function scanFractions(s: Scanner): void {
   });
   s.each(new RegExp(String.raw`\b(${leads})[ -](${denominators})\b(?![ -]part(?:y|ies)\b)(?![ -](?:year|day)\b)`, "gi"), (m, a, b) => {
     const denominator = m[2]!.toLowerCase();
-    const before = s.work.slice(0, a);
-    const after = s.work.slice(b);
+    const before = leadBefore((x, y) => s.slice(x, y), s.gaps, a);
+    const after = s.slice(b, b + TAIL_REACH);
     // "in a quarter" is a period of time. "a quarter of" never is.
     if (denominator === "quarter" && !/^ of\b/i.test(after) && /\b(?:in|per|each|every|within|over|across|for|during|last|this|next)\s*$/i.test(before)) return;
     const lead = m[1]!.toLowerCase();
@@ -335,7 +444,7 @@ function scanWords(s: Scanner): void {
 
 function scanBareYears(s: Scanner): void {
   s.each(/(?<![\w.,£$€-])(?:19|20)\d{2}(?![\w%]|[.,]\d| ?(?:GBP|USD|EUR))/g, (m, a, b) => {
-    if (!YEAR_LEADS.test(s.work.slice(0, a).trimEnd()) && !YEAR_LEADS.test(s.source.slice(0, a).trimEnd())) return;
+    if (!YEAR_LEADS.test(leadBefore((x, y) => s.slice(x, y), s.gaps, a, true).trimEnd()) && !YEAR_LEADS.test(leadBefore((x, y) => s.source.slice(x, y), s.sourceGaps, a, true).trimEnd())) return;
     s.add(a, b, { kind: "date", date: { y: +m[0] } });
   });
 }
@@ -343,12 +452,12 @@ function scanBareYears(s: Scanner): void {
 const NUMERIC: ReadonlySet<FigureKind> = new Set(["number", "percent", "points", "currency", "ratio", "duration"]);
 
 /** "10-20%" and "£1-2m": each end of a range takes the unit and scale the other one shows. */
-function spreadRanges(figures: Figure[], source: string): void {
+function spreadRanges(figures: Figure[], source: string, gaps: Gaps): void {
   for (let i = 0; i + 1 < figures.length; i++) {
     const [a, b] = [figures[i]!, figures[i + 1]!];
     if (!NUMERIC.has(a.kind) || !NUMERIC.has(b.kind)) continue;
     const gap = source.slice(a.end, b.start);
-    const between = /^ *and *$/i.test(gap) && /\bbetween *$/i.test(source.slice(0, a.start));
+    const between = /^ *and *$/i.test(gap) && /\bbetween *$/i.test(leadBefore((x, y) => source.slice(x, y), gaps, a.start));
     if (!/^ *(?:-|to) *$/i.test(gap) && !between) continue;
     for (const [from, to] of [[b, a], [a, b]] as const) {
       if (to.kind !== "number" || from.kind === "number") continue;
@@ -418,13 +527,41 @@ export function extractFigures(text: string, options: ExtractOptions = {}): { no
   s.each(/\d+/g, (_m, a, b) => s.add(a, b, { kind: "malformed" }));
 
   const figures = s.figures.sort((a, b) => a.start - b.start);
-  spreadRanges(figures, s.source);
+  spreadRanges(figures, s.source, s.sourceGaps);
   linkPairs(figures, s.source);
   return { normalised: s.source, figures };
 }
 
 // Words that make up a number written in words: what scanWords and scanFractions read.
 const NUMBER_PART = new Set([...Object.keys(UNITS), ...Object.keys(TENS), ...Object.keys(LARGE), ...Object.keys(ORDINAL), ...Object.keys(DENOMINATOR), ...Object.keys(MULTIPLE), "dozen", "couple", "pair", "half"]);
+
+/**
+ * normalise(text.slice(0, end)).length for any end, without normalising the
+ * text again for each (DECISIONS.md 918). Normalising never joins a character
+ * to an ASCII one after it, so the text normalises piece by piece when cut
+ * before each ASCII character, and an ASCII character's own length is known:
+ * none for the emphasis it drops, one for any other.
+ */
+function normalisedLengths(text: string): (end: number) => number {
+  const ascii = (i: number): boolean => text.charCodeAt(i) < 0x80;
+  // At 0, at the text's end and before each ASCII character: the length of what normalises before it.
+  const before = new Float64Array(text.length + 1);
+  let from = 0;
+  for (let i = 1; i <= text.length; i++) {
+    if (i < text.length && !ascii(i)) continue;
+    const c = text[from]!;
+    before[i] = before[from]! + (i === from + 1 && ascii(from) ? (c === "*" || c === "`" ? 0 : 1) : normalise(text.slice(from, i)).length);
+    from = i;
+  }
+  return (end) => {
+    // As slice reads its end.
+    const n = Math.trunc(Number(end)) || 0;
+    const stop = n < 0 ? Math.max(text.length + n, 0) : Math.min(n, text.length);
+    let cut = stop;
+    while (cut > 0 && cut < text.length && !ascii(cut)) cut--;
+    return before[cut]! + (cut === stop ? 0 : normalise(text.slice(cut, stop)).length);
+  };
+}
 
 /**
  * Which figures lie in the org's words (DECISIONS.md 764): every digit inside
@@ -437,8 +574,18 @@ const NUMBER_PART = new Set([...Object.keys(UNITS), ...Object.keys(TENS), ...Obj
  */
 export function inOrgWords(text: string, figures: readonly Figure[], spans: ReadonlyArray<{ start: number; end: number }>): boolean[] {
   if (spans.length === 0) return figures.map(() => false);
-  const at = spans.map((s) => ({ start: normalise(text.slice(0, s.start)).length, end: normalise(text.slice(0, s.end)).length }));
-  const inside = (i: number): boolean => at.some((s) => i >= s.start && i < s.end);
+  const lengthBefore = normalisedLengths(text);
+  const at = spans.map((s) => ({ start: lengthBefore(s.start), end: lengthBefore(s.end) }));
+  // How many spans hold each place: one count per place, not one test per span for each digit (DECISIONS.md 918).
+  const size = at.reduce((most, s) => Math.max(most, s.end), 0) + 1;
+  const depth = new Int32Array(size + 1);
+  for (const s of at) {
+    if (s.start >= s.end) continue;
+    depth[s.start]!++;
+    depth[s.end]!--;
+  }
+  for (let i = 1; i < size; i++) depth[i]! += depth[i - 1]!;
+  const inside = (i: number): boolean => i >= 0 && i < size && depth[i]! > 0;
   return figures.map((f) => {
     const digits = [...f.raw].flatMap((c, k) => (/\d/.test(c) ? [f.start + k] : []));
     if (digits.length > 0) return digits.every(inside);
