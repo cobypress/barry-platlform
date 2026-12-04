@@ -38,7 +38,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { checkedDigest, digestDataset, type CheckedDigest } from "../checked.ts";
-import { buildDigest } from "../build.ts";
+import { buildDigest, holdsPersonOrSecret } from "../build.ts";
+import { redactSecrets } from "../../privacy/secrets.ts";
 import { blockText, buildNamedWording, NAMED_BLOCK_ROWS_MAX, NAMED_SEALED_MAX, NAMED_TEXT_MAX, NamedWording, openNamedForTests, sealNamed } from "../named.ts";
 import { sealedWording } from "../../worker/portal-wording.ts";
 import { PROBABILITY_RULE } from "../../domains/historic-pipeline/probability/index.ts";
@@ -166,6 +167,20 @@ describe("the planted cases (the brief's item 6)", () => {
     assert.deepEqual(blockText({ text: "Demo is set.", marks: undefined }, { pseudonyms: DEMO_AND_PRICE, stages: new Set(["Demo"]), set, free: set }), { out: "marks" });
   });
 
+  test("each label is judged alone; two labels side by side that together make a secret's shape are caught on the whole text", () => {
+    const set = { figures: [{ value: 20, raw: "20%", kind: "percent", source: "f" }] as never, dates: [], identifiers: [], tokens: [], labels: [] };
+    for (const [a, b] of [["Bearer", "abcdefghijklmnopqrstuvwxyz0123456789"], ["password", "'hunter22'"]] as const) {
+      const text = `${a}=${b} is set to 20% in Salesforce.`.replace("=", a === "Bearer" ? " " : "=");
+      const gap = a === "Bearer" ? " " : "=";
+      // Neither label alone is a secret's shape; joined they are, and the digest's guard says so.
+      assert.equal(redactSecrets(a), a);
+      assert.equal(redactSecrets(b), b);
+      assert.equal(holdsPersonOrSecret(text, DEMO_AND_PRICE), true, text);
+      const spans = [{ start: 0, end: a.length }, { start: a.length + gap.length, end: a.length + gap.length + b.length }];
+      assert.deepEqual(blockText({ text, marks: { orgWordsMarked: true, orgWords: spans } }, { pseudonyms: DEMO_AND_PRICE, stages: new Set([a, b]), set, free: set }), { out: "name" }, text);
+    }
+  });
+
   test("a token anywhere in a block text: left out, even one a stage label's span cuts through", () => {
     const set = { figures: [{ value: 20, raw: "20%", kind: "percent", source: "f" }] as never, dates: [], identifiers: [], tokens: [], labels: [] };
     const token = DEMO_AND_PRICE.entries().find((e) => e.name === "Jo Price")!.token;
@@ -270,6 +285,10 @@ describe("the paths block: a card whose stage was caught", () => {
     const cards = (digest: RunDigest) => buildNamedWording({ report, digest, pseudonyms, set, marksRequired: true }).wording?.paths?.insights ?? [];
     assert.deepEqual(cards(c.digest!).map((x) => x.id), [i.id]);
     assert.deepEqual(cards({ ...c.digest!, paths: { ...p, insights: p.insights.map((x, k) => (k === 0 ? { ...x, id: "f-path-other" } : x)) } }), []);
+    // The headline only for the insight the digest's headline names: for another, none.
+    const heads = (digest: RunDigest) => buildNamedWording({ report, digest, pseudonyms, set, marksRequired: true }).wording?.paths?.headline;
+    assert.equal(heads(c.digest!)?.insightId, i.id);
+    assert.equal(heads({ ...c.digest!, paths: { ...p, headline: { ...p.headline!, insightId: "f-path-other" } } }), undefined);
     // The digest is the same made with the wording as without it.
     assert.equal(sha(c.digest), sha(checkedDigest({ input: l.input, pseudonyms, inventory: null, madeAt: MADE_AT, named: l.strict.named, notFigures: l.strict.notFigures }).digest));
   });
@@ -303,8 +322,9 @@ describe("the digest is byte for byte as before (the brief's item 7)", () => {
 describe("the console's schema reads everything the engine can write (the brief's item 8)", () => {
   /** The largest wording the schema lets the engine write: every key, every row, every text at its longest. */
   function largest(): NamedWording {
+    const filler = " is set to 20% in Salesforce.";
     const text = (n: number) => {
-      const t = `Demo${" is set to 20% in Salesforce.".repeat(Math.ceil(NAMED_TEXT_MAX / 31))}`.slice(0, n);
+      const t = `Demo${filler.repeat(Math.ceil(NAMED_TEXT_MAX / filler.length))}`.slice(0, n);
       return { text: t, orgWords: { orgWordsMarked: true as const, orgWords: [{ start: 0, end: 4 }] } };
     };
     const rows = Array.from({ length: NAMED_BLOCK_ROWS_MAX }, (_, at) => at);
@@ -348,7 +368,7 @@ describe("the console's schema reads everything the engine can write (the brief'
     const seal = (w: NamedWording, lines: string[]) => sealedWording(w.runId, { madeAt: w.digestMadeAt } as RunDigest, key, () => ({ wording: w, kept: 1, leftOut: { same: 0, restore: 0, name: 0, figures: 0, marks: 0, long: 0 } }), (l) => lines.push(l));
     const long = { text: "Demo User owns open deals. ".repeat(200).slice(0, NAMED_TEXT_MAX) };
     const finding = { title: long, summary: long, recommendation: long };
-    // The blocks at their largest, which alone just fit, with one finding named at its longest beside them.
+    // The blocks at their largest, with one finding named at its longest beside them.
     const big = NamedWording.parse({ ...largest(), findings: { "f-1": finding } });
     assert.ok(Buffer.byteLength(sealNamed(big, key)) > NAMED_SEALED_MAX, "over the limit with the blocks");
     const lines: string[] = [];
@@ -357,8 +377,13 @@ describe("the console's schema reads everything the engine can write (the brief'
     const opened = openNamedForTests(row.sealed, big.runId, big.digestMadeAt, key)!;
     assert.deepEqual(opened, { version: 1, runId: big.runId, digestMadeAt: big.digestMadeAt, findings: { "f-1": finding } });
     assert.ok(lines.some((l) => l.includes("without them")));
-    // The blocks alone at their largest: sealed whole, under the limit.
-    assert.deepEqual(openNamedForTests(seal(largest(), [])!.sealed, big.runId, big.digestMadeAt, key), JSON.parse(JSON.stringify(largest())));
+    // The blocks alone at their largest are too big too, and there is no finding to keep: no wording (so the earlier
+    // row is deleted), never a stored row that names nothing.
+    const alone = largest();
+    assert.ok(Buffer.byteLength(sealNamed(alone, key)) > NAMED_SEALED_MAX);
+    const told: string[] = [];
+    assert.equal(seal(alone, told), null);
+    assert.ok(told.some((l) => l.includes("too long to store")) && !told.some((l) => l.includes("without them")));
     // Findings too big even without the blocks: no wording, as before.
     const many = NamedWording.parse({ ...largest(), findings: Object.fromEntries(Array.from({ length: 200 }, (_, k) => [`f-${k}`, finding])) });
     const said: string[] = [];

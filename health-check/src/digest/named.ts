@@ -208,6 +208,8 @@ const STAGE_NEUTRAL = "stage";
  * 923 lifts only the name judgement; or Latin letters mixed with Cyrillic or Greek ones, a look-alike such as "Dеmo",
  * which the name guard's folding is what catches: left out rather than shown, the stricter of the two.
  */
+// Each label is judged alone, so two labels printed with nothing of ours between them are never judged together for a
+// name; blockText runs the secret half on the whole text as well, so together they cannot make a secret's shape.
 const unsafeLabel = (label: string): boolean =>
   /\[\[/.test(label) || label.includes("@") || SALESFORCE_ID.test(label) || CONTROL.test(label) || /\p{Cf}/u.test(label) || redactSecrets(label) !== label || (/\p{Script=Latin}/u.test(label) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(label));
 
@@ -308,7 +310,7 @@ export function blockText(m: Made, c: { pseudonyms: Pseudonymiser; stages: Reado
     at = s.end;
   }
   blanked += m.text.slice(at);
-  if (ANY_TOKEN.test(m.text) || holdsPersonOrSecret(blanked, c.pseudonyms)) return { out: "name" };
+  if (ANY_TOKEN.test(m.text) || redactSecrets(m.text) !== m.text || holdsPersonOrSecret(blanked, c.pseudonyms)) return { out: "name" };
   const words = c.pseudonyms.customerWords();
   const restored = restoreMarked({ text: m.text, spans: spans.map((s) => ({ start: s.start, end: s.end })) }, c.pseudonyms, words);
   if (restored.text !== words(m.text)) return { out: "restore" };
