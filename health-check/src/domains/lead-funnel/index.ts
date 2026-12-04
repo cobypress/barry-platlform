@@ -2,7 +2,7 @@ import { fieldDescribeExtractor, missingFieldReason } from "../../extract/fields
 import { named } from "../../engine/named.ts";
 import { activityExtractor } from "../../extract/activity.ts";
 import { schemaExtractor } from "../../extract/configuration.ts";
-import { leadsExtractor } from "../../extract/leads.ts";
+import { campaignsTooLargeNote, leadsExtractor } from "../../extract/leads.ts";
 import { opportunitiesExtractor, stagesExtractor } from "../../extract/opportunities.ts";
 import { daysBefore } from "../../extract/types.ts";
 import { usersExtractor } from "../../extract/users.ts";
@@ -337,10 +337,14 @@ const campaignReturn: Rule = {
     const missingCost = missingFieldReason(campaigns, "Campaign.ActualCost");
     if (missingCost) return { outcome: "not_measurable", reason: missingCost, evidence: [ctx.ev(campaigns.source, { count: null })] };
     const costed = campaigns.data.filter((c) => c.ActualCost != null && c.ActualCost > 0);
-    const unpriced = campaigns.data.length - costed.length;
-    const exclusions = unpriced ? [`${plural(unpriced, "campaign")} with no actual cost recorded`] : [];
+    // A cost too large to be a real figure was read as none (DECISIONS.md 919): left out as a blank one is, but not said to be unrecorded.
+    const tooLarge = campaigns.data.filter((c) => c.ActualCostTooLarge).length;
+    const unpriced = campaigns.data.length - costed.length - tooLarge;
+    const exclusions = [...(unpriced ? [`${plural(unpriced, "campaign")} with no actual cost recorded`] : []), ...(tooLarge ? [`${plural(tooLarge, "campaign")} with an actual cost too large to be a real figure`] : [])];
     const evidence = [ctx.ev(campaigns.source, { count: campaigns.data.length, exclusions }), ctx.ev(members.source, { count: members.data.length, note: "A deal is credited to every campaign its lead was in, so returns overlap" })];
-    if (costed.length === 0) return { outcome: "not_measurable", reason: said`No campaign has an actual cost recorded, so a return can't be worked out.`, evidence };
+    const tooLargeNote = campaignsTooLargeNote(tooLarge);
+    if (costed.length === 0) return { outcome: "not_measurable", reason: tooLargeNote ? said`No campaign has an actual cost we can use, so a return can't be worked out. ${tooLargeNote}` : said`No campaign has an actual cost recorded, so a return can't be worked out.`, evidence };
+    if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const pipeline = loadPipeline(ctx);
     if (pipeline.status !== "ok") return { outcome: "not_measurable", reason: pipeline.reason, evidence };
     if (pipeline.multiCurrency) return { outcome: "not_measurable", reason: said`The org is multi-currency, and amounts can't be added until historic rates are supplied.`, evidence };

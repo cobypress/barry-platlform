@@ -1,4 +1,8 @@
+import { named } from "../engine/named.ts";
+import { said, type Said } from "../engine/org-words.ts";
+import { grouped } from "../engine/said-forms.ts";
 import { isUnavailable } from "../salesforce/client.ts";
+import { tooLarge } from "./forecast.ts";
 import { describeObject, planFrom, type FieldSpec } from "./fields.ts";
 import { readKeyset } from "./opportunities.ts";
 import { readSoql, soqlDate, soqlWindow, unavailable, type ExtractContext, type Extractor, type Sourced, type SourceInfo } from "./types.ts";
@@ -121,7 +125,33 @@ export const cpqSetupExtractor: Extractor<CpqSetup> = {
   },
 };
 
-export type QuoteRow = { Id: string; Name: string; OwnerId: string; SBQQ__Opportunity2__c: string | null; SBQQ__ListAmount__c: number | null; SBQQ__NetAmount__c: number | null; SBQQ__Ordered__c?: boolean | null; CreatedDate: string };
+export type QuoteRow = {
+  Id: string;
+  Name: string;
+  OwnerId: string;
+  SBQQ__Opportunity2__c: string | null;
+  SBQQ__ListAmount__c: number | null;
+  SBQQ__NetAmount__c: number | null;
+  SBQQ__Ordered__c?: boolean | null;
+  CreatedDate: string;
+  /** Its list or net amount was not finite or past MONEY_LIMIT, so that one is read as none, as a blank one is (DECISIONS.md 919). Absent otherwise. */
+  AmountTooLarge?: true;
+};
+
+/** A quote with an amount that is no real figure: that amount read as none, and the quote marked (DECISIONS.md 919). Any other quote as it is. */
+export function quoteRead(q: QuoteRow): QuoteRow {
+  const list = tooLarge(q.SBQQ__ListAmount__c);
+  const net = tooLarge(q.SBQQ__NetAmount__c);
+  if (!list && !net) return q;
+  return { ...q, ...(list ? { SBQQ__ListAmount__c: null } : {}), ...(net ? { SBQQ__NetAmount__c: null } : {}), AmountTooLarge: true };
+}
+
+/** What a figure that read quote amounts says of the quotes it counted as having none for being too large (DECISIONS.md 919). Null when none were. */
+export function quotesTooLargeNote(quotesTooLarge: number): Said | null {
+  if (quotesTooLarge === 1) return named(said`1 quote has an amount too large to be a real figure, so we count it as having no amount.`, { quotesTooLarge });
+  if (quotesTooLarge > 1) return named(said`${grouped(quotesTooLarge)} quotes have an amount too large to be a real figure, so we count them as having no amount.`, { quotesTooLarge });
+  return null;
+}
 export type ApprovalRow = { Id: string; TargetObjectId: string; Status: string };
 export type ContractRow = { Id: string; ContractNumber: string; OwnerId: string; EndDate: string; Status: string; SBQQ__RenewalOpportunity__c: string | null };
 
@@ -134,7 +164,9 @@ const CONTRACT: FieldSpec = { object: "Contract", required: ["Id", "ContractNumb
 // contracts ending soon. Records, so a set-up review never reads them.
 export const cpqQuotesExtractor: Extractor<CpqQuotes> = {
   id: "cpq-quotes",
-  version: 1,
+  // 2: a quote's list or net amount past MONEY_LIMIT is read as none and the quote marked (DECISIONS.md 919),
+  // so a checkpoint from 1, which may hold one as read, is read again rather than turned into a discount.
+  version: 2,
   records: true,
   partialKeys: ["cpq-quotes"],
   async run(ctx) {
@@ -151,7 +183,7 @@ export const cpqQuotesExtractor: Extractor<CpqQuotes> = {
     else {
       try {
         const rows = await readKeyset<QuoteRow>(ctx, "cpq-quotes", plan.select, QUOTE.object, quoteWhere, QUOTE_ROWS);
-        quotes = { status: "ok", data: rows, source: quoteSource, truncated: rows.length >= QUOTE_ROWS, ...(plan.missing.length ? { missingFields: plan.missing } : {}) };
+        quotes = { status: "ok", data: rows.map(quoteRead), source: quoteSource, truncated: rows.length >= QUOTE_ROWS, ...(plan.missing.length ? { missingFields: plan.missing } : {}) };
       } catch (err) {
         quotes = unavailable(quoteSource, err);
       }

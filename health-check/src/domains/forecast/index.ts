@@ -1,7 +1,7 @@
 import { fieldDescribeExtractor, missingFieldReason } from "../../extract/fields.ts";
 import { named } from "../../engine/named.ts";
 import { schemaExtractor } from "../../extract/configuration.ts";
-import { forecastExtractor, quotasExtractor, revenueForecastType, type ForecastItemRow } from "../../extract/forecast.ts";
+import { forecastExtractor, forecastRowsTooLargeNote, quotasExtractor, quotasTooLargeNote, revenueForecastType, type ForecastItemRow } from "../../extract/forecast.ts";
 import { opportunitiesExtractor, stagesExtractor } from "../../extract/opportunities.ts";
 import { daysBefore, type SourceInfo } from "../../extract/types.ts";
 import { usersExtractor } from "../../extract/users.ts";
@@ -112,7 +112,10 @@ const adjustmentsRule: Rule = {
     if (items.status === "ok" && items.truncated) return { outcome: "not_measurable", reason: cutOff(items.data.length), evidence: [ctx.ev(items.source, { count: items.data.length })] };
     const rows = state.items.filter((r) => r.ForecastCategoryName === COMMIT && r.AmountWithoutAdjustments != null && r.ForecastAmount !== null);
     const evidence = [ctx.ev(items.source, { count: rows.length, exclusions: ["Forecast categories other than Commit", "Rows with no amount"] })];
-    if (rows.length === 0) return { outcome: "not_measurable", reason: said`There are no Commit forecast rows with amounts to compare.`, evidence };
+    // A Commit row whose amount was too large to be a real figure was read as having none (DECISIONS.md 919), and is said.
+    const tooLargeNote = forecastRowsTooLargeNote(state.items.filter((r) => r.ForecastCategoryName === COMMIT && r.AmountTooLarge).length);
+    if (rows.length === 0) return { outcome: "not_measurable", reason: tooLargeNote ? said`There are no Commit forecast rows with amounts we can compare. ${tooLargeNote}` : said`There are no Commit forecast rows with amounts to compare.`, evidence };
+    if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const before = rows.reduce((sum, r) => sum + r.AmountWithoutAdjustments!, 0);
     const moved = rows.reduce((sum, r) => sum + Math.abs(r.ForecastAmount! - r.AmountWithoutAdjustments!), 0);
     if (before === 0) return { outcome: "not_measurable", reason: named(said`Commit forecast rows are all zero before adjustment.`, { before }), evidence };
@@ -160,7 +163,12 @@ const quotaGaps: Rule = {
     const owners = [...new Set(data.deals.filter((d) => d.category === "open" && active.has(d.OwnerId)).map((d) => d.OwnerId))];
     const earliest = periods.data.map((p) => p.StartDate).sort()[0];
     const latest = periods.data.map((p) => p.EndDate).sort().at(-1);
-    const holders = new Set(quotas.data.filter((q) => q.ForecastingTypeId === state.typeId && q.QuotaAmount !== null && earliest !== undefined && latest !== undefined && q.StartDate >= earliest && q.StartDate <= latest).map((q) => q.QuotaOwnerId));
+    const inPeriod = quotas.data.filter((q) => q.ForecastingTypeId === state.typeId && earliest !== undefined && latest !== undefined && q.StartDate >= earliest && q.StartDate <= latest);
+    const holders = new Set(inPeriod.filter((q) => q.QuotaAmount !== null).map((q) => q.QuotaOwnerId));
+    // A quota whose amount was too large to be a real figure was read as none (DECISIONS.md 919): its owner counts as having no quota, and that is said.
+    const owning = new Set(owners);
+    const tooLargeNote = quotasTooLargeNote(inPeriod.filter((q) => q.QuotaAmountTooLarge && owning.has(q.QuotaOwnerId)).length);
+    if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const evidence = [ctx.ev(quotas.source, { count: holders.size, exclusions: ["Inactive deal owners, which the data quality checks cover"] })];
     if (owners.length === 0) return { outcome: "pass", summary: said`No active user owns an open deal.`, evidence, segmentExemptReason: "There are no owners to segment." };
     const result = segmentRate(owners, (id) => !holders.has(id), { team: (id) => active.get(id)!.UserRole?.Name ?? "No role" }, { segmentLimit: 50, minSegment: MIN_TEAM });

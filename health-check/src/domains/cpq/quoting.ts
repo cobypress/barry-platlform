@@ -1,6 +1,6 @@
 import { notSized, onlyCount, pct, plural, type Rule, type RuleContext, type RuleResult } from "../../engine/rule.ts";
 import { aside, named as valued } from "../../engine/named.ts";
-import { cpqQuotesExtractor, cpqSetupExtractor, RENEWAL_DAYS, type QuoteRow } from "../../extract/cpq.ts";
+import { cpqQuotesExtractor, cpqSetupExtractor, quotesTooLargeNote, RENEWAL_DAYS, type QuoteRow } from "../../extract/cpq.ts";
 import { missingFieldReason } from "../../extract/fields.ts";
 import { schemaExtractor } from "../../extract/configuration.ts";
 import { opportunitiesExtractor, stagesExtractor } from "../../extract/opportunities.ts";
@@ -36,7 +36,7 @@ type Quoted = { deal: Deal; quote: QuoteRow; discount: number };
 const cutOff = (what: "quotes" | "approvals", read: number): Said => valued(said`The read of ${what} stopped at its row limit after ${grouped(read)}, so the rest weren't read and we can't match every won deal to its ${what === "quotes" ? "quote" : "approval"}.`, { read });
 
 /** Closed deals in the window with a primary quote that has a list price, each with its discount. */
-function quotedDeals(ctx: RuleContext): { rows: Quoted[]; multiCurrency: boolean; evidence: ReturnType<RuleContext["ev"]>[] } | { reason: string; evidence: ReturnType<RuleContext["ev"]>[] } {
+function quotedDeals(ctx: RuleContext): { rows: Quoted[]; multiCurrency: boolean; evidence: ReturnType<RuleContext["ev"]>[]; tooLargeNote?: Said } | { reason: string; evidence: ReturnType<RuleContext["ev"]>[] } {
   const { quotes } = ctx.data(cpqQuotesExtractor);
   const data = loadPipeline(ctx);
   if (quotes.status !== "ok") return { reason: `Quotes couldn't be read: ${quotes.reason}`, evidence: [ctx.ev(quotes.source, { count: null })] };
@@ -47,14 +47,19 @@ function quotedDeals(ctx: RuleContext): { rows: Quoted[]; multiCurrency: boolean
   const unsplit = unsplitLostReason(data, ctx);
   if (unsplit) return { reason: unsplit, evidence: data.evidence };
   const byDeal = new Map(quotes.data.filter((q) => q.SBQQ__Opportunity2__c).map((q) => [q.SBQQ__Opportunity2__c!, q]));
+  // A quote whose amount was too large to be a real figure was read as having none (DECISIONS.md 919), so its deal is left out as one with no list amount is, and said.
+  let tooLarge = 0;
   const rows = data.deals.flatMap((deal): Quoted[] => {
     if ((deal.category !== "won" && deal.category !== "lost") || deal.CloseDate < ctx.window.from) return [];
     const quote = byDeal.get(deal.Id);
+    if (quote?.AmountTooLarge) tooLarge++;
     const discount = quote ? discountOf(quote) : null;
     return quote && discount !== null ? [{ deal, quote, discount }] : [];
   });
+  const tooLargeNote = quotesTooLargeNote(tooLarge);
+  if (tooLargeNote) ctx.assume?.(tooLargeNote);
   const evidence = [ctx.ev(quotes.source, { count: quotes.data.length, dateRange: ctx.window, note: "Primary quotes only, matched to their opportunity" }), { ...data.evidence[0]!, count: rows.length, exclusions: [...data.exclusions, aside("Deals with no primary quote, or one with no list amount", "one"), "Open deals"] }];
-  return { rows, multiCurrency: data.multiCurrency, evidence };
+  return { rows, multiCurrency: data.multiCurrency, evidence, ...(tooLargeNote ? { tooLargeNote } : {}) };
 }
 
 const winRate = (rows: Quoted[]): number => pct(rows.filter((r) => r.deal.category === "won").length, rows.length);
@@ -75,7 +80,11 @@ const discountLeakage: Rule = {
     const { rows, evidence } = read;
     const won = rows.filter((r) => r.deal.category === "won");
     const sample = ctx.calibration.minSample;
-    if (won.length < sample) return { outcome: "not_measurable", reason: valued(said`${onlyCount(won.length, "won deal")} in the window ${won.length === 1 ? "has" : "have"} a primary quote with a list price, and we need ${sample} to compare discounts fairly.`, { won: won.length, sample }), evidence };
+    if (won.length < sample) {
+      const reason = valued(said`${onlyCount(won.length, "won deal")} in the window ${won.length === 1 ? "has" : "have"} a primary quote with a list price, and we need ${sample} to compare discounts fairly.`, { won: won.length, sample });
+      // A not measurable result carries no note of its own, so the quotes counted as having no amount are said here (DECISIONS.md 919).
+      return { outcome: "not_measurable", reason: read.tooLargeNote ? said`${reason} ${read.tooLargeNote}` : reason, evidence };
+    }
     const norm = Math.round(median(won.map((r) => r.discount)) * 10) / 10;
     const overall = winRate(rows);
     const rep = (r: Quoted): string => ctx.userLabel(r.deal.OwnerId);
@@ -191,10 +200,14 @@ const discountApprovals: Rule = {
     if (pipeline.status !== "ok") return { outcome: "not_measurable", reason: pipeline.reason, evidence: pipeline.evidence };
     const won = new Set(pipeline.deals.filter((d) => d.category === "won").map((d) => d.Id));
     const approved = new Set(approvals.data.map((a) => a.TargetObjectId.slice(0, 15)));
-    const deep = quotes.data.filter((q) => q.SBQQ__Opportunity2__c !== null && won.has(q.SBQQ__Opportunity2__c)).flatMap((q) => {
+    const onWon = quotes.data.filter((q) => q.SBQQ__Opportunity2__c !== null && won.has(q.SBQQ__Opportunity2__c));
+    const deep = onWon.flatMap((q) => {
       const d = discountOf(q);
       return d !== null && d >= DEEP_DISCOUNT ? [{ q, d }] : [];
     });
+    // A quote whose amount was too large to be a real figure was read as having none, so it has no discount (DECISIONS.md 919), and that is said.
+    const tooLargeNote = quotesTooLargeNote(onWon.filter((q) => q.AmountTooLarge).length);
+    if (tooLargeNote) ctx.assume?.(tooLargeNote);
     const without = deep.filter(({ q }) => !approved.has(q.Id.slice(0, 15)));
     // A cut-off read can't show a quote had no approval: it may be among the rows not read (DECISIONS.md 325).
     if (without.length > 0 && approvals.truncated) return { outcome: "not_measurable", reason: valued(said`The approvals read stopped at ${grouped(approvals.data.length)} rows, so a quote with no approval among them may have ${word("one")} we didn't read.`, { data: approvals.data.length }), evidence: [ctx.ev(approvals.source, { count: approvals.data.length, dateRange: ctx.window, note: "Approval processes started in the window, cut off" })] };
