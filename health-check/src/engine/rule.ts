@@ -81,6 +81,8 @@ export type PassResult = {
 export type NotMeasurableResult = {
   outcome: "not_measurable";
   key?: string;
+  /** Our own title in place of the rule's, where the rule's would be untrue of this result (DECISIONS.md 910). Written with `said`. */
+  title?: string;
   reason: string;
   evidence: Evidence[];
   manualStepIds?: string[];

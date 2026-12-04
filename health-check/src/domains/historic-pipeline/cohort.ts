@@ -299,7 +299,7 @@ function goneGate(ctx: Omit<RuleContext, "metrics">, data: Extract<PipelineData,
   const stageWords = stages.length === 1 ? said`a stage your org no longer has` : said`stages your org no longer has`;
   if (left.length * 100 > GONE_SHARE * counted.length) {
     const through = names ? said`${stageWords} (${names})` : stageWords;
-    return { reason: named(said`${grouped(left.length)} of ${grouped(counted.length)} deals passed through ${through}, too many to leave out.`, { goneDeals: left.length, countedDeals: counted.length }) };
+    return { reason: named(said`${grouped(left.length)} of the ${grouped(counted.length)} deals this counts passed through ${through}, too many to leave out.`, { goneDeals: left.length, countedDeals: counted.length }) };
   }
   const through = names ? said`${stageWords}: ${names}` : stageWords;
   return { note: left.length === 1 ? named(said`${grouped(left.length)} deal is left out because it passed through ${through}.`, { goneLeftOut: left.length }) : named(said`${grouped(left.length)} deals are left out because they passed through ${through}.`, { goneLeftOut: left.length }) };

@@ -516,7 +516,7 @@ describe("not measurable, with the plain reason, sorted into its kind", () => {
   });
   // A stage only the history names, which the org's settings don't hold, is one the org no longer has (DECISIONS.md 910): 5 of 25 deals is too many to leave out.
   test("a stage the org no longer has, on too many deals", () => {
-    check(analysed([...usual, ...deals(5, ["Prospecting", "Mystery"], 0, 5)]), /^5 of 25 deals passed through a stage your org no longer has \(Mystery\), too many to leave out\.$/, "unreadable");
+    check(analysed([...usual, ...deals(5, ["Prospecting", "Mystery"], 0, 5)]), /^5 of the 25 deals this counts passed through a stage your org no longer has \(Mystery\), too many to leave out\.$/, "unreadable");
   });
 });
 

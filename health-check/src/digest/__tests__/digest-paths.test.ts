@@ -235,7 +235,7 @@ const CASES: Case[] = [
   { name: "the stage history couldn't be read", specs: deals(40, USUAL, 20, 60), org: { history: "unavailable" }, notStated: "deals_not_read" },
   { name: "a stage with no meaning", specs: [...deals(40, USUAL, 20, 60), ...deals(5, ["Prospecting", "Mystery"], 0, 5)], org: { setAside: ["Mystery"] }, notStated: "stages_not_mapped" },
   // Read, the settings don't hold it: a stage the org no longer has, on too many deals to leave out, and no question to point at (DECISIONS.md 910).
-  { name: "a stage the org no longer has", specs: [...deals(40, USUAL, 20, 60), ...deals(5, ["Prospecting", "Mystery"], 0, 5)], notStated: "other", reason: "5 of 45 deals passed through a stage your org no longer has (Mystery), too many to leave out." },
+  { name: "a stage the org no longer has", specs: [...deals(40, USUAL, 20, 60), ...deals(5, ["Prospecting", "Mystery"], 0, 5)], notStated: "other", reason: "5 of the 45 deals this counts passed through a stage your org no longer has (Mystery), too many to leave out." },
   { name: "stage history isn't tracked", specs: deals(40, USUAL, 20, 60), org: { history: "none" }, notStated: "history_not_tracked" },
   {
     name: "too few closed deals",

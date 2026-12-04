@@ -180,7 +180,7 @@ describe("how many may be left out: at most 5% of the deals an analysis counts",
 
   test("one more: not measurable, with the counts and no word of a question", () => {
     const over = analyseExtracts(touched(base, pool));
-    const reason = `${m / 20 + 1} of ${m} deals passed through a stage your org no longer has (${GONE}), too many to leave out.`;
+    const reason = `${m / 20 + 1} of the ${m} deals this counts passed through a stage your org no longer has (${GONE}), too many to leave out.`;
     for (const id of PROCESS_RULES) assert.equal(rule(over, id).notMeasurableReason, reason, id);
     for (const id of PROCESS_METRICS) assert.equal(metric(over, id).status === "not_measurable" && (metric(over, id) as { reason: string }).reason, reason, id);
     // The paths table and stage conversion count the same deals as the process checks, so they agree at the boundary.
@@ -309,7 +309,7 @@ describe("what the customer reads, on an automatic run", () => {
     const t = digestOf(analyseExtracts(many, { calibration: ordered, markPeriods: true }), ordered);
     for (const block of [t.digest!.paths!, t.digest!.probability!]) {
       assert.equal(block.notStated?.kind, "other");
-      assert.match(block.notStated!.reason, /^80 of [\d,]+ deals passed through a stage your org no longer has \(Legacy Qualification\), too many to leave out\.$/);
+      assert.match(block.notStated!.reason, /^80 of the [\d,]+ deals this counts passed through a stage your org no longer has \(Legacy Qualification\), too many to leave out\.$/);
       assert.equal(block.notStated?.unlock, undefined);
     }
     assert.ok(t.strictShadow?.ok);
@@ -392,10 +392,10 @@ describe("each block counts the deals its own figure counts (DECISIONS.md 910)",
     const expect = { process: [60, counts.process], paths: [60, counts.paths], conversion: [60, counts.conversion], cohort: [62, counts.cohort] };
     for (const [block, [left, of]] of Object.entries(expect)) {
       const { rules, metrics } = BLOCKS[block as keyof typeof BLOCKS];
-      for (const id of [...rules, ...metrics]) assert.equal(reasonOf(id), `${left} of ${of!.toLocaleString("en-GB")} deals passed through a stage your org no longer has (${GONE}), too many to leave out.`, `${block} ${id}`);
+      for (const id of [...rules, ...metrics]) assert.equal(reasonOf(id), `${left} of the ${of!.toLocaleString("en-GB")} deals this counts passed through a stage your org no longer has (${GONE}), too many to leave out.`, `${block} ${id}`);
     }
     // The month-end series counts deals open at a month end it measures: fewer than every deal, and at least its biggest month.
-    const series = /^(\d+) of ([\d,]+) deals passed through/.exec(reasonOf("historic.pipeline_point_in_time_count"));
+    const series = /^(\d+) of the ([\d,]+) deals this counts passed through/.exec(reasonOf("historic.pipeline_point_in_time_count"));
     assert.ok(series, reasonOf("historic.pipeline_point_in_time_count"));
     const deals = opportunities(base).opportunities.data.length;
     const was = metric(analyseExtracts(base), "historic.pipeline_point_in_time_count") as Extract<Metric, { status: "measured" }>;
@@ -422,7 +422,7 @@ describe("a gone stage named like a person or an email: the sentences leave its 
       for (const id of RULES) assert.equal(occurrences(rule(a, id).summary, note), 1, id);
       assert.ok(!JSON.stringify(everything(a)).includes(name));
       const over = analyseExtracts(touched(ex, candidates(ex).slice(0, 80), name), opts);
-      assert.match(rule(over, "pipe.going-backwards").notMeasurableReason!, /^80 of [\d,]+ deals passed through a stage your org no longer has, too many to leave out\.$/);
+      assert.match(rule(over, "pipe.going-backwards").notMeasurableReason!, /^80 of the [\d,]+ deals this counts passed through a stage your org no longer has, too many to leave out\.$/);
       const now = touched(ex, [], name);
       opportunities(now).opportunities.data.find((d) => !d.IsClosed)!.StageName = name;
       assert.equal(rule(analyseExtracts(now, opts), "pipe.going-backwards").notMeasurableReason, "1 deal is in a stage your org's settings don't list, so we can't tell what it means.");
@@ -443,7 +443,7 @@ describe("a gone stage named like a person or an email: the sentences leave its 
     const over = digestOf(analyseExtracts(touched(automatic, candidates(automatic).slice(0, 80), "Priya Shah"), opts), ordered);
     assert.ok(over.strictShadow?.ok);
     assert.deepEqual(over.strictShadow.shadow.figures, []);
-    assert.match(over.digest!.paths!.notStated!.reason, /^80 of [\d,]+ deals passed through a stage your org no longer has, too many to leave out\.$/);
+    assert.match(over.digest!.paths!.notStated!.reason, /^80 of the [\d,]+ deals this counts passed through a stage your org no longer has, too many to leave out\.$/);
   });
 });
 
@@ -491,11 +491,37 @@ describe("the stages the calibration doesn't cover: one only in old deal history
     assert.equal(auto(automatic, without(ordered, "Closed Lost")), FROM_SETTINGS("Closed Lost"));
   });
   test("automatic: only in the history, one stage and two", () => {
-    assert.equal(auto(one(automatic), ordered), `${GONE} appears only in your deals' stage history, not in your stage settings.`);
-    assert.equal(auto(two(automatic), ordered), `${GONE} and ${OTHER_GONE} appear only in your deals' stage history, not in your stage settings.`);
+    assert.equal(auto(one(automatic), ordered), `${GONE} appears in your deals but not in your stage settings.`);
+    assert.equal(auto(two(automatic), ordered), `${GONE} and ${OTHER_GONE} appear in your deals but not in your stage settings.`);
   });
   test("automatic: both, the history's apart from the list read from the settings", () => {
-    assert.equal(auto(one(automatic), without(ordered, "Closed Lost")), `${FROM_SETTINGS("Closed Lost")} ${GONE} appears only in your deals' stage history, not in your stage settings.`);
+    assert.equal(auto(one(automatic), without(ordered, "Closed Lost")), `${FROM_SETTINGS("Closed Lost")} ${GONE} appears in your deals but not in your stage settings.`);
+  });
+
+  test("automatic: a deal in such a stage now, and the gone-stage reason beside it, both true", () => {
+    const ex = one(automatic);
+    opportunities(ex).opportunities.data.find((d) => !d.IsClosed)!.StageName = GONE;
+    const a = analyseExtracts(ex, { calibration: ordered, markPeriods: true });
+    assert.equal(unmapped(a), `${GONE} appears in your deals but not in your stage settings.`);
+    assert.equal(rule(a, "pipe.going-backwards").notMeasurableReason, `1 deal is in a stage your org's settings don't list (${GONE}), so we can't tell what it means.`);
+  });
+  test("automatic: a name the privacy pass would touch is named nowhere, and with it none is named", () => {
+    const ID = "a0B5g000001AbCd";
+    const id = analyseExtracts(touched(automatic, candidates(automatic).slice(0, 1), ID), { calibration: ordered, markPeriods: true });
+    assert.equal(unmapped(id), "1 stage appears in your deals but not in your stage settings.");
+    assert.ok(!JSON.stringify(everything(id)).includes(ID));
+    const mixed = analyseExtracts(touched(one(automatic), candidates(automatic).slice(1, 2), ID), { calibration: ordered, markPeriods: true });
+    assert.equal(unmapped(mixed), "2 stages appear in your deals but not in your stage settings.");
+    assert.ok(rule(mixed, "pipe.going-backwards").summary.includes("2 deals are left out because they passed through stages your org no longer has."));
+    const text = JSON.stringify(everything(mixed));
+    assert.ok(!text.includes(ID));
+    assert.ok(!text.includes(GONE));
+  });
+  test("automatic: the title says the settings don't hold them, only when none was read from the settings", () => {
+    const title = (ex: Extracts, c: Calibration): string => rule(analyseExtracts(ex, { calibration: c, markPeriods: true }), "pipe.unmapped-stages").title;
+    assert.equal(title(one(automatic), ordered), "Stages your settings don't hold");
+    assert.equal(title(one(automatic), without(ordered, "Closed Lost")), "Stages you haven't told us about");
+    assert.equal(title(automatic, without(ordered, "Closed Lost")), "Stages you haven't told us about");
   });
 
   const CONSULTANT_READ = "Where a deal in scope is in one, we've used Salesforce's own setting for whether it's open, won or lost, and said so";

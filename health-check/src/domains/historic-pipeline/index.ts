@@ -13,6 +13,7 @@ import { driverMetrics } from "./drivers.ts";
 import { priorWinsExtractor } from "../../extract/prior-wins.ts";
 import { eng, joinSaid, org, said, type Said, word } from "../../engine/org-words.ts";
 import { andList, moneySaid } from "../../engine/said-forms.ts";
+import { sayable } from "../sayable.ts";
 import { dimensionWords } from "./process.ts";
 import { pathMetrics } from "./paths/variants.ts";
 import { pathInsights } from "./paths/insights.ts";
@@ -52,11 +53,25 @@ const unmappedStages: Rule = {
     // An automatic run's calibration was read from these same settings, and no consultant will add to it (DECISIONS.md 693):
     // the gap is the customer's to close if they choose, so it is said as what we couldn't measure, never as work for a consultant.
     if (missing.length > 0 && ctx.calibration.source === "org_settings") {
-      const historyOnly = unflagged.length === 0 ? null : unflagged.length === 1 ? said`${andList(unflagged.map((s) => said`${org(s)}`))} appears only in your deals' stage history, not in your stage settings.` : said`${andList(unflagged.map((s) => said`${org(s)}`))} appear only in your deals' stage history, not in your stage settings.`;
+      // In the deals, now or in their history, and not in the settings: never "only in the history", which a deal in one
+      // now would make untrue. Named only when every one is sayable, as the gone-stage sentences are (cohort.ts goneGate).
+      const listed = unflagged.every((s) => sayable(ctx, s)) ? andList(unflagged.map((s) => said`${org(s)}`)) : null;
+      const historyOnly =
+        unflagged.length === 0
+          ? null
+          : listed
+            ? unflagged.length === 1
+              ? said`${listed} appears in your deals but not in your stage settings.`
+              : said`${listed} appear in your deals but not in your stage settings.`
+            : unflagged.length === 1
+              ? named(said`${unflagged.length} stage appears in your deals but not in your stage settings.`, { unflagged: unflagged.length })
+              : named(said`${unflagged.length} stages appear in your deals but not in your stage settings.`, { unflagged: unflagged.length });
       const fromSettings = read.length === 0 ? null : said`You haven't told us what these stages mean, so we read them from your Salesforce stage settings: ${stageList(read)}. Where a deal is in ${word("one")}, we've used Salesforce's own setting for whether it's open, won or lost, and said so. If you tell us what each means, your next health check can use it.`;
       return {
         outcome: "not_measurable",
         reason: fromSettings && historyOnly ? said`${fromSettings} ${historyOnly}` : (fromSettings ?? historyOnly)!,
+        // The rule's title, reworded for this run as "Stages you haven't told us about", is untrue of stages the settings don't hold.
+        ...(fromSettings ? {} : { title: said`Stages your settings don't hold` }),
         evidence,
       };
     }

@@ -419,7 +419,7 @@ describe("not measurable, with the plain reason, sorted into its kind", () => {
     check(analysed([...usual, ...deals(5, [A, "Mystery"], 0)], { calibration: setAside }), /^You haven't told us what these stages mean: Mystery\.$/, "needs_input");
   });
   // A stage only the history names, which the org's settings don't hold, is one the org no longer has (DECISIONS.md 910): 5 of 25 deals is too many to leave out.
-  test("a stage the org no longer has, on too many deals", () => check(analysed([...usual, ...deals(5, [A, "Mystery"], 0)]), /^5 of 25 deals passed through a stage your org no longer has \(Mystery\), too many to leave out\.$/, "unreadable"));
+  test("a stage the org no longer has, on too many deals", () => check(analysed([...usual, ...deals(5, [A, "Mystery"], 0)]), /^5 of the 25 deals this counts passed through a stage your org no longer has \(Mystery\), too many to leave out\.$/, "unreadable"));
   test("no stage reached has a probability", () => {
     const none = { Prospecting: null, Discovery: null, Proposal: null, Negotiation: null };
     check(analysed(usual, { probabilities: none }), /^None of the open stages your closed deals reached has a probability set in Salesforce\.$/, "unreadable");
